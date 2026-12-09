@@ -90,17 +90,15 @@ struct ContentView: View {
                 .glassEffect(.regular.interactive(), in: .capsule)
                 .help("\(brain.workingDir)\n" + brain.tr("Chọn thư mục làm việc", "Choose working folder"))
 
-                // Bấm nhanh: tắt / bật tiếng. Giữ (hoặc chuột phải): mở thanh trượt âm lượng.
+                // Bấm: mở thanh trượt âm lượng (nút tắt tiếng nằm dưới thanh trượt).
                 Image(systemName: brain.volumeSymbol)
                     .font(.system(size: 16, weight: .medium))
                     .frame(width: 44, height: 44)
                     .foregroundStyle(Color.primary)
                     .contentShape(Circle())
                     .glassEffect(showVolume || brain.muted ? .regular.tint(.white.opacity(0.12)).interactive() : .regular.interactive(), in: .circle)
-                    .onTapGesture { brain.muted.toggle(); brain.flash(brain.muted ? "🔇" : "🔊") }
-                    .onLongPressGesture(minimumDuration: 0.35) { showVolume = true }
-                    .contextMenu { Button(brain.tr("Chỉnh âm lượng…", "Volume…")) { showVolume = true } }
-                    .help(brain.tr("Bấm: tắt/bật tiếng · Giữ: chỉnh âm lượng", "Click: mute/unmute · Hold: volume"))
+                    .onTapGesture { showVolume.toggle() }
+                    .help(brain.tr("Bấm: chỉnh âm lượng", "Click: volume"))
                     .popover(isPresented: $showVolume, arrowEdge: .top) { VolumeView(brain: brain) }
                 GlassButton(symbol: "text.line.first.and.arrowtriangle.forward", active: showHelp) { showHelp.toggle() }
                     .popover(isPresented: $showHelp, arrowEdge: .top) { VoiceHelpView(brain: brain) }
@@ -630,13 +628,15 @@ struct VolumeView: View {
             Text("\(Int((brain.muted ? 0 : brain.volume) * 100))%")
                 .font(.system(size: 13, weight: .medium, design: .rounded)).monospacedDigit()
             VerticalSlider(value: Binding(get: { brain.muted ? 0 : brain.volume }, set: { brain.volume = $0 }))
-            Button { brain.muted.toggle() } label: {
+                .frame(width: 36, height: 150)
+            // Kéo thanh trượt lên lại là tự bật tiếng.
+            Button { brain.volume = 0; brain.muted = true } label: {
                 Image(systemName: "speaker.slash.fill").font(.system(size: 15)).frame(width: 34, height: 34)
-                    .foregroundStyle(brain.muted ? Color.red : Color.primary)
+                    .foregroundStyle(Color.primary)
             }
             .buttonStyle(.plain)
-            .glassEffect(brain.muted ? .regular.tint(.red.opacity(0.25)).interactive() : .regular.interactive(), in: .circle)
-            .help(brain.tr("Tắt / bật tiếng", "Mute / unmute"))
+            .glassEffect(.regular.interactive(), in: .circle)
+            .help(brain.tr("Tắt tiếng", "Mute"))
             Text(brain.tr("Chỉ giọng đọc của app", "App voice only"))
                 .font(.system(size: 10)).foregroundStyle(.secondary)
         }
@@ -644,38 +644,33 @@ struct VolumeView: View {
     }
 }
 
-/// Thanh trượt dọc tự vẽ (Slider chuẩn xoay 90° không nhận chuột đúng vùng trên macOS).
-struct VerticalSlider: View {
+/// Thanh trượt dọc dùng NSSlider của AppKit (bản SwiftUI tự vẽ không nhận chuột trong popover).
+struct VerticalSlider: NSViewRepresentable {
     @Binding var value: Double
     var height: CGFloat = 150
-    private let thumb: CGFloat = 24
 
-    var body: some View {
-        let travel = height - thumb
-        ZStack(alignment: .bottom) {
-            Capsule().fill(Color.primary.opacity(0.18)).frame(width: 8, height: height)
-            Capsule().fill(Color.accentColor).frame(width: 8, height: thumb / 2 + CGFloat(value) * travel)
-            Circle().fill(.white)
-                .frame(width: thumb, height: thumb)
-                .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-                .offset(y: -CGFloat(value) * travel)
-        }
-        .frame(width: 36, height: height)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0).onChanged { g in
-                value = Double(min(1, max(0, (height - g.location.y - thumb / 2) / travel)))
-            }
-        )
-        .accessibilityElement()
-        .accessibilityLabel("Volume")
-        .accessibilityValue("\(Int(value * 100))%")
-        .accessibilityAdjustableAction { dir in
-            switch dir {
-            case .increment: value = min(1, value + 0.1)
-            case .decrement: value = max(0, value - 0.1)
-            @unknown default: break
-            }
-        }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSSlider {
+        let s = NSSlider(value: value, minValue: 0, maxValue: 1,
+                         target: context.coordinator, action: #selector(Coordinator.changed(_:)))
+        s.isVertical = true
+        s.isContinuous = true
+        s.controlSize = .regular
+        s.setAccessibilityLabel("Volume")
+        s.translatesAutoresizingMaskIntoConstraints = false
+        s.heightAnchor.constraint(equalToConstant: height).isActive = true
+        return s
+    }
+
+    func updateNSView(_ s: NSSlider, context: Context) {
+        context.coordinator.parent = self
+        if abs(s.doubleValue - value) > 0.0001 { s.doubleValue = value }
+    }
+
+    final class Coordinator: NSObject {
+        var parent: VerticalSlider
+        init(_ p: VerticalSlider) { parent = p }
+        @objc func changed(_ s: NSSlider) { parent.value = s.doubleValue }
     }
 }
