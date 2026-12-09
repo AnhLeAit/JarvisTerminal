@@ -1,0 +1,398 @@
+//! Jarvis core: bọc một CLI (kiro-cli / claude) trong PTY, dựng lại màn hình
+//! bằng một bộ giả lập terminal và phát ra văn bản "đáng đọc" cho UI.
+
+mod text;
+
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use std::collections::HashSet;
+use std::ffi::{c_char, c_void, CStr, CString};
+use std::io::{Read, Write};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+pub const EV_SCREEN: i32 = 1; // toàn bộ nội dung đã làm sạch (để hiển thị)
+pub const EV_SPEAK: i32 = 2; // phần văn bản mới, nên đọc lên
+pub const EV_EXIT: i32 = 3; // tiến trình kết thúc
+pub const EV_STYLED: i32 = 4; // như EV_SCREEN nhưng có mã màu SGR (ESC[...m)
+
+const ROWS: u16 = 50;
+const COLS: u16 = 110;
+const SCROLLBACK: usize = 3000;
+const QUIET_MS: u128 = 1300; // im lặng bao lâu thì coi là đã trả lời xong
+const SCREEN_MS: u128 = 150;
+const SCREEN_MAX_LINES: usize = 400;
+
+pub type Callback = extern "C" fn(user: *mut c_void, kind: i32, text: *const c_char);
+
+enum Msg {
+    Data(Vec<u8>),
+    Mark,
+    Eof,
+    Stop,
+}
+
+pub struct Session {
+    writer: Mutex<Box<dyn Write + Send>>,
+    _master: Mutex<Box<dyn MasterPty + Send>>,
+    child: Mutex<Box<dyn Child + Send + Sync>>,
+    tx: Sender<Msg>,
+    app_cursor: Arc<AtomicBool>,
+}
+
+fn emit(cb: Callback, user: usize, kind: i32, s: &str) {
+    let c = CString::new(s.replace('\0', "")).unwrap_or_default();
+    cb(user as *mut c_void, kind, c.as_ptr());
+}
+
+/// Mã SGR cho một màu (`base` = 30 cho chữ, 40 cho nền).
+fn color_sgr(c: vt100::Color, base: u8, out: &mut Vec<String>) {
+    match c {
+        vt100::Color::Default => {}
+        vt100::Color::Idx(n) if n < 8 => out.push((base + n).to_string()),
+        vt100::Color::Idx(n) if n < 16 => out.push((base + 60 + (n - 8)).to_string()),
+        vt100::Color::Idx(n) => out.push(format!("{};5;{}", base + 8, n)),
+        vt100::Color::Rgb(r, g, b) => out.push(format!("{};2;{};{};{}", base + 8, r, g, b)),
+    }
+}
+
+type Attrs = (vt100::Color, vt100::Color, bool, bool, bool, bool);
+
+/// Một hàng của màn hình -> chuỗi có mã SGR (hoặc chữ thuần nếu `styled = false`).
+fn fmt_row(screen: &vt100::Screen, r: u16, cols: u16, styled: bool) -> String {
+    let default: Attrs = (vt100::Color::Default, vt100::Color::Default, false, false, false, false);
+    let mut cells: Vec<(Attrs, String)> = Vec::with_capacity(cols as usize);
+    for c in 0..cols {
+        let Some(cell) = screen.cell(r, c) else { break };
+        if cell.is_wide_continuation() {
+            continue;
+        }
+        let t = cell.contents();
+        let attrs: Attrs = (cell.fgcolor(), cell.bgcolor(), cell.bold(), cell.italic(), cell.underline(), cell.inverse());
+        cells.push((attrs, if t.is_empty() { " ".into() } else { t.to_string() }));
+    }
+    // Bỏ phần đuôi trống không có nền.
+    while cells.last().map_or(false, |(a, t)| t == " " && (!styled || *a == default || (a.1 == vt100::Color::Default && !a.5))) {
+        cells.pop();
+    }
+    let mut out = String::new();
+    let mut prev = default;
+    for (a, t) in cells {
+        if styled && a != prev {
+            let mut p: Vec<String> = vec!["0".into()];
+            color_sgr(a.0, 30, &mut p);
+            color_sgr(a.1, 40, &mut p);
+            if a.2 { p.push("1".into()) }
+            if a.3 { p.push("3".into()) }
+            if a.4 { p.push("4".into()) }
+            if a.5 { p.push("7".into()) }
+            out.push_str(&format!("\x1b[{}m", p.join(";")));
+            prev = a;
+        }
+        out.push_str(&t);
+    }
+    if styled && prev != default {
+        out.push_str("\x1b[0m");
+    }
+    out
+}
+
+/// Lấy các dòng (lịch sử cuộn + màn hình hiện tại), chỉ `keep` dòng cuối.
+fn collect_rows(p: &mut vt100::Parser, keep: usize, styled: bool) -> Vec<String> {
+    let (rows, cols) = p.screen().size();
+    p.screen_mut().set_scrollback(usize::MAX);
+    let total = p.screen().scrollback();
+    let first_needed = (total + rows as usize).saturating_sub(keep).min(total);
+    let base = first_needed;
+    let mut out: Vec<String> = Vec::new();
+    let mut o = total - first_needed;
+    loop {
+        p.screen_mut().set_scrollback(o);
+        let start = total - o;
+        for i in 0..rows {
+            let abs = start + i as usize;
+            if abs >= base + out.len() {
+                out.push(fmt_row(p.screen(), i, cols, styled));
+            }
+        }
+        if o == 0 {
+            break;
+        }
+        o = o.saturating_sub(rows as usize);
+    }
+    p.screen_mut().set_scrollback(0);
+    out
+}
+
+fn all_lines(p: &mut vt100::Parser) -> Vec<String> {
+    collect_rows(p, usize::MAX, false)
+}
+
+fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cursor: Arc<AtomicBool>) {
+    let mut parser = vt100::Parser::new(ROWS, COLS, SCROLLBACK);
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut screen_dirty = false;
+    let mut speak_dirty = false;
+    let mut last_data = Instant::now();
+    let mut last_screen = Instant::now();
+
+    let flush_speak = |parser: &mut vt100::Parser, seen: &mut HashSet<String>| {
+        let mut fresh: Vec<String> = Vec::new();
+        for l in all_lines(parser) {
+            if let Some(c) = text::clean_line(&l) {
+                if seen.insert(text::key(&c)) {
+                    fresh.push(c);
+                }
+            }
+        }
+        if !fresh.is_empty() {
+            emit(cb, user, EV_SPEAK, &fresh.join("\n"));
+        }
+    };
+    let flush_screen = |parser: &mut vt100::Parser| {
+        let mut lines = all_lines(parser);
+        while lines.last().map_or(false, |l| l.trim().is_empty()) {
+            lines.pop();
+        }
+        let skip = lines.len().saturating_sub(SCREEN_MAX_LINES);
+        let s = lines[skip..]
+            .iter()
+            .map(|l| l.trim_end())
+            .collect::<Vec<_>>()
+            .join("\n");
+        emit(cb, user, EV_SCREEN, &s);
+
+        let mut styled = collect_rows(parser, SCREEN_MAX_LINES, true);
+        while styled.last().map_or(false, |l| l.is_empty()) {
+            styled.pop();
+        }
+        emit(cb, user, EV_STYLED, &styled.join("\n"));
+    };
+
+    loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(Msg::Data(d)) => {
+                parser.process(&d);
+                app_cursor.store(parser.screen().application_cursor(), Ordering::Relaxed);
+                screen_dirty = true;
+                speak_dirty = true;
+                last_data = Instant::now();
+            }
+            Ok(Msg::Mark) => {
+                // Mọi thứ đang hiện trên màn hình coi như đã biết, không đọc lại.
+                for l in all_lines(&mut parser) {
+                    if let Some(c) = text::clean_line(&l) {
+                        seen.insert(text::key(&c));
+                    }
+                }
+                speak_dirty = false;
+            }
+            Ok(Msg::Eof) => {
+                flush_screen(&mut parser);
+                flush_speak(&mut parser, &mut seen);
+                emit(cb, user, EV_EXIT, "");
+                break;
+            }
+            Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if screen_dirty && last_screen.elapsed().as_millis() > SCREEN_MS {
+            flush_screen(&mut parser);
+            screen_dirty = false;
+            last_screen = Instant::now();
+        }
+        if speak_dirty && last_data.elapsed().as_millis() > QUIET_MS {
+            if screen_dirty {
+                flush_screen(&mut parser);
+                screen_dirty = false;
+            }
+            flush_speak(&mut parser, &mut seen);
+            speak_dirty = false;
+        }
+    }
+}
+
+unsafe fn cstr(p: *const c_char) -> Option<String> {
+    if p.is_null() {
+        None
+    } else {
+        Some(CStr::from_ptr(p).to_string_lossy().into_owned())
+    }
+}
+
+/// Khởi chạy `command` (chạy qua login shell để có PATH đầy đủ). Trả về NULL nếu lỗi.
+#[no_mangle]
+pub unsafe extern "C" fn jv_start(
+    command: *const c_char,
+    cwd: *const c_char,
+    cb: Callback,
+    user: *mut c_void,
+) -> *mut Session {
+    let Some(command) = cstr(command) else { return std::ptr::null_mut() };
+    let pty = native_pty_system();
+    let Ok(pair) = pty.openpty(PtySize { rows: ROWS, cols: COLS, pixel_width: 0, pixel_height: 0 }) else {
+        return std::ptr::null_mut();
+    };
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let mut cmd = CommandBuilder::new(shell);
+    cmd.args(["-l", "-i", "-c", &format!("exec {command}")]);
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("COLORTERM", "truecolor");
+    cmd.env("LANG", "en_US.UTF-8");
+    if let Some(dir) = cstr(cwd).filter(|d| !d.is_empty()) {
+        cmd.cwd(dir);
+    }
+    let Ok(child) = pair.slave.spawn_command(cmd) else { return std::ptr::null_mut() };
+    drop(pair.slave);
+    let Ok(mut reader) = pair.master.try_clone_reader() else { return std::ptr::null_mut() };
+    let Ok(writer) = pair.master.take_writer() else { return std::ptr::null_mut() };
+
+    let (tx, rx) = channel::<Msg>();
+    let user = user as usize;
+    let app_cursor = Arc::new(AtomicBool::new(false));
+    let ac = app_cursor.clone();
+    thread::spawn(move || worker(rx, cb, user, ac));
+    let txr = tx.clone();
+    thread::spawn(move || {
+        let mut buf = [0u8; 8192];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => {
+                    let _ = txr.send(Msg::Eof);
+                    break;
+                }
+                Ok(n) => {
+                    if txr.send(Msg::Data(buf[..n].to_vec())).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    Box::into_raw(Box::new(Session {
+        writer: Mutex::new(writer),
+        _master: Mutex::new(pair.master),
+        child: Mutex::new(child),
+        tx,
+        app_cursor,
+    }))
+}
+
+/// Gửi văn bản (dán) rồi nhấn Enter nếu `enter != 0`. Chặn ~80ms; gọi từ luồng nền.
+#[no_mangle]
+pub unsafe extern "C" fn jv_send(s: *mut Session, text: *const c_char, enter: i32) {
+    let (Some(s), Some(t)) = (s.as_ref(), cstr(text)) else { return };
+    let _ = s.tx.send(Msg::Mark);
+    if let Ok(mut w) = s.writer.lock() {
+        let _ = w.write_all(t.as_bytes());
+        let _ = w.flush();
+        if enter != 0 {
+            drop(w);
+            thread::sleep(Duration::from_millis(80));
+            if let Ok(mut w) = s.writer.lock() {
+                let _ = w.write_all(b"\r");
+                let _ = w.flush();
+            }
+        }
+    }
+}
+
+/// Gửi byte thô (phím điều khiển như ESC, Ctrl-C...).
+#[no_mangle]
+pub unsafe extern "C" fn jv_send_raw(s: *mut Session, bytes: *const u8, len: usize) {
+    let Some(s) = s.as_ref() else { return };
+    if bytes.is_null() {
+        return;
+    }
+    let _ = s.tx.send(Msg::Mark);
+    let mut data = std::slice::from_raw_parts(bytes, len).to_vec();
+    // CLI bật "application cursor keys" (DECCKM) thì mũi tên/Home/End phải là ESC O x, không phải ESC [ x.
+    if s.app_cursor.load(Ordering::Relaxed)
+        && data.len() == 3
+        && data[0] == 0x1b
+        && data[1] == b'['
+        && matches!(data[2], b'A' | b'B' | b'C' | b'D' | b'H' | b'F')
+    {
+        data[1] = b'O';
+    }
+    if let Ok(mut w) = s.writer.lock() {
+        let _ = w.write_all(&data);
+        let _ = w.flush();
+    }
+}
+
+/// Dừng và giải phóng phiên.
+#[no_mangle]
+pub unsafe extern "C" fn jv_stop(s: *mut Session) {
+    if s.is_null() {
+        return;
+    }
+    let s = Box::from_raw(s);
+    let _ = s.tx.send(Msg::Stop);
+    if let Ok(mut c) = s.child.lock() {
+        // Child là trưởng phiên (setsid) nên pid cũng là id nhóm: giết cả nhóm, gồm các tiến trình con (MCP server...).
+        if let Some(pid) = c.process_id() {
+            let pg = pid as libc::pid_t;
+            libc::killpg(pg, libc::SIGHUP);
+            libc::killpg(pg, libc::SIGTERM);
+            thread::sleep(Duration::from_millis(150));
+            libc::killpg(pg, libc::SIGKILL);
+        }
+        let _ = c.kill();
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex as M;
+    static OUT: M<Vec<(i32, String)>> = M::new(Vec::new());
+    extern "C" fn cb(_: *mut c_void, k: i32, t: *const c_char) {
+        OUT.lock().unwrap().push((k, unsafe { CStr::from_ptr(t) }.to_string_lossy().into()));
+    }
+
+    #[test]
+    fn styled_rows_keep_colors() {
+        let mut p = vt100::Parser::new(5, 20, 100);
+        p.process(b"\x1b[31mred\x1b[0m ok\r\n\x1b[1;42mBAR\x1b[0m");
+        let rows = collect_rows(&mut p, 10, true);
+        assert!(rows.iter().any(|l| l.starts_with("\x1b[0;31mred") && l.contains(" ok")), "{rows:?}");
+        assert!(rows.iter().any(|l| l.contains("\x1b[0;42;1mBAR")), "{rows:?}");
+        let plain = collect_rows(&mut p, 10, false);
+        assert!(plain.iter().any(|l| l == "red ok"), "{plain:?}");
+    }
+
+    #[test]
+    fn stop_kills_whole_process_group() {
+        extern "C" fn nop(_: *mut c_void, _: i32, _: *const c_char) {}
+        unsafe {
+            let c = CString::new("sleep 4711 & sleep 4712 & wait").unwrap();
+            let s = jv_start(c.as_ptr(), std::ptr::null(), nop, std::ptr::null_mut());
+            assert!(!s.is_null());
+            thread::sleep(Duration::from_millis(1500));
+            let alive = || std::process::Command::new("pgrep").args(["-f", "sleep 471[12]"]).output().unwrap().stdout.len() > 0;
+            assert!(alive(), "children should be running");
+            jv_stop(s);
+            thread::sleep(Duration::from_millis(600));
+            assert!(!alive(), "children should be gone after stop");
+        }
+    }
+
+    #[test]
+    fn echo_roundtrip() {
+        unsafe {
+            let c = CString::new("printf 'line one\\nxin chào bạn\\n'; sleep 2").unwrap();
+            let s = jv_start(c.as_ptr(), std::ptr::null(), cb, std::ptr::null_mut());
+            assert!(!s.is_null());
+            thread::sleep(Duration::from_millis(3500));
+            jv_stop(s);
+        }
+        let out = OUT.lock().unwrap();
+        let spoken: String = out.iter().filter(|(k, _)| *k == EV_SPEAK).map(|(_, t)| t.clone()).collect::<Vec<_>>().join("\n");
+        assert!(spoken.contains("line one"), "{spoken}");
+        assert!(spoken.contains("xin chào bạn"), "{spoken}");
+    }
+}

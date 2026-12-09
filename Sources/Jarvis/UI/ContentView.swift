@@ -1,0 +1,681 @@
+import SwiftUI
+
+struct ContentView: View {
+    @Bindable var brain: Brain
+    @State private var showSettings = false
+    @State private var showHelp = false
+    @State private var showCoffee = false
+    @State private var showAgents = false
+    @State private var showVolume = false
+    @State private var editingAgent: Agent?
+
+    var body: some View {
+        VStack(spacing: 12) {
+            topBar
+            TerminalPanel(brain: brain).frame(maxHeight: .infinity)   // ~80% chiều cao
+            controls
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 14)
+        .frame(minWidth: 520, minHeight: 640)
+        .overlay {
+            ZStack { ForEach(brain.flashes) { KeyBadge(flash: $0) } }
+                .allowsHitTesting(false)
+        }
+        .containerBackground(for: .window) { Aurora(phase: brain.phase, level: brain.level).opacity(0.96) }
+        .task { brain.focusTick += 1; if brain.phase == .off { brain.startListening() } }
+    }
+
+    /// Hàng đầu nhỏ gọn: quả cầu + trạng thái + sóng âm + phiên.
+    private var topBar: some View {
+        HStack(spacing: 12) {
+            Orb(phase: brain.phase, level: brain.level, size: 64) { brain.orbTapped() }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(brain.phase.title(brain))
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                HStack(alignment: .top, spacing: 4) {
+                    Image(systemName: "ear").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(heardLine)
+                        .font(.system(size: 12))
+                        .foregroundStyle(brain.partial.isEmpty ? .secondary : .primary)
+                        .lineLimit(2)
+                }
+                if let e = brain.errorText {
+                    Text(e).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(2)
+                }
+                Bars(phase: brain.phase, level: brain.level).frame(height: 14)
+            }
+            Spacer(minLength: 0)
+            if brain.deniedPane != nil {
+                Button(brain.tr("Cấp quyền", "Grant access")) { brain.openPrivacySettings() }
+                    .buttonStyle(.glass)
+                Button(brain.tr("Thử lại", "Retry")) { brain.startListening() }
+                    .buttonStyle(.glass)
+            }
+            HStack(spacing: 7) {
+                Circle().fill(brain.sessionRunning ? .green : .gray).frame(width: 8, height: 8)
+                Text(brain.sessionRunning ? brain.agent.title : brain.tr("Chưa có phiên", "No session"))
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .padding(.horizontal, 11).padding(.vertical, 6)
+            .glassEffect(.regular, in: .capsule)
+        }
+        .animation(.smooth, value: brain.partial)
+    }
+
+    private var heardLine: String {
+        if !brain.partial.isEmpty { return "→ “\(brain.partial)”" }
+        if !brain.heard.isEmpty { return "“\(brain.heard)”" }
+        if brain.phase == .off { return brain.tr("Mic đang tắt", "Mic is off") }
+        return brain.tr("Chưa nghe thấy gì… (\(brain.micInfo))", "Nothing heard yet… (\(brain.micInfo))")
+    }
+
+    private var controls: some View {
+        GlassEffectContainer(spacing: 14) {
+            HStack(spacing: 12) {
+                GlassButton(symbol: brain.listeningEnabled ? "mic.fill" : "mic.slash", active: brain.listeningEnabled) { brain.toggleListening() }
+                Button { brain.chooseFolder() } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "folder.fill")
+                            .font(.system(size: 19))
+                            .foregroundStyle(Color.primary)
+                            .frame(width: 26, height: 24)
+                        Marquee(text: brain.workingDirLabel, font: .system(size: 14, weight: .regular), width: 170)
+                    }
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 14).frame(height: 44)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .help("\(brain.workingDir)\n" + brain.tr("Chọn thư mục làm việc", "Choose working folder"))
+
+                // Bấm nhanh: tắt / bật tiếng. Giữ (hoặc chuột phải): mở thanh trượt âm lượng.
+                Image(systemName: brain.volumeSymbol)
+                    .font(.system(size: 16, weight: .medium))
+                    .frame(width: 44, height: 44)
+                    .foregroundStyle(Color.primary)
+                    .contentShape(Circle())
+                    .glassEffect(showVolume || brain.muted ? .regular.tint(.white.opacity(0.12)).interactive() : .regular.interactive(), in: .circle)
+                    .onTapGesture { brain.muted.toggle(); brain.flash(brain.muted ? "🔇" : "🔊") }
+                    .onLongPressGesture(minimumDuration: 0.35) { showVolume = true }
+                    .contextMenu { Button(brain.tr("Chỉnh âm lượng…", "Volume…")) { showVolume = true } }
+                    .help(brain.tr("Bấm: tắt/bật tiếng · Giữ: chỉnh âm lượng", "Click: mute/unmute · Hold: volume"))
+                    .popover(isPresented: $showVolume, arrowEdge: .top) { VolumeView(brain: brain) }
+                GlassButton(symbol: "text.line.first.and.arrowtriangle.forward", active: showHelp) { showHelp.toggle() }
+                    .popover(isPresented: $showHelp, arrowEdge: .top) { VoiceHelpView(brain: brain) }
+
+                GlassButton(symbol: "play.fill", active: showAgents) { showAgents.toggle() }
+                    .popover(isPresented: $showAgents, arrowEdge: .top) {
+                        AgentMenuView(brain: brain, dismiss: { showAgents = false },
+                                      edit: { a in showAgents = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { editingAgent = a } })
+                    }
+                    .sheet(item: $editingAgent) { a in AgentEditor(brain: brain, agent: a) { editingAgent = nil } }
+
+                Spacer(minLength: 0)
+
+                Picker("", selection: $brain.lang) {
+                    ForEach(Lang.allCases) { Text($0.short).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 84)
+
+                GlassButton(symbol: "cup.and.saucer.fill", active: showCoffee) { showCoffee.toggle() }
+                    .popover(isPresented: $showCoffee, arrowEdge: .top) { CoffeeView(brain: brain) }
+
+                GlassButton(symbol: "gearshape", active: false) { showSettings.toggle() }
+                    .popover(isPresented: $showSettings) { SettingsView(brain: brain) }
+            }
+        }
+    }
+}
+
+struct GlassButton: View {
+    let symbol: String
+    let active: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .medium))
+                .frame(width: 44, height: 44)
+                .foregroundStyle(Color.primary)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(active ? .regular.tint(.white.opacity(0.12)).interactive() : .regular.interactive(), in: .circle)
+    }
+}
+
+/// View nhận phím và chuyển thẳng vào terminal.
+struct KeyCatcher: NSViewRepresentable {
+    var focusTick: Int
+    var onKey: (NSEvent) -> Void
+
+    final class Coordinator { var tick = -1 }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class CatcherView: NSView {
+        var onKey: (NSEvent) -> Void = { _ in }
+        override var acceptsFirstResponder: Bool { true }
+        override func keyDown(with event: NSEvent) { onKey(event) }
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            guard window?.firstResponder === self, event.modifierFlags.contains(.command),
+                  event.charactersIgnoringModifiers == "v" else { return false }
+            onKey(event); return true
+        }
+        override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
+    }
+
+    func makeNSView(context: Context) -> CatcherView {
+        let v = CatcherView(); v.onKey = onKey
+        return v
+    }
+    func updateNSView(_ v: CatcherView, context: Context) {
+        v.onKey = onKey
+        if context.coordinator.tick != focusTick {
+            context.coordinator.tick = focusTick
+            DispatchQueue.main.async { v.window?.makeFirstResponder(v) }
+        }
+    }
+}
+
+struct TerminalPanel: View {
+    @Bindable var brain: Brain
+    @Environment(\.colorScheme) private var scheme
+
+    private var bg: Color { scheme == .dark ? .black : .white }
+    private var fg: Color { scheme == .dark ? Color(white: 0.92) : Color(white: 0.08) }
+    private let cols: CGFloat = 110
+
+    var body: some View {
+        VStack(spacing: 0) {
+            GeometryReader { geo in
+                // Co chữ để vừa đủ 110 cột, không bị xuống dòng.
+                let fs = min(15, max(8, (geo.size.width - 28) / (cols * 0.602)))
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            if brain.styledRuns.isEmpty {
+                                Text(brain.screenText.isEmpty
+                                     ? brain.tr("Nói “Jarvis, mở Claude” hoặc “Jarvis, mở Kiro”.\nSpace: đọc vài dòng cuối. Gõ phím như terminal bình thường.",
+                                                "Say “Jarvis, open Claude” or “Jarvis, open Kiro”.\nSpace: read the last lines. Type as in a normal terminal.")
+                                     : brain.screenText)
+                                    .font(.system(size: fs, design: .monospaced))
+                                    .foregroundStyle(brain.screenText.isEmpty ? fg.opacity(0.45) : fg)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                Text(ANSI.attributed(brain.styledRuns, dark: scheme == .dark, fg: fg, bg: bg, size: fs))
+                                    .font(.system(size: fs, design: .monospaced))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            Color.clear.frame(height: 1).id("end")
+                        }
+                        .padding(14)
+                        .background(KeyCatcher(focusTick: brain.focusTick) { brain.terminalKey($0) })
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { brain.focusTick += 1 }
+                    .onChange(of: brain.screenText) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+                }
+            }
+            Divider().opacity(0.3)
+            HStack(spacing: 8) {
+                if brain.sessionRunning {
+                    Text(brain.tr("Space: đọc  ·  ⌥Space luôn đọc", "Space: read  ·  ⌥Space always reads"))
+                        .font(.system(size: 11)).foregroundStyle(fg.opacity(0.45))
+                    Spacer(minLength: 0)
+                } else {
+                    Text("›").font(.system(size: 14, design: .monospaced)).foregroundStyle(fg.opacity(0.5))
+                    TextField(brain.tr("Gõ “open claude” hoặc “open kiro” rồi Enter…", "Type “open claude” or “open kiro”, then Enter…"),
+                              text: $brain.manualInput)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5, design: .monospaced))
+                        .foregroundStyle(fg)
+                        .onSubmit { brain.submitManual() }
+                }
+                Image(systemName: "circle.lefthalf.filled").font(.system(size: 11)).foregroundStyle(fg.opacity(0.5))
+                Slider(value: $brain.terminalAlpha, in: 0.1...1, onEditingChanged: { if !$0 { brain.focusTick += 1 } })
+                    .controlSize(.mini)
+                    .frame(width: 70)
+                    .help(brain.tr("Độ trong suốt của terminal", "Terminal opacity"))
+                ForEach(keys, id: \.0) { k in
+                    Button(k.0) { brain.key(k.1); brain.focusTick += 1 }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(fg.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+                        .foregroundStyle(fg)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 9)
+        }
+        .background(bg.opacity(brain.terminalAlpha), in: RoundedRectangle(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(fg.opacity(0.12)))
+        .clipShape(RoundedRectangle(cornerRadius: 22))
+    }
+    private let keys: [(String, [UInt8])] = [("↑", [27, 91, 65]), ("↓", [27, 91, 66]), ("⏎", [13]), ("Esc", [27]), ("y", [121]), ("n", [110]), ("^C", [3])]
+}
+
+struct SettingsView: View {
+    @Bindable var brain: Brain
+
+    private var voiceStatusText: String {
+        switch brain.voiceStatus {
+        case .notInstalled: return brain.tr("Chưa tải giọng này.", "This voice is not downloaded yet.")
+        case .installing: return brain.tr("Đang tải và cài đặt… (giữ app mở)", "Downloading and installing… (keep the app open)")
+        case .stopped: return brain.tr("Chưa chạy", "Not running")
+        case .starting: return brain.tr("Đang nạp model… (tạm dùng giọng hệ thống)", "Loading model… (using system voice meanwhile)")
+        case .ready: return brain.tr("Sẵn sàng · chạy trên máy, miễn phí", "Ready · runs on this Mac, free")
+        case .failed(let e): return brain.tr("Lỗi: \(e). Đang dùng giọng hệ thống.", "Error: \(e). Using system voice.")
+        }
+    }
+    var body: some View {
+        Form {
+            Picker(brain.tr("Ngôn ngữ", "Language"), selection: $brain.lang) {
+                ForEach(Lang.allCases) { Text($0.label).tag($0) }
+            }
+            Picker(brain.tr("Trợ lý mặc định", "Default agent"), selection: $brain.agent) {
+                ForEach(brain.agents) { Text($0.title).tag($0) }
+            }
+            Picker(brain.tr("Giọng đọc", "Voice engine"), selection: $brain.ttsEngine) {
+                Text(brain.tr("Hệ thống macOS", "macOS system")).tag(Speaker.Engine.system)
+                Text(brain.tr("VieNeu (cục bộ, tự nhiên)", "VieNeu (local, natural)")).tag(Speaker.Engine.local)
+            }
+            if brain.ttsEngine == .local {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(voiceStatusText).font(.caption).foregroundStyle(brain.voiceStatus == .ready ? .green : .secondary)
+                    switch brain.voiceStatus {
+                    case .notInstalled, .failed:
+                        Button(brain.tr("Tải giọng VieNeu (~1,5 GB)", "Download VieNeu voice (~1.5 GB)")) { brain.installVoice() }
+                        Text(brain.tr("Miễn phí, chạy offline trên máy. Cần internet một lần để tải.", "Free, runs offline on this Mac. Needs internet once to download."))
+                            .font(.caption2).foregroundStyle(.secondary)
+                    case .installing(let line):
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(line).font(.system(size: 10, design: .monospaced)).lineLimit(1).truncationMode(.head)
+                        }
+                        Button(brain.tr("Huỷ", "Cancel")) { brain.cancelVoiceInstall() }
+                    default: EmptyView()
+                    }
+                }
+            }
+            Toggle(brain.tr("Giọng nam trầm ấm", "Warm deep male voice"), isOn: $brain.maleVoice)
+            if brain.maleVoice {
+                LabeledContent(brain.tr("Độ trầm", "Depth")) {
+                    Slider(value: $brain.voicePitch, in: 0.7...1.1).frame(width: 150)
+                }
+            }
+            LabeledContent(brain.tr("Tốc độ đọc", "Speech rate")) {
+                Slider(value: $brain.rate, in: 0.35...0.65).frame(width: 150)
+            }
+            LabeledContent(brain.tr("Thư mục", "Folder")) {
+                HStack {
+                    Text(brain.workingDir).lineLimit(1).truncationMode(.head).frame(maxWidth: 160)
+                    Button(brain.tr("Chọn…", "Choose…")) { brain.chooseFolder() }
+                }
+            }
+            if brain.isWorkingDirTrusted {
+                Button(brain.tr("Bỏ tin tưởng thư mục này", "Stop trusting this folder")) { brain.untrustWorkingDir() }
+            }
+            Button(brain.tr("Thử giọng đọc", "Test voice")) { brain.testVoice() }
+            Button(brain.tr("Giới thiệu JarvisTerminal \(AppInfo.version)", "About JarvisTerminal \(AppInfo.version)")) { AppInfo.showAbout() }
+            Text(brain.tr("Lệnh giọng nói: “dừng”, “đọc lại”, “enter”, “huỷ”, “tiếng Anh”, “đóng phiên”.",
+                          "Voice commands: “stop”, “repeat”, “enter”, “escape”, “Vietnamese”, “close session”."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+        .frame(width: 380)
+        .padding(8)
+    }
+}
+
+/// Hướng dẫn lệnh giọng nói (Việt / Anh), mở từ nút trên thanh dưới.
+struct VoiceHelpView: View {
+    let brain: Brain
+
+    private struct Row: Identifiable { let id = UUID(); let vi: String; let en: String; let what: String; let whatEn: String }
+    private let rows: [Row] = [
+        .init(vi: "Jarvis, mở Claude / mở Kiro", en: "Jarvis, open Claude / open Kiro", what: "Mở terminal và chạy CLI", whatEn: "Open terminal and run the CLI"),
+        .init(vi: "Jarvis, <câu lệnh>", en: "Jarvis, <your request>", what: "Dán vào CLI và Enter", whatEn: "Paste into the CLI and press Enter"),
+        .init(vi: "lên / xuống / trái / phải", en: "up / down / left / right", what: "Phím mũi tên (chọn menu)", whatEn: "Arrow keys (pick a menu item)"),
+        .init(vi: "enter / ok / xác nhận / đồng ý", en: "enter / ok", what: "Nhấn Enter", whatEn: "Press Enter"),
+        .init(vi: "huỷ / escape", en: "escape / esc", what: "Nhấn Esc", whatEn: "Press Esc"),
+        .init(vi: "tab", en: "tab", what: "Nhấn Tab", whatEn: "Press Tab"),
+        .init(vi: "dừng / im lặng", en: "stop / silence", what: "Dừng đọc", whatEn: "Stop reading"),
+        .init(vi: "đọc lại / nhắc lại", en: "repeat / read again", what: "Đọc lại kết quả gần nhất", whatEn: "Read the last result again"),
+        .init(vi: "tiếng Việt / tiếng Anh", en: "Vietnamese / English", what: "Đổi ngôn ngữ nhận dạng", whatEn: "Switch recognition language"),
+        .init(vi: "đóng phiên", en: "close session", what: "Đóng terminal", whatEn: "Close the terminal"),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(brain.tr("Lệnh giọng nói", "Voice commands")).font(.headline)
+            Text(brain.tr("Nói “Jarvis” trước, rồi nói lệnh. Lệnh ngắn (≤ 2 từ) chạy khi đã có terminal.",
+                          "Say “Jarvis” first, then the command. Short commands (≤ 2 words) need a running terminal."))
+                .font(.caption).foregroundStyle(.secondary)
+            Divider()
+            ForEach(rows) { r in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("🇻🇳 \(r.vi)").font(.system(size: 12.5, weight: .medium))
+                    Text("🇬🇧 \(r.en)").font(.system(size: 12.5, weight: .medium))
+                    Text(brain.tr(r.what, r.whatEn)).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Divider()
+            Text(brain.tr("Khi chưa đọc: Space 1 lần = đọc 6 dòng cuối, 3 lần = đọc 3 dòng cuối (thường là các lựa chọn).", "When idle: Space ×1 = read last 6 lines, ×3 = read last 3 lines (usually the options)."))
+                .font(.caption).foregroundStyle(.secondary)
+            Text(brain.tr("Khi đang đọc: Space 1 lần = tạm dừng / tiếp tục, 2 lần = bỏ qua dòng này, 3 lần = huỷ đọc.",
+                          "While reading: Space ×1 = pause / resume, ×2 = skip this line, ×3 = cancel reading."))
+                .font(.caption).foregroundStyle(.secondary)
+            Text(brain.tr("Giữ Space để nói (không cần “Jarvis”), thả ra để gửi lệnh. Chạm quả cầu cũng nói ngay.", "Hold Space to talk (no “Jarvis” needed), release to send. Tapping the orb also works."))
+                .font(.caption).foregroundStyle(.secondary)
+            Button(brain.tr("Đọc lại kết quả (Space)", "Read result (Space)")) { brain.toggleRead() }
+        }
+        .padding(16)
+        .frame(width: 360)
+    }
+}
+
+/// Mời tác giả một ly cà phê qua Momo.
+struct CoffeeView: View {
+    let brain: Brain
+    @State private var copied = false
+    @State private var copiedMail = false
+    private let email = "anhle.ait@gmail.com"
+    private let phone = "0838059792"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("☕ " + brain.tr("Mời mình ly cà phê", "Buy me a coffee")).font(.headline)
+            Text(brain.tr("Mình làm app này để bạn không phải làm nó nữa. Nếu bạn thấy thích những gì mình đang làm, hãy mời mình một ly cà phê nhé. Cảm ơn bạn rất nhiều!",
+                          "I built this so you don’t have to. If you like what I’m doing, feel free to buy me a coffee. Thank you so much!"))
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 6) {
+                if let url = Bundle.main.url(forResource: "MomoQR", withExtension: "png"), let img = NSImage(contentsOf: url) {
+                    // Mã QR thật của tác giả (VietQR / MoMo).
+                    Image(nsImage: img)
+                        .resizable().interpolation(.high)
+                        .aspectRatio(img.size, contentMode: .fit)
+                        .frame(width: 230)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                } else if let qr = QR.image(QR.momoPayload(phone: phone, name: "LÊ NGỌC ANH"), size: 200) {
+                    Image(nsImage: qr).interpolation(.none).resizable().frame(width: 200, height: 200)
+                        .padding(10).background(.white, in: RoundedRectangle(cornerRadius: 14))
+                }
+                Text(brain.tr("Quét bằng MoMo hoặc app ngân hàng (VietQR)", "Scan with MoMo or any banking app (VietQR)"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("MoMo").font(.caption).foregroundStyle(.secondary)
+                Text(phone).font(.system(size: 22, weight: .semibold, design: .monospaced)).textSelection(.enabled)
+                Text("LÊ NGỌC ANH").font(.system(size: 13, weight: .medium))
+            }
+            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .glassEffect(.regular, in: .rect(cornerRadius: 14))
+            Button(copied ? brain.tr("Đã sao chép ✓", "Copied ✓") : brain.tr("Sao chép số MoMo", "Copy MoMo number")) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(phone, forType: .string)
+                copied = true
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                Text(brain.tr("Góp ý / phản hồi", "Feedback / contact")).font(.caption).foregroundStyle(.secondary)
+                Text(email).font(.system(size: 14, weight: .medium, design: .monospaced)).textSelection(.enabled)
+                HStack {
+                    Button(copiedMail ? brain.tr("Đã sao chép ✓", "Copied ✓") : brain.tr("Sao chép email", "Copy email")) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(email, forType: .string)
+                        copiedMail = true
+                    }
+                    Button(brain.tr("Gửi email", "Send email")) {
+                        let subject = "JarvisTerminal feedback".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                        if let u = URL(string: "mailto:\(email)?subject=\(subject)") { NSWorkspace.shared.open(u) }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 340)
+    }
+}
+
+/// Chữ một dòng; nếu dài hơn khung thì chạy qua lại (marquee).
+struct Marquee: View {
+    let text: String
+    var font: Font
+    var width: CGFloat
+    @State private var textW: CGFloat = 0
+
+    var body: some View {
+        let overflow = max(0, textW - width)
+        TimelineView(.animation(paused: overflow == 0)) { tl in
+            let x = overflow == 0 ? 0 : offset(overflow, tl.date.timeIntervalSinceReferenceDate)
+            Text(text)
+                .font(font)
+                .lineLimit(1)
+                .fixedSize()
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { textW = $0 }
+                .offset(x: -x)
+                .frame(width: min(width, max(textW, 1)), alignment: .leading)
+                .clipped()
+        }
+        .frame(width: width, alignment: .leading)
+    }
+
+    /// Dừng 1s ở đầu, chạy tới cuối, dừng 1s, chạy về.
+    private func offset(_ overflow: CGFloat, _ t: TimeInterval) -> CGFloat {
+        let speed: Double = 38, pause = 1.0
+        let dur = Double(overflow) / speed
+        let ph = t.truncatingRemainder(dividingBy: (dur + pause) * 2)
+        if ph < pause { return 0 }
+        if ph < pause + dur { return CGFloat((ph - pause) * speed) }
+        if ph < 2 * pause + dur { return overflow }
+        return overflow - CGFloat((ph - 2 * pause - dur) * speed)
+    }
+}
+
+/// Tạo mã QR bằng CoreImage (không cần thư viện ngoài).
+enum QR {
+    /// Định dạng mã nhận tiền cá nhân của MoMo: 2|99|SĐT|Tên|Email|0|0|Số tiền|Lời nhắn|transfer_myqr (số tiền 0 = người quét tự nhập).
+    static func momoPayload(phone: String, name: String, amount: Int = 0, note: String = "") -> String {
+        "2|99|\(phone)|\(name)||0|0|\(amount)|\(note)|transfer_myqr"
+    }
+
+    static func image(_ text: String, size: CGFloat) -> NSImage? {
+        guard let f = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        f.setValue(Data(text.utf8), forKey: "inputMessage")
+        f.setValue("M", forKey: "inputCorrectionLevel")
+        guard let out = f.outputImage else { return nil }
+        let k = max(1, (size * 2 / out.extent.width).rounded(.down))
+        let scaled = out.transformed(by: CGAffineTransform(scaleX: k, y: k))
+        let rep = NSCIImageRep(ciImage: scaled)
+        let img = NSImage(size: NSSize(width: rep.size.width / 2, height: rep.size.height / 2))
+        img.addRepresentation(rep)
+        return img
+    }
+}
+
+
+/// Danh sách mở trợ lý (Kiro, Claude, lệnh tự thêm), hiện dạng popover có mũi tên.
+struct AgentMenuView: View {
+    let brain: Brain
+    var dismiss: () -> Void
+    var edit: (Agent) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(brain.agents) { a in
+                HStack(spacing: 0) {
+                    row(symbol: "terminal", title: brain.tr("Mở \(a.title)", "Open \(a.title)")) { brain.launch(a) }
+                    if !a.builtin {
+                        iconButton("pencil") { edit(a) }
+                        iconButton("trash") { brain.deleteAgent(a) }
+                    }
+                }
+            }
+            Divider().padding(.vertical, 3)
+            row(symbol: "plus.circle", title: brain.tr("Tạo lệnh mở mới…", "New launcher…")) {
+                edit(Agent(id: UUID().uuidString, title: "", voice: "", command: ""))
+            }
+            if brain.sessionRunning {
+                row(symbol: "xmark.circle", title: brain.tr("Đóng phiên", "Close session")) { brain.closeSession() }
+            }
+        }
+        .padding(8)
+        .frame(width: 240)
+    }
+
+    private func iconButton(_ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(Color.primary.opacity(0.7))
+                .frame(width: 24, height: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func row(symbol: String, title: String, action: @escaping () -> Void) -> some View {
+        Button {
+            dismiss(); action()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).frame(width: 18)
+                Text(title).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Color.primary)
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Form thêm / sửa một lệnh mở trợ lý AI.
+struct AgentEditor: View {
+    let brain: Brain
+    @State var agent: Agent
+    var close: () -> Void
+
+    private var valid: Bool {
+        !agent.title.trimmingCharacters(in: .whitespaces).isEmpty
+            && !agent.command.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    var body: some View {
+        let hint = agent.voice.isEmpty ? "Open Claude" : agent.voice
+        VStack(alignment: .leading, spacing: 14) {
+            Text(brain.tr("Lệnh mở trợ lý AI", "AI assistant launcher")).font(.headline)
+            Form {
+                TextField(brain.tr("Tên", "Name"), text: $agent.title, prompt: Text("Claude"))
+                TextField(brain.tr("Giọng nói (gợi ý)", "Voice (hint)"), text: $agent.voice, prompt: Text("Open Claude"))
+                TextField(brain.tr("Lệnh", "Command"), text: $agent.command, prompt: Text("claude"))
+                    .font(.system(.body, design: .monospaced))
+            }
+            .formStyle(.grouped)
+            Text(brain.tr("Nói “Jarvis, \(hint)” hoặc chọn trong menu ▶ để gõ lệnh này vào terminal.",
+                          "Say “Jarvis, \(hint)” or pick it from the ▶ menu to type this command in the terminal."))
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button(brain.tr("Huỷ", "Cancel"), role: .cancel) { close() }
+                Button(brain.tr("Lưu", "Save")) {
+                    var a = agent
+                    a.title = a.title.trimmingCharacters(in: .whitespaces)
+                    a.voice = a.voice.trimmingCharacters(in: .whitespaces)
+                    a.command = a.command.trimmingCharacters(in: .whitespaces)
+                    if a.voice.isEmpty { a.voice = "Open \(a.title)" }
+                    brain.saveAgent(a)
+                    close()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!valid)
+            }
+        }
+        .padding(18)
+        .frame(width: 400)
+    }
+}
+
+/// Huy hiệu kính bung ra giữa màn hình rồi nở thêm và mờ đi.
+struct KeyBadge: View {
+    let flash: KeyFlash
+    @State private var scale: CGFloat = 0.4
+    @State private var opacity: Double = 0
+
+    var body: some View {
+        Text(flash.label)
+            .font(.system(size: flash.wide ? 22 : (flash.label.count > 1 ? 36 : 56), weight: .semibold, design: .rounded))
+            .foregroundStyle(Color.primary)
+            .lineLimit(1)
+            .padding(.horizontal, flash.wide ? 24 : 0)
+            .frame(minWidth: flash.wide ? 0 : 112, minHeight: flash.wide ? 58 : 112)
+            .glassEffect(.regular, in: .rect(cornerRadius: flash.wide ? 29 : 32))
+            .scaleEffect(scale)
+            .opacity(opacity)
+            .onAppear {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.55)) { scale = 1; opacity = 1 }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) {
+                    withAnimation(.easeOut(duration: 0.65)) { scale = 1.4; opacity = 0 }
+                }
+            }
+    }
+}
+
+/// Thanh trượt dọc chỉnh âm lượng đọc, kèm nút tắt tiếng.
+struct VolumeView: View {
+    @Bindable var brain: Brain
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Text("\(Int((brain.muted ? 0 : brain.volume) * 100))%")
+                .font(.system(size: 13, weight: .medium, design: .rounded)).monospacedDigit()
+            VerticalSlider(value: Binding(get: { brain.muted ? 0 : brain.volume }, set: { brain.volume = $0 }))
+            Button { brain.muted.toggle() } label: {
+                Image(systemName: "speaker.slash.fill").font(.system(size: 15)).frame(width: 34, height: 34)
+                    .foregroundStyle(brain.muted ? Color.red : Color.primary)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(brain.muted ? .regular.tint(.red.opacity(0.25)).interactive() : .regular.interactive(), in: .circle)
+            .help(brain.tr("Tắt / bật tiếng", "Mute / unmute"))
+            Text(brain.tr("Chỉ giọng đọc của app", "App voice only"))
+                .font(.system(size: 10)).foregroundStyle(.secondary)
+        }
+        .padding(14)
+    }
+}
+
+/// Thanh trượt dọc tự vẽ (Slider chuẩn xoay 90° không nhận chuột đúng vùng trên macOS).
+struct VerticalSlider: View {
+    @Binding var value: Double
+    var height: CGFloat = 150
+    private let thumb: CGFloat = 24
+
+    var body: some View {
+        let travel = height - thumb
+        ZStack(alignment: .bottom) {
+            Capsule().fill(Color.primary.opacity(0.18)).frame(width: 8, height: height)
+            Capsule().fill(Color.accentColor).frame(width: 8, height: thumb / 2 + CGFloat(value) * travel)
+            Circle().fill(.white)
+                .frame(width: thumb, height: thumb)
+                .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                .offset(y: -CGFloat(value) * travel)
+        }
+        .frame(width: 36, height: height)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0).onChanged { g in
+                value = Double(min(1, max(0, (height - g.location.y - thumb / 2) / travel)))
+            }
+        )
+        .accessibilityElement()
+        .accessibilityLabel("Volume")
+        .accessibilityValue("\(Int(value * 100))%")
+        .accessibilityAdjustableAction { dir in
+            switch dir {
+            case .increment: value = min(1, value + 0.1)
+            case .decrement: value = max(0, value - 0.1)
+            @unknown default: break
+            }
+        }
+    }
+}

@@ -1,0 +1,128 @@
+import SwiftUI
+
+/// Phân tích mã màu SGR (ESC[...m) thành các đoạn chữ có kiểu, và dựng AttributedString theo theme.
+enum ANSI {
+    enum Color256: Equatable {
+        case idx(Int)
+        case rgb(Int, Int, Int)
+    }
+
+    struct Run {
+        var text: String
+        var fg: Color256?
+        var bg: Color256?
+        var bold = false, italic = false, underline = false, inverse = false
+    }
+
+    static func parse(_ s: String) -> [Run] {
+        var runs: [Run] = []
+        var cur = Run(text: "")
+        var buf = ""
+        func flush() {
+            if !buf.isEmpty { var r = cur; r.text = buf; runs.append(r); buf = "" }
+        }
+        let chars = Array(s.unicodeScalars)
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if c == "\u{1B}", i + 1 < chars.count, chars[i + 1] == "[" {
+                var j = i + 2
+                var params = ""
+                while j < chars.count, !(chars[j].value >= 0x40 && chars[j].value <= 0x7E) { params.unicodeScalars.append(chars[j]); j += 1 }
+                if j < chars.count, chars[j] == "m" {
+                    flush()
+                    apply(params, &cur)
+                }
+                i = j + 1
+                continue
+            }
+            buf.unicodeScalars.append(c)
+            i += 1
+        }
+        flush()
+        return runs
+    }
+
+    private static func apply(_ params: String, _ r: inout Run) {
+        let p = params.isEmpty ? [0] : params.split(separator: ";", omittingEmptySubsequences: false).map { Int($0) ?? 0 }
+        var i = 0
+        while i < p.count {
+            let n = p[i]
+            switch n {
+            case 0: r = Run(text: "")
+            case 1: r.bold = true
+            case 3: r.italic = true
+            case 4: r.underline = true
+            case 7: r.inverse = true
+            case 22: r.bold = false
+            case 23: r.italic = false
+            case 24: r.underline = false
+            case 27: r.inverse = false
+            case 30...37: r.fg = .idx(n - 30)
+            case 90...97: r.fg = .idx(n - 90 + 8)
+            case 39: r.fg = nil
+            case 40...47: r.bg = .idx(n - 40)
+            case 100...107: r.bg = .idx(n - 100 + 8)
+            case 49: r.bg = nil
+            case 38, 48:
+                var col: Color256?
+                if i + 2 < p.count, p[i + 1] == 5 { col = .idx(p[i + 2]); i += 2 }
+                else if i + 4 < p.count, p[i + 1] == 2 { col = .rgb(p[i + 2], p[i + 3], p[i + 4]); i += 4 }
+                if n == 38 { r.fg = col } else { r.bg = col }
+            default: break
+            }
+            i += 1
+        }
+    }
+
+    // MARK: Màu
+    private static func hex(_ v: Int) -> (Double, Double, Double) {
+        (Double((v >> 16) & 255) / 255, Double((v >> 8) & 255) / 255, Double(v & 255) / 255)
+    }
+
+    private static let darkPalette = [0x000000, 0xcd3131, 0x0dbc79, 0xe5e510, 0x2472c8, 0xbc3fbc, 0x11a8cd, 0xe5e5e5,
+                                      0x666666, 0xf14c4c, 0x23d18b, 0xf5f543, 0x3b8eea, 0xd670d6, 0x29b8db, 0xffffff]
+    private static let lightPalette = [0x000000, 0xcd3131, 0x107c10, 0x949800, 0x0451a5, 0xbc05bc, 0x0598bc, 0x555555,
+                                       0x666666, 0xcd3131, 0x13a10e, 0xb5ba00, 0x0451a5, 0xbc05bc, 0x0598bc, 0xa5a5a5]
+
+    private static func rgb(_ c: Color256, dark: Bool) -> (Double, Double, Double) {
+        switch c {
+        case .rgb(let r, let g, let b): return (Double(r) / 255, Double(g) / 255, Double(b) / 255)
+        case .idx(let n):
+            if n < 16 { return hex((dark ? darkPalette : lightPalette)[n]) }
+            if n < 232 {
+                let k = n - 16
+                func lv(_ x: Int) -> Double { x == 0 ? 0 : Double(55 + 40 * x) / 255 }
+                return (lv(k / 36), lv((k / 6) % 6), lv(k % 6))
+            }
+            let g = Double(8 + 10 * (n - 232)) / 255
+            return (g, g, g)
+        }
+    }
+
+    /// Dựng chữ có màu; chữ quá sáng/tối so với nền của theme được kéo về màu mặc định để luôn đọc được.
+    static func attributed(_ runs: [Run], dark: Bool, fg: SwiftUI.Color, bg: SwiftUI.Color, size: CGFloat) -> AttributedString {
+        var out = AttributedString()
+        for r in runs {
+            var a = AttributedString(r.text)
+            var f: SwiftUI.Color? = r.fg.map { c in let v = rgb(c, dark: dark); return SwiftUI.Color(red: v.0, green: v.1, blue: v.2) }
+            var b: SwiftUI.Color? = r.bg.map { c in let v = rgb(c, dark: dark); return SwiftUI.Color(red: v.0, green: v.1, blue: v.2) }
+            if let c = r.fg {
+                let v = rgb(c, dark: dark)
+                let lum = 0.2126 * v.0 + 0.7152 * v.1 + 0.0722 * v.2
+                if b == nil, (dark && lum < 0.12) || (!dark && lum > 0.88) { f = nil }   // gần trùng màu nền
+            }
+            if r.inverse { swap(&f, &b); if f == nil { f = bg }; if b == nil { b = fg } }
+            a.foregroundColor = f ?? fg
+            if let b { a.backgroundColor = b }
+            if r.bold || r.italic {
+                var font = Font.system(size: size, weight: r.bold ? .bold : .regular, design: .monospaced)
+                if r.italic { font = font.italic() }
+                a.font = font
+            }
+            if r.underline { a.underlineStyle = .single }
+            out += a
+        }
+        return out
+    }
+}

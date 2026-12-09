@@ -1,0 +1,62 @@
+import Foundation
+import CJarvis
+
+/// Swift wrapper quanh lõi Rust (PTY + giả lập terminal).
+final class PTYSession {
+    enum Event {
+        case screen(String)   // toàn bộ nội dung đã làm sạch
+        case styled(String)   // như screen nhưng có mã màu SGR
+        case speak(String)    // phần mới nên đọc
+        case exit
+    }
+
+    private var handle: OpaquePointer?
+    private let sendQueue = DispatchQueue(label: "jarvis.pty.send")
+    let onEvent: (Event) -> Void
+
+    init?(command: String, cwd: String, onEvent: @escaping (Event) -> Void) {
+        self.onEvent = onEvent
+        let callback: JvCallback = { user, kind, text in
+            guard let user else { return }
+            let me = Unmanaged<PTYSession>.fromOpaque(user).takeUnretainedValue()
+            let s = text.map { String(cString: $0) } ?? ""
+            let ev: Event
+            switch Int(kind) {
+            case Int(JV_EV_SCREEN): ev = .screen(s)
+            case Int(JV_EV_SPEAK): ev = .speak(s)
+            case Int(JV_EV_STYLED): ev = .styled(s)
+            default: ev = .exit
+            }
+            DispatchQueue.main.async { me.onEvent(ev) }
+        }
+        // Giữ self sống đến hết chương trình để callback từ luồng Rust luôn an toàn.
+        let user = Unmanaged.passRetained(self).toOpaque()
+        guard let h = jv_start(command, cwd, callback, user) else {
+            Unmanaged<PTYSession>.fromOpaque(user).release()
+            return nil
+        }
+        handle = h
+    }
+
+    /// Dán văn bản vào CLI và nhấn Enter.
+    func send(_ text: String, enter: Bool = true) {
+        sendQueue.async { [weak self] in
+            guard let h = self?.handle else { return }
+            jv_send(h, text, enter ? 1 : 0)
+        }
+    }
+
+    func sendKey(_ bytes: [UInt8]) {
+        sendQueue.async { [weak self] in
+            guard let h = self?.handle else { return }
+            bytes.withUnsafeBufferPointer { jv_send_raw(h, $0.baseAddress, $0.count) }
+        }
+    }
+
+    func stop() {
+        sendQueue.sync {
+            if let h = handle { jv_stop(h) }
+            handle = nil
+        }
+    }
+}

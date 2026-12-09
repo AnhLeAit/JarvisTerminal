@@ -1,0 +1,95 @@
+# JarvisTerminal
+
+App macOS (SwiftUI, Liquid Glass) bọc `kiro-cli` / `claude` trong một terminal do lõi Rust quản lý.
+Nói "Jarvis" → nói lệnh (Việt/Anh) → văn bản được dán vào CLI → vài dòng cuối của kết quả được đọc lên.
+Dùng được khi lái xe: không cần gõ hay nhìn màn hình.
+
+- `core/`: Rust (portable-pty + vt100). Chạy CLI trong PTY, dựng lại màn hình terminal, lọc khung/spinner, chỉ phát phần chữ mới.
+- `Sources/Jarvis`: SwiftUI. `SFSpeechRecognizer` (nhận dạng giọng nói + wake word), `AVSpeechSynthesizer` (đọc).
+
+## Yêu cầu
+macOS 26 trở lên, Xcode, Rust (`~/.cargo/bin`).
+
+## Build và chạy
+```
+./run.sh          # build nếu mã nguồn đổi, rồi mở app (mặc định)
+./run.sh build    # build lõi Rust + Swift, đóng gói build/JarvisTerminal.app
+./run.sh dev      # chạy trực tiếp, log in ra terminal
+./run.sh test     # test của lõi Rust
+./run.sh clean    # xoá build
+```
+
+## Lần đầu dùng
+1. App xin quyền **Microphone** và **Speech Recognition**. Nếu lỡ từ chối: bấm "Cấp quyền" trên thanh trên cùng (mở System Settings), bật quyền, rồi bấm "Thử lại".
+2. Muốn đọc tiếng Việt: System Settings → Accessibility → Spoken Content → System Voice → Manage Voices, tải giọng Việt.
+3. Muốn nhận dạng tiếng Việt: System Settings → Keyboard → Dictation, bật và thêm tiếng Việt.
+
+## Cách dùng
+**Mở CLI.** Nói "Jarvis, open claude" / "Jarvis, mở kiro", hoặc gõ `open claude` / `open kiro` vào ô gõ (khi chưa có phiên).
+App mở một terminal, rồi gõ `claude` hoặc `kiro-cli` và Enter trong đó.
+
+**Ra lệnh.** Nói "Jarvis, <câu lệnh>". Khi bạn im khoảng 1,7 giây, câu lệnh được dán vào CLI và nhấn Enter.
+Chạm vào quả cầu để nói ngay không cần "Jarvis"; chạm lần nữa để chốt lệnh; chạm khi đang đọc để dừng.
+
+**Giữ Space để nói.** Nhấn giữ Space (quá 0,3 giây) là bắt đầu ghi âm, không cần nói "Jarvis". Thả Space là chốt lệnh và gửi vào CLI. Khi đang gõ dở một dòng, Space vẫn là dấu cách; ⌥Space luôn dùng được. Cần bật mic.
+
+**Gõ trực tiếp.** Terminal nhận focus sẵn (bấm vào vùng terminal để lấy lại). Gõ như terminal thường:
+chữ, Enter, Backspace, Tab, Esc, mũi tên, Home/End, Ctrl+chữ cái, ⌘V để dán.
+
+**Đọc kết quả.**
+- Khi CLI trả lời xong, app tự đọc 6 dòng cuối của phần mới.
+- **Space** (khi chưa đọc): 1–2 lần = đọc 6 dòng cuối; **3 lần liên tiếp = đọc 3 dòng cuối** (thường là các lựa chọn). Đọc 6 dòng cuối trên màn hình (thường là các lựa chọn; dòng đang chọn `❯` được đọc là "Đang chọn: …").
+- **Khi đang đọc**: Space 1 lần = tạm dừng / tiếp tục; **2 lần liên tiếp = bỏ qua dòng đang đọc, đọc dòng kế**; **3 lần = huỷ đọc**. (Các lần nhấn cách nhau dưới ~0,35 giây.)
+- Space chỉ đọc khi dòng lệnh đang trống. Nếu bạn đang gõ dở chữ, Space là dấu cách. **⌥Space** luôn đọc.
+
+**Lệnh giọng nói** (nói sau "Jarvis"):
+
+| Nói | Tác dụng |
+|---|---|
+| open / mở + claude / kiro | Mở terminal và chạy CLI |
+| up / lên, down / xuống, left / trái, right / phải | Phím mũi tên |
+| enter, ok, xác nhận, đồng ý | Enter |
+| escape, huỷ | Esc |
+| tab | Tab |
+| stop, dừng, im lặng | Dừng đọc |
+| repeat, đọc lại | Đọc lại kết quả gần nhất |
+| tiếng Việt, English | Đổi ngôn ngữ |
+| đóng phiên, close session | Đóng terminal |
+
+Ví dụ chọn "Yes, I trust this folder": "Jarvis, xuống" rồi "Jarvis, enter".
+
+## Thư mục làm việc và tin tưởng
+Nút thư mục ở thanh dưới (hiện tên thư mục hiện tại) mở hộp chọn thư mục. Sau khi chọn, app hỏi có tin tưởng không:
+- **Claude**: ghi `hasTrustDialogAccepted = true` cho thư mục đó trong `~/.claude.json` (sao lưu một lần ở `~/.claude.json.jarvis.bak`), nên Claude không hỏi "trust folder".
+- **Kiro**: mở bằng `kiro-cli chat --trust-workspace`, bỏ qua câu hỏi "Trust this workspace?".
+- Chỉ bỏ câu hỏi tin tưởng thư mục. Câu hỏi cho phép từng công cụ vẫn giữ nguyên (không dùng `--trust-all-tools`).
+- Thư mục đã tin tưởng có biểu tượng dấu tick. Bỏ tin tưởng trong Cài đặt (⚙).
+- Áp dụng từ lần mở Claude/Kiro kế tiếp.
+
+## Giọng đọc tự nhiên (VieNeu-TTS, tuỳ chọn)
+Mặc định app đọc bằng giọng macOS. Muốn giọng tự nhiên hơn (Việt + Anh, miễn phí, chạy offline trên máy):
+Cài đặt (⚙) → **Giọng đọc** → *VieNeu (cục bộ, tự nhiên)* → **Tải giọng VieNeu**. App tự tải công cụ `uv`, Python 3.12, thư viện `vieneu` và model (khoảng 1–1,5 GB, cần internet một lần), hiện tiến trình ngay trong Cài đặt. Cài xong app tự bật; nếu lỗi sẽ dùng giọng hệ thống.
+Dữ liệu nằm ở `~/Library/Application Support/Jarvis/voice`; xoá thư mục này để gỡ. Chạy tay: `./scripts/setup-voice.sh`.
+
+## Giao diện
+- Terminal chiếm phần lớn cửa sổ: nền đen ở dark mode, nền trắng ở light mode.
+- Hàng trên cùng: quả cầu kính nhỏ (đổi màu theo trạng thái), trạng thái, dòng 👂 và thanh sóng âm.
+- Dòng 👂 hiện nguyên văn mọi thứ mic nghe được, để xác nhận mic hoạt động. Nó cũng hiện lỗi nhận dạng (chữ cam).
+- Thanh trượt nhỏ cạnh các nút phím dưới terminal chỉnh độ trong suốt của terminal (mặc định 1 = đặc).
+- Thanh dưới: mic, loa (bấm nhanh = tắt/bật tiếng; nhấn giữ hoặc chuột phải = thanh trượt dọc chỉnh âm lượng giọng đọc của app, không đổi âm lượng hệ thống), đọc kết quả, mở CLI (▶), VI/EN, cài đặt (ngôn ngữ, tốc độ đọc, thư mục làm việc, thử giọng).
+
+## Xử lý sự cố mic
+| Hiện tượng | Nguyên nhân thường gặp |
+|---|---|
+| Thanh sóng âm đứng yên khi nói | Mic không thu được tiếng: kiểm tra quyền Microphone và thiết bị đầu vào |
+| Sóng âm nhảy nhưng dòng 👂 trống | Chưa có model nhận dạng cho ngôn ngữ đó: bật Dictation, thử đổi VI ↔ EN |
+| Dòng 👂 có chữ nhưng không kích hoạt | Nghe sai từ "Jarvis": thêm cách nghe đó vào `WakeWord.phrases` (`Sources/Jarvis/Core/Language.swift`) |
+
+## Hạn chế
+- Khi app đang đọc, mic tạm tắt để không nghe lại chính nó, nên không ngắt lời bằng giọng được. Dùng Space hoặc chạm quả cầu.
+- Màn hình terminal cố định 110 × 50. Hỗ trợ màu 16/256/truecolor, đậm, nghiêng, gạch chân, đảo màu; màu tự điều chỉnh theo Dark/Light mode.
+- Dòng giống hệt dòng đã đọc sẽ không được tự đọc lại; dùng Space để đọc lại.
+
+## Icon
+`Resources/AppIcon.icon` (Icon Composer, Liquid Glass) được `build.sh` biên dịch bằng `actool` thành `Assets.car`; `Resources/AppIcon.icns` là bản dự phòng.
+Vẽ lại các lớp: `swiftc scripts/icon/main.swift -o /tmp/mkicon && /tmp/mkicon /tmp/out` (xuất `background.png`, `foreground.png`, iconset).

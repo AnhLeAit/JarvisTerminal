@@ -1,0 +1,14 @@
+{
+  "fill-specializations": [{"value": {"automatic-gradient": "display-p3:0.20000,0.30000,0.90000,1.00000"}}],
+  "groups": [
+    {
+      "layers": [
+        {"image-name": "foreground.png", "name": "foreground", "glass": true},
+        {"image-name": "background.png", "name": "background"}
+      ],
+      "shadow": {"kind": "neutral", "opacity": 0.5},
+      "translucency": {"enabled": true, "value": 0.4}
+    }
+  ],
+  "supported-platforms": {"squares": ["macOS"]}
+}
