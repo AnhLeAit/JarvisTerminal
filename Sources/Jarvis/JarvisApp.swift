@@ -5,10 +5,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     private var trimming = false
+    private var statusBar: StatusBarController?
     private var trimQueued = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        MainActor.assumeIsolated { Brain.shared.applyTheme() }
+        MainActor.assumeIsolated {
+            Brain.shared.applyTheme()
+            // Biểu tượng trên thanh menu: thấy ở mọi Desktop, xem trạng thái và đổi cài đặt nhanh.
+            statusBar = StatusBarController(brain: Brain.shared)
+        }
         // Luôn đặt cửa sổ chính ở giữa màn hình khi mở app (SwiftUI dựng cửa sổ hơi trễ nên thử vài lần).
         for t in [0.05, 0.3, 0.8] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { Self.centerMainWindow() } }
         // SwiftUI dựng menu sau khi app khởi động và có thể dựng lại: cắt gọn lại mỗi lần.
@@ -218,12 +223,5 @@ struct JarvisApp: App {
             }
         }
 
-        // Biểu tượng trên thanh menu: thấy ở mọi Desktop, xem trạng thái và đổi cài đặt nhanh.
-        MenuBarExtra {
-            MenuBarMenu(brain: brain)
-        } label: {
-            MenuBarIcon(brain: brain)
-        }
-        .menuBarExtraStyle(.menu)
     }
 }

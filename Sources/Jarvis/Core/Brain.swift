@@ -48,7 +48,20 @@ final class Brain {
     static let shared = Brain()
 
     // MARK: Trạng thái hiển thị
-    var phase: Phase = .off { didSet { if phase != oldValue { updateInputFocus() } } }
+    var phase: Phase = .off { didSet { if phase != oldValue { updateInputFocus(); scheduleTrayPhase() } } }
+    /// Trạng thái hiện trên thanh menu: như `phase` nhưng chỉ đổi khi giữ được ~0,8 giây,
+    /// để biểu tượng không nhấp nháy khi trạng thái đổi liên tục (vd đọc từng dòng, nghe lại sau mỗi câu).
+    var trayPhase: Phase = .off
+    @ObservationIgnored private var trayTask: DispatchWorkItem?
+    private func scheduleTrayPhase() {
+        trayTask?.cancel()
+        let next = phase
+        // Bật / tắt mic thì đổi ngay; các trạng thái khác chờ cho ổn định.
+        if next == .off || trayPhase == .off { trayPhase = next; return }
+        let work = DispatchWorkItem { [weak self] in if self?.trayPhase != next { self?.trayPhase = next } }
+        trayTask = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+    }
     var level: Float = 0
     var partial = ""
     var messages: [Message] = []
