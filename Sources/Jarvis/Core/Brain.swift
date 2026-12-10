@@ -1,3 +1,4 @@
+import Speech
 import AppKit
 import Foundation
 import Observation
@@ -55,6 +56,7 @@ final class Brain {
     var styledRuns: [ANSI.Run] = []
     var sessionRunning = false
     var errorText: String?
+    var offlineLangs: Set<Lang> = [.en]   // ngôn ngữ đã có model nhận dạng offline
     var deniedPane: String?   // Privacy_Microphone / Privacy_SpeechRecognition
     var showTerminal = false
     var manualInput = ""
@@ -63,6 +65,14 @@ final class Brain {
     var trustedDirs: [String] { didSet { defaults.set(trustedDirs, forKey: "trustedDirs") } }
     var ttsEngine: Speaker.Engine { didSet { defaults.set(ttsEngine.rawValue, forKey: "ttsEngine"); if ttsEngine == .local { voiceServer.refreshInstalled(); voiceServer.start() } } }
     var voiceStatus: VoiceServer.Status = .notInstalled
+    var sttStatus: STTServer.Status = .notInstalled
+    @ObservationIgnored let sttServer = STTServer()
+    /// Màn hình cài đặt lần đầu (tải mọi thứ một lần rồi dùng luôn).
+    var showSetup = false
+    var setupRunning = false
+    var setupLine = ""
+    var setupWithVoice = false
+    var setupRequest = 0
     var terminalAlpha: Double { didSet { defaults.set(terminalAlpha, forKey: "termAlpha") } }
     var flashes: [KeyFlash] = []
     var focusTick = 0          // tăng để đưa focus về terminal
@@ -80,7 +90,7 @@ final class Brain {
     private var typed = 0      // số ký tự đang gõ dở ở dòng lệnh (0 = dòng trống / đang ở menu)
 
     // MARK: Cài đặt (lưu UserDefaults)
-    var lang: Lang { didSet { defaults.set(lang.rawValue, forKey: "lang"); speaker.fallback = lang; listener.locale = lang.locale; listener.restart(); AppInfo.localizeMenu() } }
+    var lang: Lang { didSet { defaults.set(lang.rawValue, forKey: "lang"); speaker.fallback = lang; applyLang(); listener.restart(); AppInfo.localizeMenu() } }
     var agent: Agent { didSet { defaults.set(agent.id, forKey: "agent") } }
     var customAgents: [Agent] {
         didSet {
@@ -138,8 +148,34 @@ final class Brain {
 
     var listeningEnabled: Bool { phase != .off }
 
+    /// Giao diện: theo hệ thống / luôn tối / luôn sáng (áp cho mọi cửa sổ của app).
+    enum Theme: String, CaseIterable, Identifiable {
+        case system, dark, light
+        var id: String { rawValue }
+        var appearance: NSAppearance? {
+            switch self {
+            case .system: return nil
+            case .dark: return NSAppearance(named: .darkAqua)
+            case .light: return NSAppearance(named: .aqua)
+            }
+        }
+    }
+    /// Micro: danh sách đang cắm, micro đang dùng, và lựa chọn của người dùng ("" = mặc định của macOS).
+    var micInputs: [AudioInput] = []
+    var micInUse: AudioInput?
+    var micUID: String { didSet { defaults.set(micUID, forKey: "micUID"); listener.preferredMicUID = micUID; listener.reset() } }
+    func refreshMics() {
+        micInputs = AudioDevices.inputs()
+        if phase == .off { micInUse = AudioDevices.resolve(uid: micUID) }
+    }
+
+    var theme: Theme { didSet { defaults.set(theme.rawValue, forKey: "theme"); applyTheme() } }
+    func applyTheme() { NSApp?.appearance = theme.appearance }
+
     init() {
-        lang = Lang(rawValue: defaults.string(forKey: "lang") ?? "") ?? .vi
+        let savedLang = Lang(rawValue: defaults.string(forKey: "lang") ?? "") ?? .en
+        lang = savedLang.offlineReady ? savedLang : .en       // mặc định tiếng Anh; tiếng Việt chỉ khi đã có model offline
+        offlineLangs = Set(Lang.allCases.filter(\.offlineReady))
         let custom = (defaults.data(forKey: "customAgents").flatMap { try? JSONDecoder().decode([Agent].self, from: $0) }) ?? []
         customAgents = custom
         let savedID = defaults.string(forKey: "agent") ?? "kiro"
@@ -159,13 +195,27 @@ final class Brain {
         trustedDirs = defaults.stringArray(forKey: "trustedDirs") ?? []
         personalPhrases = defaults.dictionary(forKey: "personalPhrases") as? [String: [String]] ?? [:]
         terminalAlpha = defaults.object(forKey: "termAlpha") as? Double ?? 1.0
+        theme = Theme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .system
+        micUID = defaults.string(forKey: "micUID") ?? ""
         speaker.rate = Float(rate)
         speaker.fallback = lang
-        listener.locale = lang.locale
+        sttStatus = sttServer.status
+        sttServer.onStatus = { [weak self] st in Task { @MainActor in self?.sttStatus = st } }
+        showSetup = !defaults.bool(forKey: "setupDone")
+        applyLang()
         speaker.preferMale = maleVoice
         speaker.pitch = Float(voicePitch)
         speaker.volume = Float(volume)
         wire()
+        listener.preferredMicUID = micUID
+        listener.onDevice = { [weak self] d in self?.micInUse = d }
+        refreshMics()
+        // Cắm / rút micro (tai nghe Bluetooth, mic USB…): cập nhật danh sách; AVAudioEngine tự dựng lại khi thiết bị đổi.
+        AudioDevices.observe { [weak self] in MainActor.assumeIsolated { self?.refreshMics() } }
+        // Người dùng tải model xong rồi quay lại app: bật sáng nút chuyển ngôn ngữ.
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshOfflineLangs() }
+        }
         voiceStatus = voiceServer.status
         voiceServer.onStatus = { [weak self] st in Task { @MainActor in self?.voiceStatus = st } }
         speaker.useLocal = { [weak self] in self?.ttsEngine == .local && self?.voiceStatus == .ready }
@@ -357,6 +407,101 @@ final class Brain {
             self.listener.start()
             // hold: chỉ ghi kiểu giữ-để-nói nếu ⌘ vẫn đang giữ (người dùng có thể đã thả trong lúc chờ quyền).
             if capture { self.listener.forceCapture(hold: hold && self.talkHolding) }
+        }
+    }
+
+    func refreshOfflineLangs() {
+        let now = Set(Lang.allCases.filter(\.offlineReady))
+        if now != offlineLangs { offlineLangs = now }
+        if !now.contains(lang) { lang = .en }
+    }
+
+    /// Tiếng Việt: dùng PhoWhisper nếu đã cài (wake word "Jarvis" nghe bằng bộ nhận dạng tiếng Anh offline của Apple,
+    /// nghe liên tục và nhẹ); nếu chưa cài mà máy có model tiếng Việt của Apple thì dùng Apple.
+    private func applyLang() {
+        if lang == .vi, STTServer.installed {
+            listener.locale = Lang.en.locale
+            listener.transcribe = { await STTServer.transcribe($0) }
+            sttServer.refreshInstalled()
+            sttServer.start()
+        } else {
+            listener.locale = lang.locale
+            listener.transcribe = nil
+        }
+    }
+
+    /// Cài mọi thứ một lần: quyền Micro + Nhận dạng giọng nói, PhoWhisper (tiếng Việt), tuỳ chọn giọng đọc VieNeu.
+    func installAll() {
+        guard !setupRunning else { return }
+        setupRunning = true
+        setupLine = tr("Xin quyền Micro và Nhận dạng giọng nói…", "Requesting microphone and speech access…")
+        SpeechListener.requestAuthorization { [weak self] ok, _ in
+            guard let self else { return }
+            guard ok else {
+                self.setupRunning = false
+                self.setupLine = self.tr("Chưa có quyền. Bấm “Cấp quyền” rồi thử lại.", "Access denied. Click “Grant access”, then try again.")
+                return
+            }
+            let next = { [weak self] in
+                guard let self else { return }
+                if self.setupWithVoice, !VoiceServer.installed {
+                    self.voiceServer.install()
+                    self.waitVoiceInstall()
+                } else { self.finishSetup(ok: true) }
+            }
+            if STTServer.installed { next(); return }
+            self.sttServer.install { [weak self] ok in
+                guard let self else { return }
+                if ok { next() } else { self.finishSetup(ok: false) }
+            }
+        }
+    }
+
+    private func waitVoiceInstall() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            switch self.voiceStatus {
+            case .installing: self.waitVoiceInstall()
+            case .failed: self.finishSetup(ok: false)
+            default:
+                if self.setupWithVoice { self.ttsEngine = .local }
+                self.finishSetup(ok: true)
+            }
+        }
+    }
+
+    private func finishSetup(ok: Bool) {
+        setupRunning = false
+        refreshOfflineLangs()
+        setupLine = ok ? tr("Xong! Bấm “Bắt đầu dùng”.", "Done! Click “Start”.")
+                       : tr("Cài chưa xong. Kiểm tra mạng rồi bấm “Cài đặt tất cả” lần nữa (phần đã tải sẽ không tải lại).",
+                            "Setup didn't finish. Check your connection and click “Install everything” again (finished parts are kept).")
+        if ok { applyLang(); listener.restart() }
+    }
+
+    /// Mở lại màn hình cài đặt từ Cài đặt (đóng popover trước rồi mới hiện sheet).
+    func openSetup() {
+        setupRequest += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.showSetup = true }
+    }
+
+    func cancelSetup() {
+        sttServer.cancelInstall()
+        voiceServer.cancelInstall()
+    }
+
+    /// Đóng màn hình cài đặt (xong hoặc "Để sau"); mở lại được trong Cài đặt.
+    func closeSetup() {
+        defaults.set(true, forKey: "setupDone")
+        showSetup = false
+        refreshOfflineLangs()
+    }
+
+    /// Mở thẳng trang Dictation (Bàn phím) trong Cài đặt hệ thống.
+    func openDictationSettings() {
+        for u in ["x-apple.systempreferences:com.apple.Keyboard-Settings.extension?Dictation",
+                  "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"] {
+            if let url = URL(string: u), NSWorkspace.shared.open(url) { return }
         }
     }
 
@@ -1411,7 +1556,9 @@ final class Brain {
             if !lastReplyAll.isEmpty { say(lastReplyAll.joined(separator: "\n")) }
             else if sessionRunning { let t = screenTail(20); say(t.isEmpty ? tr("Màn hình chưa có gì.", "Nothing on screen yet.") : t) }
             else { say(tr("Chưa có câu trả lời nào.", "There's no answer yet.")) }
-        case "lang:vi": lang = .vi; say("Đã chuyển sang tiếng Việt.")
+        case "lang:vi":
+            if Lang.vi.offlineReady { offlineLangs.insert(.vi); lang = .vi; say("Đã chuyển sang tiếng Việt.") }
+            else { openSetup(); say("Vietnamese is not installed yet. Please install it in the setup window.") }
         case "lang:en": lang = .en; say("Switched to English.")
         case "close":
             let had = session != nil
@@ -1829,6 +1976,8 @@ final class Brain {
         session?.stop(); session = nil
         voiceServer.stop()
         voiceServer.cancelInstall()
+        sttServer.stop()
+        sttServer.cancelInstall()
     }
 
     func recheckVoice() { voiceServer.refreshInstalled(); if ttsEngine == .local { voiceServer.start() } }

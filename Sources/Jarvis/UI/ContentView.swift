@@ -25,6 +25,8 @@ struct ContentView: View {
         }
         .containerBackground(for: .window) { LiveAurora(brain: brain) }
         .task { brain.focusTick += 1; if brain.phase == .off { brain.startListening() } }
+        .sheet(isPresented: $brain.showSetup) { SetupView(brain: brain).interactiveDismissDisabled() }
+        .onChange(of: brain.setupRequest) { showSettings = false }
     }
 
     /// Hàng đầu nhỏ gọn: quả cầu + trạng thái + sóng âm + phiên.
@@ -97,15 +99,18 @@ struct ContentView: View {
 
                 HStack(spacing: 2) {
                     ForEach(Lang.allCases) { l in
+                        let ready = brain.offlineLangs.contains(l)
                         Button { brain.lang = l } label: {
                             Text(l.short)
                                 .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(Color.primary)
+                                .foregroundStyle(Color.primary.opacity(ready ? 1 : 0.3))
                                 .frame(width: 40, height: 28)
                                 .background(brain.lang == l ? Color.accentColor.opacity(0.45) : Color.clear, in: .rect(cornerRadius: 7))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .disabled(!ready)
+                        .help(ready ? "" : brain.tr("Chưa tải model nhận dạng offline: Cài đặt → Bàn phím → Dictation → Languages", "Offline speech model not installed: Settings → Keyboard → Dictation → Languages"))
                     }
                 }
                 .padding(2)
@@ -346,9 +351,47 @@ struct SettingsView: View {
     }
     var body: some View {
         Form {
-            Picker(brain.tr("Ngôn ngữ", "Language"), selection: $brain.lang) {
-                ForEach(Lang.allCases) { Text($0.label).tag($0) }
+            // Thành phần offline: lỡ đóng màn hình cài đặt lần đầu thì tải lại ở đây.
+            Section(brain.tr("Thành phần offline", "Offline components")) {
+                componentRow(brain.tr("Nhận dạng tiếng Việt (PhoWhisper-medium, ~1 GB)", "Vietnamese recognition (PhoWhisper-medium, ~1 GB)"),
+                             ok: STTServer.installed, busy: { if case .installing = brain.sttStatus { return true } else { return false } }())
+                componentRow(brain.tr("Giọng đọc VieNeu (tuỳ chọn, ~1,5 GB)", "VieNeu voice (optional, ~1.5 GB)"),
+                             ok: VoiceServer.installed, busy: { if case .installing = brain.voiceStatus { return true } else { return false } }())
+                Button(STTServer.installed && VoiceServer.installed
+                       ? brain.tr("Mở màn hình cài đặt…", "Open setup screen…")
+                       : brain.tr("Tải và cài đặt…", "Download and install…")) { brain.openSetup() }
             }
+            Picker(brain.tr("Ngôn ngữ", "Language"), selection: $brain.lang) {
+                ForEach(Lang.allCases) { l in Text(l.label).tag(l).selectionDisabled(!brain.offlineLangs.contains(l)) }
+            }
+            Section(brain.tr("Micro", "Microphone")) {
+                if let m = brain.micInUse {
+                    LabeledContent(brain.tr("Đang dùng", "In use")) {
+                        Label("\(m.name) · \(m.kindLabel(brain.lang == .vi))", systemImage: m.symbol)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                } else {
+                    Text(brain.tr("Không tìm thấy micro", "No microphone found")).foregroundStyle(.orange)
+                }
+                Picker(brain.tr("Chọn micro", "Choose microphone"), selection: $brain.micUID) {
+                    Text(brain.tr("Tự động (theo macOS)", "Automatic (macOS default)")).tag("")
+                    ForEach(brain.micInputs) { d in
+                        Text("\(d.name) (\(d.kindLabel(brain.lang == .vi)))").tag(d.uid)
+                    }
+                }
+                if brain.micInUse?.kind == .bluetooth {
+                    Text(brain.tr("Micro Bluetooth: macOS sẽ hạ chất lượng âm thanh tai nghe khi micro mở. Muốn nghe hay hơn, chọn micro có sẵn của máy.",
+                                  "Bluetooth mic: macOS lowers headphone audio quality while the mic is on. For better sound, pick the built-in mic."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .onAppear { brain.refreshMics() }
+            Picker(brain.tr("Giao diện", "Theme"), selection: $brain.theme) {
+                Text(brain.tr("Theo hệ thống", "System")).tag(Brain.Theme.system)
+                Text(brain.tr("Tối", "Dark")).tag(Brain.Theme.dark)
+                Text(brain.tr("Sáng", "Light")).tag(Brain.Theme.light)
+            }
+            .pickerStyle(.segmented)
             Picker(brain.tr("Trợ lý mặc định", "Default agent"), selection: $brain.agent) {
                 ForEach(brain.agents) { Text($0.title).tag($0) }
             }
@@ -411,6 +454,19 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 380)
         .padding(8)
+    }
+
+    private func componentRow(_ title: String, ok: Bool, busy: Bool) -> some View {
+        HStack {
+            Text(title).font(.callout)
+            Spacer()
+            if busy { ProgressView().controlSize(.small) }
+            else {
+                Label(ok ? brain.tr("Đã cài", "Installed") : brain.tr("Chưa tải", "Not downloaded"),
+                      systemImage: ok ? "checkmark.circle.fill" : "arrow.down.circle")
+                    .font(.caption).foregroundStyle(ok ? .green : .orange)
+            }
+        }
     }
 }
 

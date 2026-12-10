@@ -8,6 +8,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var trimQueued = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated { Brain.shared.applyTheme() }
+        // Luôn đặt cửa sổ chính ở giữa màn hình khi mở app (SwiftUI dựng cửa sổ hơi trễ nên thử vài lần).
+        for t in [0.05, 0.3, 0.8] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { Self.centerMainWindow() } }
         // SwiftUI dựng menu sau khi app khởi động và có thể dựng lại: cắt gọn lại mỗi lần.
         for t in [0.0, 0.3, 1.0] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in self?.trimMenus() } }
         // Không sửa menu ngay trong notification: lúc đó SwiftUI đang cập nhật menu (vd khi đổi ngôn ngữ),
@@ -18,6 +21,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.scheduleTrim()
         }
+    }
+
+    private static func centerMainWindow() {
+        guard let win = NSApp.windows.first(where: { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized }),
+              !win.styleMask.contains(.fullScreen) else { return }
+        win.center()
     }
 
     private func scheduleTrim() {
@@ -84,31 +93,115 @@ enum AppInfo {
         }
     }
 
-    /// Hộp thoại About chuẩn của macOS, kèm lời giới thiệu và liên hệ.
+    private static var aboutWindow: NSWindow?
+
+    /// Cửa sổ About: hình demo bên trái, logo vô-lăng + lời giới thiệu bên phải.
     @MainActor static func showAbout() {
-        let vi = Brain.shared.lang == .vi
-        let credits = NSMutableAttributedString()
-        let body = NSMutableParagraphStyle(); body.alignment = .center
-        func add(_ s: String, bold: Bool = false, link: String? = nil) {
-            var attrs: [NSAttributedString.Key: Any] = [
-                .font: bold ? NSFont.boldSystemFont(ofSize: 11) : NSFont.systemFont(ofSize: 11),
-                .foregroundColor: NSColor.labelColor, .paragraphStyle: body,
-            ]
-            if let link { attrs[.link] = URL(string: link) }
-            credits.append(NSAttributedString(string: s, attributes: attrs))
+        if let w = aboutWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            w.makeKeyAndOrderFront(nil)
+            return
         }
-        add(vi ? "Điều khiển Kiro và Claude bằng giọng nói (Việt / Anh), nghe kết quả đọc lên. Dùng được khi lái xe.\n\n"
-               : "Control Kiro and Claude by voice (Vietnamese / English) and hear the results read aloud. Hands-free for driving.\n\n")
-        add(vi ? "Tác giả: " : "Author: ", bold: true); add("LÊ NGỌC ANH\n")
-        add("anhle.ait@gmail.com\n", link: "mailto:anhle.ait@gmail.com")
-        add(vi ? "\nNếu bạn thích JarvisTerminal, hãy mời mình ly cà phê ☕ (nút Coffee trong app)." : "\nIf you like JarvisTerminal, buy me a coffee ☕ (Coffee button in the app).")
+        let host = NSHostingController(rootView: AboutView(brain: Brain.shared))
+        let w = NSWindow(contentViewController: host)
+        w.title = aboutTitle(Brain.shared.lang)
+        w.styleMask = [.titled, .closable]
+        w.isReleasedWhenClosed = false
+        host.view.layoutSubtreeIfNeeded()
+        w.setContentSize(host.view.fittingSize)   // cao vừa đủ để hiện hết nội dung
+        w.center()
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+            MainActor.assumeIsolated { aboutWindow = nil }
+        }
+        aboutWindow = w
         NSApp.activate(ignoringOtherApps: true)
-        NSApp.orderFrontStandardAboutPanel(options: [
-            .applicationName: "JarvisTerminal",
-            .applicationVersion: AppInfo.version,
-            .version: AppInfo.build,
-            .credits: credits,
-        ])
+        w.makeKeyAndOrderFront(nil)
+    }
+}
+
+struct AboutView: View {
+    let brain: Brain
+    @State private var copied = false
+    private var picture: NSImage? {
+        Bundle.main.url(forResource: "AboutPicture", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let picture {
+                Image(nsImage: picture)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            HStack(spacing: 12) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable().frame(width: 56, height: 56)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("JarvisTerminal").font(.title2.bold())
+                    Text(brain.tr("Phiên bản", "Version") + " \(AppInfo.version) (\(AppInfo.build))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "steeringwheel").font(.title2).foregroundStyle(Color.accentColor)
+                Text("Hands-free").font(.headline)
+            }
+            Text(brain.tr("Hands-free là khi đôi tay bận: đang nấu ăn, chăm con, lái xe… không thể chạm vào máy, nhưng ý tưởng cứ tuôn ra và bạn muốn làm ngay.",
+                          "Hands-free is for when your hands are busy: cooking, looking after the kids, driving… you can't touch the computer, but ideas keep coming and you want to act on them right now."))
+                .font(.callout)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(brain.tr("Chỉ cần gọi “Jarvis”, nói việc cần làm. Jarvis chuyển lệnh cho Kiro hoặc Claude (tiếng Việt / Anh) rồi đọc kết quả cho bạn nghe.",
+                          "Just say “Jarvis” and tell it what to do. Jarvis passes your words to Kiro or Claude (Vietnamese / English) and reads the result back to you."))
+                .font(.callout).foregroundStyle(.secondary)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "lock.shield").font(.title3).foregroundStyle(Color.accentColor)
+                Text(brain.tr("Riêng tư: nhận dạng giọng nói (speech to text) luôn chạy offline ngay trên máy của bạn, không gửi giọng nói ra ngoài, tránh lộ thông tin nhạy cảm.",
+                              "Privacy: speech to text always runs offline, on your own device. Your voice is never sent out, so sensitive information stays with you."))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "arrow.down.circle").font(.title3).foregroundStyle(Color.accentColor)
+                Text(brain.tr("Cài một lần: lần đầu mở app, màn hình “Cài đặt một lần” tải mọi thứ cần dùng (tiếng Việt dùng PhoWhisper-medium của VinAI, miễn phí). Xong là dùng luôn, không cần vào System Settings.",
+                              "One-time setup: on first launch, the “One-time setup” screen downloads everything needed (Vietnamese uses VinAI's free PhoWhisper-medium). Then it just works, no System Settings needed."))
+                    .font(.callout)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(brain.tr("Tác giả: ", "Author: ") + "LÊ NGỌC ANH").font(.caption.bold())
+                HStack(spacing: 8) {
+                    Text("anhle.ait@gmail.com").font(.caption).textSelection(.enabled)
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString("anhle.ait@gmail.com", forType: .string)
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                    } label: {
+                        Label(copied ? brain.tr("Đã chép", "Copied") : brain.tr("Chép", "Copy"),
+                              systemImage: copied ? "checkmark" : "doc.on.doc")
+                    }
+                    Button {
+                        if let url = URL(string: "mailto:anhle.ait@gmail.com") { NSWorkspace.shared.open(url) }
+                    } label: {
+                        Label(brain.tr("Gửi mail", "Send mail"), systemImage: "envelope")
+                    }
+                }
+                .font(.caption)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

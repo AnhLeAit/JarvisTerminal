@@ -19,8 +19,25 @@ final class SpeechListener {
     var bargeIn = false
     /// Trả về false nếu câu nghe được chỉ là tiếng vọng của chính giọng đọc.
     var acceptBargeIn: ((String) -> Bool)?
+    /// Tiếng Việt qua PhoWhisper (offline): wake word vẫn nghe liên tục bằng bộ nhận dạng offline của Apple,
+    /// còn câu lệnh sau "Jarvis" được ghi âm (PCM float32, 16 kHz, mono) rồi giao cho hàm này. nil = dùng Apple cho cả câu lệnh.
+    var transcribe: ((Data) async -> String?)?
+    /// UID micro người dùng chọn trong Cài đặt; nil = theo micro mặc định của macOS.
+    var preferredMicUID: String?
+    /// Micro đang dùng (gọi mỗi lần mở mic).
+    var onDevice: ((AudioInput?) -> Void)?
 
-    private let engine = AVAudioEngine()
+    private let pcmFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
+    private var converter: AVAudioConverter?
+    private var ring: [Float] = []          // ~1,5 giây gần nhất (lock): giữ phần lệnh nói liền sau "Jarvis"
+    private var recording: [Float]?         // đang ghi câu lệnh (lock)
+    private var totalSamples = 0            // tổng số mẫu 16 kHz đã thu (lock)
+    private var requestStart = 0            // totalSamples lúc mở phiên nhận dạng hiện tại (lock): mốc thời gian của Apple
+    private var recordStart = Date()
+    private var recordTimer: Timer?
+
+    private var engine = AVAudioEngine()
+    private var configObserver: NSObjectProtocol?
     private var recognizer: SFSpeechRecognizer?
     private var task: SFSpeechRecognitionTask?
     private let lock = NSLock()
@@ -38,14 +55,14 @@ final class SpeechListener {
     /// Tự phục hồi: bộ nhận dạng (nhất là on-device) đôi khi báo lỗi liên tục (vd 209) hoặc treo không trả kết quả.
     var onRecovered: (() -> Void)?
     private var errorStreak = 0          // số lỗi liên tiếp chưa có kết quả nào xen giữa
-    private var useServer = false        // on-device lỗi nhiều lần: chuyển sang nhận dạng qua máy chủ Apple
     private var lastActivity = Date()    // lần cuối bộ nhận dạng trả về gì đó (main queue)
     private var loudAt = Date.distantPast   // lần cuối mic nghe thấy tiếng đủ lớn (ghi từ audio thread, có lock)
     private var watchdog: Timer?
     /// false khi đang lỗi liên tục hoặc có tiếng nói mà bộ nhận dạng im lặng quá lâu (treo).
     var healthy: Bool { errorStreak == 0 && !stalled }
     private var stalled: Bool {
-        lock.lock(); let loud = loudAt; lock.unlock()
+        lock.lock(); let loud = loudAt; let rec = recording != nil; lock.unlock()
+        if rec { return false }          // đang ghi lệnh cho PhoWhisper: bộ nhận dạng của Apple cố ý tạm nghỉ
         return Date().timeIntervalSince(loud) < 6 && Date().timeIntervalSince(lastActivity) > 8
     }
 
@@ -65,24 +82,35 @@ final class SpeechListener {
     func start() {
         guard !running else { return }
         running = true
+        // Dựng engine mới mỗi lần mở mic: đổi micro (Bluetooth / jack / USB / có sẵn) không bị dính định dạng của micro cũ.
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = nil
+        engine = AVAudioEngine()
         let input = engine.inputNode
+        let device = AudioDevices.resolve(uid: preferredMicUID)
+        if let device, preferredMicUID?.isEmpty == false, let unit = input.audioUnit {
+            AudioDevices.use(device.id, on: unit)
+        }
+        onDevice?(device)
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
             running = false
             onError?("Không tìm thấy micro / No input device")
             return
         }
-        onInfo?("\(Int(format.sampleRate)) Hz · \(locale.identifier)")
-        NotificationCenter.default.removeObserver(self, name: .AVAudioEngineConfigurationChange, object: engine)
-        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+        onInfo?([device.map { "\($0.name) · \($0.kindLabel(true))" }, "\(Int(format.sampleRate)) Hz", locale.identifier]
+                    .compactMap { $0 }.joined(separator: " · "))
+        configObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             guard let self, self.running else { return }
             self.stop()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.start() }
         }
+        converter = AVAudioConverter(from: format, to: pcmFormat)
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buf, _ in
             guard let self else { return }
             self.lock.lock(); self.request?.append(buf); self.lock.unlock()
+            if self.transcribe != nil { self.collect(buf) }
             if let ch = buf.floatChannelData?[0] {
                 let n = Int(buf.frameLength)
                 var sum: Float = 0
@@ -124,7 +152,8 @@ final class SpeechListener {
         running = false
         watchdog?.invalidate(); watchdog = nil
         capturing = false
-        silenceTimer?.invalidate(); restartTimer?.invalidate()
+        silenceTimer?.invalidate(); restartTimer?.invalidate(); recordTimer?.invalidate()
+        lock.lock(); recording = nil; ring = []; lock.unlock()
         gen += 1
         task?.cancel(); task = nil
         lock.lock(); request?.endAudio(); request = nil; lock.unlock()
@@ -137,7 +166,8 @@ final class SpeechListener {
         guard running else { return }
         capturing = false
         manual = false
-        silenceTimer?.invalidate()
+        silenceTimer?.invalidate(); recordTimer?.invalidate()
+        lock.lock(); recording = nil; lock.unlock()
         beginRecognition()
     }
 
@@ -146,6 +176,7 @@ final class SpeechListener {
         guard running else { return }
         self.hold = hold
         holdPrefix = ""
+        if transcribe != nil { startRecording(keepRecent: false); return }
         beginRecognition()
         capturing = true
         manual = true
@@ -176,18 +207,32 @@ final class SpeechListener {
             onError?("Speech recognizer not available for \(locale.identifier)")
             return
         }
+        // Chỉ nhận dạng trên máy (offline), không bao giờ gửi giọng nói lên máy chủ Apple.
+        guard rec.supportsOnDeviceRecognition else {
+            onError?("Chưa tải ngôn ngữ nhận dạng offline: System Settings → Keyboard → Dictation → Languages (\(locale.identifier)) / Offline speech language not installed")
+            return
+        }
         recognizer = rec
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
         req.contextualStrings = ["Jarvis", "Javis", "Kiro", "Claude", "Enter", "Escape", "Tab"]
         if #available(macOS 13, *) { req.addsPunctuation = true }
-        if rec.supportsOnDeviceRecognition, !useServer { req.requiresOnDeviceRecognition = true }
+        req.requiresOnDeviceRecognition = true
         lastActivity = Date()
-        lock.lock(); request = req; lock.unlock()
+        lock.lock(); request = req; requestStart = totalSamples; lock.unlock()
 
         task = rec.recognitionTask(with: req) { [weak self] result, error in
             let text = result?.bestTranscription.formattedString
             let final = result?.isFinal ?? false
+            // Thời điểm kết thúc từ "Jarvis" (giây, tính từ đầu phiên) để cắt bỏ nó khỏi bản ghi gửi PhoWhisper.
+            var wakeEnd: TimeInterval?
+            if let segs = result?.bestTranscription.segments {
+                var acc = ""
+                for sg in segs {
+                    acc += (acc.isEmpty ? "" : " ") + sg.substring
+                    if WakeWord.split(acc).found { if sg.timestamp + sg.duration > 0 { wakeEnd = sg.timestamp + sg.duration }; break }
+                }
+            }
             let ns = error as NSError?
             let failed = error != nil
             // 1110: không có tiếng nói; 301/216: bị huỷ / làm mới; 209: lỗi tạm của kAFAssistantErrorDomain; đều bình thường.
@@ -198,7 +243,6 @@ final class SpeechListener {
                 self.lastActivity = Date()
                 if errText != nil {
                     self.errorStreak += 1
-                    if self.errorStreak >= 3 { self.useServer = true }
                 } else if let text, !text.isEmpty, self.errorStreak > 0 {
                     self.errorStreak = 0
                     self.onRecovered?()
@@ -206,7 +250,7 @@ final class SpeechListener {
             }
             DispatchQueue.main.async {
                 if let errText { self?.onError?(errText) }
-                self?.handle(text: text, final: final, failed: failed, gen: g)
+                self?.handle(text: text, final: final, failed: failed, gen: g, wakeEnd: wakeEnd)
             }
         }
         // Phiên nhận dạng có giới hạn thời gian: làm mới định kỳ khi đang chờ wake word.
@@ -216,7 +260,7 @@ final class SpeechListener {
         }
     }
 
-    private func handle(text: String?, final: Bool, failed: Bool, gen g: Int) {
+    private func handle(text: String?, final: Bool, failed: Bool, gen g: Int, wakeEnd: TimeInterval? = nil) {
         guard g == gen, running else { return }
         if let text {
             if !text.isEmpty { onHeard?(text) }
@@ -232,6 +276,10 @@ final class SpeechListener {
             if !holdPrefix.isEmpty { cmd = cmd.isEmpty ? holdPrefix : holdPrefix + " " + cmd }
             if !capturing, found, bargeIn, !manual, acceptBargeIn?(text) == false {
                 beginRecognition()      // tiếng vọng: bỏ transcript này, nghe lại từ đầu
+                return
+            }
+            if !capturing, found, transcribe != nil {
+                startRecording(keepRecent: true, wakeEnd: wakeEnd)   // câu lệnh tiếng Việt: ghi âm cho PhoWhisper
                 return
             }
             if !capturing, found {
@@ -284,6 +332,11 @@ final class SpeechListener {
     private func finishCapture() {
         silenceTimer?.invalidate()
         guard capturing else { return }
+        lock.lock(); let isRecording = recording != nil; lock.unlock()
+        if isRecording {
+            lock.lock(); let loud = loudAt; lock.unlock()
+            finishRecording(spoke: loud > recordStart.addingTimeInterval(-1.5)); return
+        }
         capturing = false
         manual = false
         hold = false
@@ -292,5 +345,93 @@ final class SpeechListener {
         lastCmd = ""
         beginRecognition()      // phiên mới, xoá sạch transcript cũ
         onCommand?(cmd)
+    }
+
+    // MARK: Ghi câu lệnh cho PhoWhisper
+
+    /// Chuyển buffer mic sang 16 kHz mono, giữ ~1,5 giây gần nhất và nối vào bản ghi nếu đang ghi (audio thread).
+    private func collect(_ buf: AVAudioPCMBuffer) {
+        guard let converter else { return }
+        let cap = AVAudioFrameCount(Double(buf.frameLength) * 16000 / buf.format.sampleRate) + 32
+        guard let out = AVAudioPCMBuffer(pcmFormat: pcmFormat, frameCapacity: cap) else { return }
+        var fed = false
+        var err: NSError?
+        converter.convert(to: out, error: &err) { _, st in
+            if fed { st.pointee = .noDataNow; return nil }
+            fed = true; st.pointee = .haveData; return buf
+        }
+        guard err == nil, let ch = out.floatChannelData?[0], out.frameLength > 0 else { return }
+        let samples = UnsafeBufferPointer(start: ch, count: Int(out.frameLength))
+        lock.lock()
+        ring.append(contentsOf: samples)
+        totalSamples += samples.count
+        if ring.count > 24000 { ring.removeFirst(ring.count - 24000) }
+        recording?.append(contentsOf: samples)
+        lock.unlock()
+    }
+
+    /// Bắt đầu ghi câu lệnh. `keepRecent`: lấy cả phần vừa nói liền sau "Jarvis" (vd "Jarvis, mở Kiro") từ bộ đệm.
+    /// Cắt ngay sau từ "Jarvis" theo mốc thời gian của Apple; không có mốc thì lấy 0,5 giây gần nhất
+    /// (PhoWhisper không biết chữ "Jarvis" và hay nghe thành chữ khác, nên không được để nó lọt vào bản ghi).
+    private func startRecording(keepRecent: Bool, wakeEnd: TimeInterval? = nil) {
+        task?.cancel(); task = nil                    // tạm nghỉ bộ nhận dạng wake word trong lúc ghi
+        lock.lock(); request?.endAudio(); request = nil
+        if keepRecent {
+            let ringStart = totalSamples - ring.count
+            let cut = wakeEnd.map { requestStart + Int($0 * 16000) } ?? (totalSamples - 8000)
+            let from = min(ring.count, max(0, cut - ringStart))
+            recording = Array(ring[from...])
+        } else {
+            recording = []
+        }
+        lock.unlock()
+        restartTimer?.invalidate()
+        gen += 1
+        capturing = true
+        lastCmd = ""
+        recordStart = Date()
+        onWake?()
+        onPartial?("…")
+        // Chốt khi đã nói rồi im ~1,2 giây; chưa nói gì sau 6 giây thì thôi; tối đa 20 giây. Giữ phím thì chờ thả phím.
+        recordTimer?.invalidate()
+        recordTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            guard let self, self.capturing else { return }
+            if self.hold { return }
+            self.lock.lock(); let loud = self.loudAt; self.lock.unlock()
+            let now = Date()
+            let spoke = loud > self.recordStart.addingTimeInterval(keepRecent ? -1.5 : 0)
+            let elapsed = now.timeIntervalSince(self.recordStart)
+            if (spoke && now.timeIntervalSince(loud) > 1.2 && elapsed > 0.8) || (!spoke && elapsed > 6) || elapsed > 20 {
+                self.finishRecording(spoke: spoke)
+            }
+        }
+    }
+
+    private func finishRecording(spoke: Bool = true) {
+        recordTimer?.invalidate()
+        lock.lock(); let samples = recording ?? []; recording = nil; lock.unlock()
+        capturing = false
+        manual = false
+        hold = false
+        holdPrefix = ""
+        lastCmd = ""
+        beginRecognition()          // nghe lại wake word ngay
+        // Không nói gì thì không gửi: Whisper hay "bịa" câu khi chỉ có tiếng ồn.
+        guard let transcribe, spoke, samples.count > 4800 else { onCommand?(""); return }
+        let data = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+        Task { [weak self] in
+            let text = await transcribe(data)
+            await MainActor.run {
+                guard let self else { return }
+                guard let text else {
+                    self.onError?("Bộ nhận dạng tiếng Việt chưa sẵn sàng / Vietnamese recognizer not ready")
+                    self.onCommand?("")
+                    return
+                }
+                if !text.isEmpty { self.onHeard?(text) }
+                let w = WakeWord.split(text)
+                self.onCommand?(w.found ? w.command : text.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        }
     }
 }

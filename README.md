@@ -5,7 +5,7 @@ Nói "Jarvis" → nói lệnh (Việt/Anh) → văn bản được dán vào CLI
 Dùng được khi lái xe: không cần gõ hay nhìn màn hình.
 
 - `core/`: Rust (portable-pty + vt100). Chạy CLI trong PTY, dựng lại màn hình terminal, lọc khung/spinner, chỉ phát phần chữ mới.
-- `Sources/Jarvis`: SwiftUI. `SFSpeechRecognizer` (nhận dạng giọng nói + wake word), `AVSpeechSynthesizer` (đọc).
+- `Sources/Jarvis`: SwiftUI. `SFSpeechRecognizer` on-device (wake word + tiếng Anh), PhoWhisper cục bộ (tiếng Việt), `AVSpeechSynthesizer` (đọc).
 
 ## Yêu cầu
 macOS 26 trở lên, Xcode, Rust (`~/.cargo/bin`).
@@ -20,9 +20,17 @@ macOS 26 trở lên, Xcode, Rust (`~/.cargo/bin`).
 ```
 
 ## Lần đầu dùng
-1. App xin quyền **Microphone** và **Speech Recognition**. Nếu lỡ từ chối: bấm "Cấp quyền" trên thanh trên cùng (mở System Settings), bật quyền, rồi bấm "Thử lại".
-2. Muốn đọc tiếng Việt: System Settings → Accessibility → Spoken Content → System Voice → Manage Voices, tải giọng Việt.
-3. Muốn nhận dạng tiếng Việt: System Settings → Keyboard → Dictation, bật và thêm tiếng Việt.
+Lần đầu mở app hiện màn hình **Cài đặt một lần**. Bấm **Cài đặt tất cả**, app tự làm hết, không cần vào System Settings:
+1. Xin quyền **Microphone** và **Speech Recognition** (bấm Cho phép khi macOS hỏi).
+2. Tải nhận dạng tiếng Việt offline **PhoWhisper-medium** (VinAI, BSD-3-Clause): tải ~3 GB một lần, chuyển sang dạng int8 rồi xoá bản gốc, chỉ còn ~1 GB.
+3. Tuỳ chọn: giọng đọc tự nhiên VieNeu (~1,5 GB).
+
+Mở lại màn hình này trong Cài đặt (⚙) → *Cài đặt thành phần*. App mặc định tiếng Anh; nút VI chỉ sáng khi đã cài tiếng Việt.
+
+## Nhận dạng giọng nói (luôn offline)
+- **Tiếng Anh**: bộ nhận dạng on-device của macOS (`requiresOnDeviceRecognition = true`), không bao giờ gửi giọng nói ra ngoài.
+- **Tiếng Việt**: từ khoá "Jarvis" vẫn nghe liên tục bằng bộ nhận dạng tiếng Anh on-device của macOS (nhẹ, có sẵn). Nghe thấy "Jarvis" thì app ghi âm câu lệnh đến khi bạn im ~1,2 giây, rồi gửi cho PhoWhisper chạy cục bộ (`voice/stt_server.py`, faster-whisper, 127.0.0.1:8766).
+- Dữ liệu ở `~/Library/Application Support/Jarvis/stt`; xoá thư mục này để gỡ. Chạy tay: `./scripts/setup-stt.sh`.
 
 ## Cách dùng
 **Mở CLI.** Nói "Jarvis, open claude" / "Jarvis, mở kiro", hoặc gõ `open claude` / `open kiro` vào ô gõ (khi chưa có phiên).
@@ -117,7 +125,7 @@ Dữ liệu nằm ở `~/Library/Application Support/Jarvis/voice`; xoá thư m�
 | Hiện tượng | Nguyên nhân thường gặp |
 |---|---|
 | Thanh sóng âm đứng yên khi nói | Mic không thu được tiếng: kiểm tra quyền Microphone và thiết bị đầu vào |
-| Sóng âm nhảy nhưng dòng 👂 trống | Chưa có model nhận dạng cho ngôn ngữ đó: bật Dictation, thử đổi VI ↔ EN |
+| Sóng âm nhảy nhưng dòng 👂 trống | Chưa cài nhận dạng cho ngôn ngữ đó: mở Cài đặt (⚙) → *Cài đặt thành phần* |
 | Dòng 👂 có chữ nhưng không kích hoạt | Nghe sai từ "Jarvis": thêm cách nghe đó vào `WakeWord.phrases` (`Sources/Jarvis/Core/Language.swift`) |
 | Một lệnh hay bị nghe sai | Dạy cách gọi riêng cho lệnh đó trong bảng Lệnh giọng nói |
 | Mỗi lần build lại bị hỏi quyền mic | `build.sh` ký bằng chứng chỉ Apple Development nếu có (hoặc đặt `SIGN_ID=...`); ký ad-hoc thì macOS hỏi lại sau mỗi lần build |
