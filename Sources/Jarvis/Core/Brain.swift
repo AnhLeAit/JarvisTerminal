@@ -367,6 +367,7 @@ final class Brain {
         guard let s else { errorText = tr("Không mở được terminal", "Could not start terminal"); return }
         if phase != .off { phase = .working }
         armWorkingTimeout()
+        acknowledge(tr("Tôi đã mở \(a.title).", "I've opened \(a.title)."))
         // Chờ shell nạp xong cấu hình rồi mới gõ lệnh.
         focusTick += 1
         let run = (a.id == "kiro" && trusted) ? "\(a.command) chat --trust-workspace" : a.command
@@ -459,13 +460,9 @@ final class Brain {
     }
 
     // MARK: Đọc
+    /// Không tự đọc kết quả của CLI: chỉ đọc khi người dùng hỏi ("trạng thái", "sao rồi", Space…).
     private func deliver(_ text: String) {
-        if phase == .off { return }
-        if muted { if phase == .working { phase = .listening }; return }
-        let tail = text.split(separator: "\n").suffix(6).joined(separator: "\n")
-        if phase == .capturing { pendingSpeech.append(tail); return }
-        resumeWorking = false
-        say(tail)
+        if phase == .working { phase = .listening }
     }
 
     private func say(_ text: String) {
@@ -704,6 +701,8 @@ final class Brain {
             perform("status"); return
         }
         if short, any(["dong phien", "close session", "end session"]) { perform("close"); return }
+        // Trước keyCommand: "nổi lên" có chữ "lên" (phím ↑).
+        if short, any(["on top", "ontop", "noi len", "bring to front", "hien len"]) { perform("front"); return }
         if session != nil, let (id, times) = keyCommand(words) {
             for _ in 0..<times { perform(id) }
             return
@@ -921,11 +920,11 @@ final class Brain {
         if id.hasPrefix("open:") {
             guard let a = agents.first(where: { "open:" + $0.id == id }) else { return false }
             launch(a)
-            if sessionRunning { acknowledge(tr("Vâng, đang mở \(a.title).", "Certainly, opening \(a.title).")) }
             return true
         }
         switch id {
         case "stop": speaker.stop()
+        case "front": bringToFront()
         case "repeat": repeatLast()
         case "status": readStatus()
         case "lang:vi": lang = .vi; say("Đã chuyển sang tiếng Việt.")
@@ -965,8 +964,22 @@ final class Brain {
             VoiceCommand(id: "repeat", vi: "đọc lại / nhắc lại", en: "repeat / read again", what: "Đọc lại kết quả gần nhất", whatEn: "Read the last result again"),
             VoiceCommand(id: "lang:vi", vi: "tiếng Việt", en: "Vietnamese", what: "Nhận dạng tiếng Việt", whatEn: "Recognize Vietnamese"),
             VoiceCommand(id: "lang:en", vi: "tiếng Anh", en: "English", what: "Nhận dạng tiếng Anh", whatEn: "Recognize English"),
+            VoiceCommand(id: "front", vi: "nổi lên / on top", en: "on top / bring to front", what: "Đưa cửa sổ app lên trên cùng", whatEn: "Bring the app window to the front"),
             VoiceCommand(id: "close", vi: "đóng phiên", en: "close session", what: "Đóng terminal", whatEn: "Close the terminal"),
         ]
+    }
+
+    /// "Jarvis, on top / nổi lên": đưa cửa sổ chính lên trên cùng (kể cả khi đang thu nhỏ hoặc ẩn app).
+    func bringToFront() {
+        NSApp.unhide(nil)
+        let win = NSApp.windows.first { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }
+        if let win {
+            if win.isMiniaturized { win.deminiaturize(nil) }
+            win.makeKeyAndOrderFront(nil)
+            win.orderFrontRegardless()   // macOS 14+ có thể từ chối activate khi app khác đang dùng: vẫn đưa cửa sổ lên trên
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        focusTick += 1
     }
 
     /// Tìm lệnh có cách gọi riêng khớp với câu vừa nói (đã chuẩn hoá). Khớp nguyên câu; cụm ≥ 2 từ thì khớp cả khi nằm trong câu.

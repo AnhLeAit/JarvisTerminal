@@ -296,6 +296,18 @@ struct TerminalPanel: View {
                         .background(fg.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
                         .foregroundStyle(fg)
                 }
+                if brain.sessionRunning {
+                    // Thoát nhanh phiên Claude / Kiro: đóng terminal và xoá log.
+                    Button { brain.closeSession() } label: {
+                        Label(brain.tr("Thoát", "Quit"), systemImage: "xmark")
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .semibold))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Color.red.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
+                    .foregroundStyle(Color.red)
+                    .help(brain.tr("Đóng phiên \(brain.agent.title) và xoá terminal", "Close the \(brain.agent.title) session and clear the terminal"))
+                }
             }
             .padding(.horizontal, 14).padding(.vertical, 9)
         }

@@ -37,7 +37,8 @@ Chạm vào quả cầu để nói ngay không cần "Jarvis"; chạm lần nữ
 chữ, Enter, Backspace, Tab, Esc, mũi tên, Home/End, Ctrl+chữ cái, ⌘V để dán.
 
 **Đọc kết quả.**
-- Khi CLI trả lời xong, app tự đọc 6 dòng cuối của phần mới.
+- App không tự đọc câu trả lời của CLI. Hỏi "Jarvis, trạng thái / tình hình / sao rồi" (đọc 5 dòng cuối) hoặc nhấn Space (đọc 6 dòng cuối).
+- Mở Claude / Kiro xong, Jarvis báo "Tôi đã mở <tên trợ lý>."
 - **Space** (khi chưa đọc): 1–2 lần = đọc 6 dòng cuối; **3 lần liên tiếp = đọc 3 dòng cuối** (thường là các lựa chọn). Đọc 6 dòng cuối trên màn hình (thường là các lựa chọn; dòng đang chọn `❯` được đọc là "Đang chọn: …").
 - **Khi đang đọc**: Space 1 lần = tạm dừng / tiếp tục; **2 lần liên tiếp = bỏ qua dòng đang đọc, đọc dòng kế**; **3 lần = huỷ đọc**. (Các lần nhấn cách nhau dưới ~0,35 giây.)
 - Space chỉ đọc khi dòng lệnh đang trống. Nếu bạn đang gõ dở chữ, Space là dấu cách. **⌥Space** luôn đọc.
@@ -116,7 +117,6 @@ Dữ liệu nằm ở `~/Library/Application Support/Jarvis/voice`; xoá thư m�
 ## Hạn chế
 - Ngắt lời bằng giọng: mic nghe cả tiếng loa, nên ở xe ồn hoặc loa to có thể phải nói "Jarvis" rõ hơn bình thường. Dòng đang đọc có chữ "Jarvis" thì bỏ qua wake word trong lúc đọc dòng đó (tránh tự ngắt). Nếu app hay tự ngắt, tắt *Ngắt lời bằng giọng nói* trong Cài đặt; khi đó mic tắt lúc đọc như trước, dùng Space hoặc chạm quả cầu.
 - Màn hình terminal cố định 110 × 50. Hỗ trợ màu 16/256/truecolor, đậm, nghiêng, gạch chân, đảo màu; màu tự điều chỉnh theo Dark/Light mode.
-- Dòng giống hệt dòng đã đọc sẽ không được tự đọc lại; dùng Space để đọc lại.
 
 ## Icon
 `Resources/AppIcon.icon` (Icon Composer, Liquid Glass) được `build.sh` biên dịch bằng `actool` thành `Assets.car`; `Resources/AppIcon.icns` là bản dự phòng.
