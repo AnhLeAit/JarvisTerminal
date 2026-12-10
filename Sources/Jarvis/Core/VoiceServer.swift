@@ -5,6 +5,15 @@ final class VoiceServer {
     enum Status: Equatable { case notInstalled, installing(String), stopped, starting, ready, failed(String) }
 
     static let port = 8765
+    /// Giọng VieNeu dùng để đọc (tên preset). Brain cập nhật từ Cài đặt.
+    nonisolated(unsafe) static var voice = "Phạm Tuyên"
+    /// Giọng nam VieNeu, xếp từ trầm nhất (đo cao độ trung bình trên cùng một câu mẫu).
+    static let maleVoices: [(name: String, info: String)] = [
+        ("Phạm Tuyên", "Bắc · ~96 Hz"), ("Thiện Minh", "Bắc · kể chuyện · ~99 Hz"),
+        ("Thiền Tâm Đức", "Bắc · kể chuyện · ~105 Hz"), ("Xuân Vĩnh", "Bắc · ~106 Hz"),
+        ("Adam", "Nam · ~91 Hz"), ("Đức Trí", "Nam · đọc truyện · ~97 Hz"), ("Thái Sơn", "Nam · kể chuyện · ~119 Hz"),
+        ("Hải Đăng", "Bắc · ~147 Hz"),
+    ]
     static var supportDir: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Jarvis/voice")
@@ -133,7 +142,7 @@ final class VoiceServer {
         req.httpMethod = "POST"
         req.timeoutInterval = 60
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["text": text])
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["text": text, "voice": voice])
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return data

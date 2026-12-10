@@ -74,6 +74,8 @@ final class Brain {
     private var spaceIdle = false
     private var spaceTask: Task<Void, Never>?
     @ObservationIgnored private weak var parkedResponder: NSResponder?   // ô gõ bị tạm bỏ focus lúc đang nghe / đọc
+    private var dirChoices: [String] = []     // thư mục tìm được, đang chờ người dùng chọn số
+    private var awaitChoice = false            // đọc xong câu hỏi thì nghe câu trả lời ngay (không cần "Jarvis")
     private var typed = 0      // số ký tự đang gõ dở ở dòng lệnh (0 = dòng trống / đang ở menu)
 
     // MARK: Cài đặt (lưu UserDefaults)
@@ -91,6 +93,7 @@ final class Brain {
     var bargeIn: Bool { didSet { defaults.set(bargeIn, forKey: "bargeIn") } }
     var volume: Double { didSet { defaults.set(volume, forKey: "volume"); speaker.volume = Float(volume); if volume > 0 && muted { muted = false } } }
     var maleVoice: Bool { didSet { defaults.set(maleVoice, forKey: "maleVoice"); speaker.preferMale = maleVoice } }
+    var localVoice: String { didSet { defaults.set(localVoice, forKey: "localVoice"); VoiceServer.voice = localVoice } }
     var voicePitch: Double { didSet { defaults.set(voicePitch, forKey: "voicePitch"); speaker.pitch = Float(voicePitch) } }
     var rate: Double { didSet { defaults.set(rate, forKey: "rate"); speaker.rate = Float(rate) } }
     var workingDir: String { didSet { defaults.set(workingDir, forKey: "cwd") } }
@@ -134,6 +137,9 @@ final class Brain {
         volume = defaults.object(forKey: "volume") as? Double ?? 1.0
         maleVoice = defaults.object(forKey: "maleVoice") as? Bool ?? true
         voicePitch = defaults.object(forKey: "voicePitch") as? Double ?? 0.86
+        let lv = defaults.string(forKey: "localVoice") ?? "Phạm Tuyên"   // giọng nam trầm nhất (Bắc)
+        localVoice = lv
+        VoiceServer.voice = lv
         ttsEngine = Speaker.Engine(rawValue: defaults.string(forKey: "ttsEngine") ?? "") ?? (VoiceServer.installed ? .local : .system)
         trustedDirs = defaults.stringArray(forKey: "trustedDirs") ?? []
         personalPhrases = defaults.dictionary(forKey: "personalPhrases") as? [String: [String]] ?? [:]
@@ -296,6 +302,10 @@ final class Brain {
         listener.bargeIn = false
         listener.restart()      // bỏ transcript lẫn tiếng vọng lúc đọc (không làm gì nếu mic đã tắt)
         listener.start()
+        if awaitChoice {
+            awaitChoice = false
+            if !dirChoices.isEmpty { listener.forceCapture() }   // nghe "cái thứ mấy" ngay, không cần "Jarvis"
+        }
     }
 
     // MARK: Micro
@@ -352,7 +362,7 @@ final class Brain {
 
     // MARK: Phiên CLI
     /// Mở một terminal (shell đăng nhập), rồi gõ `claude` / `kiro-cli` và Enter trong đó.
-    func launch(_ a: Agent) {
+    func launch(_ a: Agent, announce: String? = nil) {
         session?.stop()
         resetTerminalState()
         sessionGen += 1
@@ -367,7 +377,7 @@ final class Brain {
         guard let s else { errorText = tr("Không mở được terminal", "Could not start terminal"); return }
         if phase != .off { phase = .working }
         armWorkingTimeout()
-        acknowledge(tr("Tôi đã mở \(a.title).", "I've opened \(a.title)."))
+        acknowledge(announce ?? tr("Tôi đã mở \(a.title).", "I've opened \(a.title)."))
         // Chờ shell nạp xong cấu hình rồi mới gõ lệnh.
         focusTick += 1
         let run = (a.id == "kiro" && trusted) ? "\(a.command) chat --trust-workspace" : a.command
@@ -576,8 +586,13 @@ final class Brain {
     /// "Kết quả thế nào rồi?": đọc 5 dòng cuối của terminal.
     private func readStatus() {
         speaker.stop()
+        guard sessionRunning else {
+            say(tr("Chưa có phiên nào đang chạy. Hãy nói: mở Claude, hoặc mở Kiro.", "No session is running. Say: open Claude, or open Kiro."))
+            return
+        }
         let t = screenTail(5)
-        say(t.isEmpty ? tr("Terminal chưa có nội dung nào.", "The terminal is empty so far.") : t)
+        let head = tr("Đang chạy \(agent.title), tình hình là:", "\(agent.title) is running, here's where it stands:")
+        say(t.isEmpty ? tr("Đang chạy \(agent.title), terminal chưa có nội dung nào.", "\(agent.title) is running, nothing on screen yet.") : head + "\n" + t)
     }
 
     func repeatLast() { if !lastAgentText.isEmpty { speaker.stop(); say(lastAgentText) } }
@@ -686,11 +701,24 @@ final class Brain {
         func any(_ list: [String]) -> Bool { list.contains { n.contains($0) } }
         let short = words.count <= 5
 
+        // Đang chờ chọn thư mục ("cái thứ mấy?"): số 1–5 thì chuyển, "huỷ" thì thôi, câu khác chạy như lệnh thường.
+        if !dirChoices.isEmpty {
+            let choices = dirChoices
+            dirChoices = []
+            if let i = choiceNumber(words), i <= choices.count { switchDir(choices[i - 1]); return }
+            if short, any(["huy", "thoi", "khong", "cancel", "never mind"]) {
+                acknowledge(tr("Vâng, giữ nguyên thư mục.", "Okay, staying in this folder.")); return
+            }
+        }
+
         // "type …" / "gõ …" / "nhập …": gõ chữ vào terminal, KHÔNG nhấn Enter.
         if let t = typeText(text) { typeIntoTerminal(t); return }
 
         // 0) Cách gọi riêng người dùng đã dạy: ưu tiên trước mọi luật có sẵn.
         if let id = personalMatch(n), perform(id) { return }
+
+        // "move to <tên>" / "chuyển đến thư mục <tên>": tìm thư mục rồi hỏi chọn cái nào.
+        if let name = moveTarget(words) { findFolders(name); return }
 
         if short, any(Self.doneWords + ["stop", "dung", "im lang", "be quiet", "silence", "shut up"]) { perform("stop"); return }
         if short, any(["tieng viet", "vietnamese"]) { perform("lang:vi"); return }
@@ -702,7 +730,7 @@ final class Brain {
         }
         if short, any(["dong phien", "close session", "end session"]) { perform("close"); return }
         // Trước keyCommand: "nổi lên" có chữ "lên" (phím ↑).
-        if short, any(["on top", "ontop", "noi len", "bring to front", "hien len"]) { perform("front"); return }
+        if short, any(["on top", "ontop", "noi len", "bring to front", "hien len", "where are you", "where r you", "dau roi", "nghe nay", "lai day", "come here", "listen up"]) { perform("front"); return }
         if session != nil, let (id, times) = keyCommand(words) {
             for _ in 0..<times { perform(id) }
             return
@@ -924,7 +952,7 @@ final class Brain {
         }
         switch id {
         case "stop": speaker.stop()
-        case "front": bringToFront()
+        case "front": bringToFront(); acknowledge(tr("Tôi đây, xếp cần gì?", "I'm here, sir."))
         case "repeat": repeatLast()
         case "status": readStatus()
         case "lang:vi": lang = .vi; say("Đã chuyển sang tiếng Việt.")
@@ -964,9 +992,150 @@ final class Brain {
             VoiceCommand(id: "repeat", vi: "đọc lại / nhắc lại", en: "repeat / read again", what: "Đọc lại kết quả gần nhất", whatEn: "Read the last result again"),
             VoiceCommand(id: "lang:vi", vi: "tiếng Việt", en: "Vietnamese", what: "Nhận dạng tiếng Việt", whatEn: "Recognize Vietnamese"),
             VoiceCommand(id: "lang:en", vi: "tiếng Anh", en: "English", what: "Nhận dạng tiếng Anh", whatEn: "Recognize English"),
-            VoiceCommand(id: "front", vi: "nổi lên / on top", en: "on top / bring to front", what: "Đưa cửa sổ app lên trên cùng", whatEn: "Bring the app window to the front"),
+            VoiceCommand(id: "front", vi: "nổi lên / on top / đâu rồi / nghe này / lại đây", en: "on top / where are you", what: "Đưa cửa sổ app lên trên cùng", whatEn: "Bring the app window to the front"),
             VoiceCommand(id: "close", vi: "đóng phiên", en: "close session", what: "Đóng terminal", whatEn: "Close the terminal"),
         ]
+    }
+
+    // MARK: Chuyển thư mục bằng giọng nói
+    /// "move to X", "chuyển đến (thư mục) X", "đi đến thư mục X", "cd X" → "x" (đã chuẩn hoá). nil nếu không phải lệnh này.
+    private func moveTarget(_ words: [String]) -> String? {
+        let prefixes = [["move", "to"], ["go", "to"], ["change", "to"], ["switch", "to"], ["cd"],
+                        ["chuyen", "den"], ["chuyen", "toi"], ["chuyen", "sang"], ["chuyen", "vao"],
+                        ["di", "den"], ["di", "toi"], ["vao", "thu", "muc"], ["mo", "thu", "muc"]]
+        guard let p = prefixes.first(where: { words.starts(with: $0) }) else { return nil }
+        var rest = Array(words.dropFirst(p.count))
+        let filler: Set<String> = ["thu", "muc", "folder", "directory", "ten", "la", "the", "named", "called"]
+        while let f = rest.first, filler.contains(f) { rest.removeFirst() }
+        let name = rest.joined(separator: " ")
+        guard !name.isEmpty, !["tieng viet", "tieng anh", "vietnamese", "english"].contains(name) else { return nil }
+        return name
+    }
+
+    /// "1", "một", "thứ hai", "số ba", "the third"… → 1…5.
+    private func choiceNumber(_ words: [String]) -> Int? {
+        guard words.count <= 5 else { return nil }
+        let map: [String: Int] = ["1": 1, "mot": 1, "nhat": 1, "one": 1, "first": 1,
+                                  "2": 2, "hai": 2, "nhi": 2, "two": 2, "second": 2,
+                                  "3": 3, "ba": 3, "three": 3, "third": 3,
+                                  "4": 4, "bon": 4, "tu": 4, "four": 4, "fourth": 4,
+                                  "5": 5, "nam": 5, "five": 5, "fifth": 5]
+        return words.lazy.compactMap { map[$0] }.first
+    }
+
+    /// Tìm thư mục có tên giống `name` trong thư mục nhà, đọc tối đa 5 kết quả rồi hỏi chọn cái nào.
+    private func findFolders(_ name: String) {
+        dirChoices = []
+        Task.detached(priority: .userInitiated) {
+            let found = Self.searchFolders(name)
+            await MainActor.run { [weak self] in self?.presentFolders(found, name: name) }
+        }
+    }
+
+    private func presentFolders(_ found: [String], name: String) {
+        let home = NSHomeDirectory()
+        func where_(_ p: String) -> String {
+            let parent = URL(fileURLWithPath: p).deletingLastPathComponent()
+            return parent.path == home ? tr("thư mục nhà", "home") : parent.lastPathComponent
+        }
+        func title(_ p: String) -> String { URL(fileURLWithPath: p).lastPathComponent }
+        switch found.count {
+        case 0:
+            acknowledge(tr("Tôi không tìm thấy thư mục nào tên \(name).", "I couldn't find a folder named \(name)."))
+        case 1:
+            switchDir(found[0])
+        default:
+            dirChoices = found
+            messages.append(Message(role: .system, text: found.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")))
+            let list = found.enumerated().map { tr("Số \($0.offset + 1): \(title($0.element)), trong \(where_($0.element)).",
+                                                     "Number \($0.offset + 1): \(title($0.element)), in \(where_($0.element)).") }
+            awaitChoice = true
+            acknowledge(tr("Tôi tìm thấy \(found.count) thư mục.\n", "I found \(found.count) folders.\n")
+                        + list.joined(separator: "\n")
+                        + tr("\nBạn chọn cái thứ mấy?", "\nWhich one?"))
+        }
+    }
+
+    /// Đổi thư mục làm việc của app; đang có phiên thì mở lại trợ lý đó ở thư mục mới.
+    private func switchDir(_ path: String) {
+        dirChoices = []
+        workingDir = path
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        if sessionRunning {
+            let a = agent
+            launch(a, announce: tr("Đã chuyển sang thư mục \(name) và mở lại \(a.title) ở đó.",
+                                   "Switched to \(name) and reopened \(a.title) there."))
+        } else {
+            acknowledge(tr("Đã chuyển sang thư mục \(name).", "Switched to folder \(name)."))
+        }
+    }
+
+    /// Spotlight (mdfind) tìm thư mục theo từ dài nhất trong tên, rồi xếp hạng theo độ khớp với cả tên.
+    /// Không có kết quả thì duyệt thư mục nhà (sâu tối đa 4 cấp) và so gần đúng.
+    nonisolated static func searchFolders(_ name: String) -> [String] {
+        let home = NSHomeDirectory()
+        let q = name.replacingOccurrences(of: " ", with: "")
+        let qWords = name.split(separator: " ").map(String.init)
+        let skip = ["/Library/", "/node_modules/", "/.build/", "/Pods/", "/DerivedData/", "/.Trash/", ".app/", "/build/", "/target/", "/.git/"]
+        func squash(_ s: String) -> String { fold(s).replacingOccurrences(of: " ", with: "") }
+        func ok(_ p: String) -> Bool {
+            let path = p + "/"
+            return !skip.contains { path.contains($0) } && !p.dropFirst(home.count).contains("/.") && !p.hasSuffix(".app")
+        }
+        func score(_ p: String) -> Int? {
+            let key = squash(URL(fileURLWithPath: p).lastPathComponent)
+            let spaced = fold(URL(fileURLWithPath: p).lastPathComponent)
+            if key == q { return 0 }
+            if key.hasPrefix(q) { return 1 }
+            if key.contains(q) { return 2 }
+            if qWords.allSatisfy({ spaced.contains($0) || key.contains($0) }) { return 3 }
+            if soundsLike(key, q) { return 4 }
+            return nil
+        }
+        func rank(_ paths: [String]) -> [String] {
+            paths.filter(ok).compactMap { p in score(p).map { (p, $0) } }
+                .sorted { a, b in
+                    if a.1 != b.1 { return a.1 < b.1 }
+                    let da = a.0.split(separator: "/").count, db = b.0.split(separator: "/").count
+                    return da != db ? da < db : a.0 < b.0
+                }
+                .prefix(5).map(\.0)
+        }
+
+        var paths: [String] = []
+        if let word = qWords.max(by: { $0.count < $1.count }), word.count >= 2 {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
+            let safe = word.replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "*", with: "")
+            p.arguments = ["-onlyin", home, "kMDItemContentType == 'public.folder' && kMDItemFSName == '*\(safe)*'cd"]
+            let out = Pipe()
+            p.standardOutput = out
+            p.standardError = FileHandle.nullDevice
+            if (try? p.run()) != nil {
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit()
+                paths = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+            }
+        }
+        let ranked = rank(paths)
+        if !ranked.isEmpty { return ranked }
+
+        // Dự phòng: tên nghe lệch nên Spotlight không khớp.
+        var all: [String] = []
+        let fm = FileManager.default
+        let base = URL(fileURLWithPath: home)
+        if let en = fm.enumerator(at: base, includingPropertiesForKeys: [.isDirectoryKey],
+                                  options: [.skipsHiddenFiles, .skipsPackageDescendants]) {
+            for case let u as URL in en {
+                if en.level > 4 || ["Library", "node_modules", "Pods", "DerivedData", "build", "target"].contains(u.lastPathComponent) {
+                    en.skipDescendants()
+                    if en.level > 4 { continue }
+                }
+                if (try? u.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true { all.append(u.path) }
+                if all.count > 50_000 { break }
+            }
+        }
+        return rank(all)
     }
 
     /// "Jarvis, on top / nổi lên": đưa cửa sổ chính lên trên cùng (kể cả khi đang thu nhỏ hoặc ẩn app).
@@ -979,6 +1148,10 @@ final class Brain {
             win.orderFrontRegardless()   // macOS 14+ có thể từ chối activate khi app khác đang dùng: vẫn đưa cửa sổ lên trên
         }
         NSApp.activate(ignoringOtherApps: true)
+        // Kích hoạt qua LaunchServices (như bấm icon trên Dock): macOS chuyển sang desktop (Space) đang chứa cửa sổ.
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: cfg)
         focusTick += 1
     }
 

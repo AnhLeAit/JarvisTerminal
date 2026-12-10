@@ -359,6 +359,10 @@ struct SettingsView: View {
                         Button(brain.tr("Huỷ", "Cancel")) { brain.cancelVoiceInstall() }
                     default: EmptyView()
                     }
+                    Picker(brain.tr("Giọng tiếng Việt", "Vietnamese voice"), selection: $brain.localVoice) {
+                        ForEach(VoiceServer.maleVoices, id: \.name) { v in Text("\(v.name)  (\(v.info))").tag(v.name) }
+                    }
+                    .onChange(of: brain.localVoice) { brain.testVoice() }
                 }
             }
             Toggle(brain.tr("Giọng nam trầm ấm", "Warm deep male voice"), isOn: $brain.maleVoice)

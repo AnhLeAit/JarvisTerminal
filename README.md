@@ -71,6 +71,7 @@ Nói "Jarvis" là giọng đọc **tạm dừng ngay** để nghe lệnh trong y
 
 Sau khi gửi một câu lệnh vào CLI, Jarvis báo "Tôi đã chuyển <lệnh> của bạn cho <Claude/Kiro>." (mở/đóng phiên, gõ chữ thì đáp một câu xác nhận ngắn).
 "Jarvis, trạng thái / tình hình / sao rồi": đọc 5 dòng cuối của terminal.
+"Jarvis, move to <tên> / chuyển đến thư mục <tên>": tìm thư mục (Spotlight) trong thư mục nhà, đọc tối đa 5 kết quả rồi hỏi "Bạn chọn cái thứ mấy?" — trả lời "một", "hai", "số 3"… (không cần "Jarvis"), "huỷ" để thôi. Chỉ 1 kết quả thì chuyển luôn. App đổi thư mục làm việc; đang có phiên thì mở lại Claude / Kiro ở thư mục mới.
 Đang đọc mà nói "OK rồi" hoặc "Được rồi" (không cần "Jarvis"): dừng đọc.
 Khi Jarvis đang nghe lệnh hoặc đang đọc, terminal tạm bỏ focus để Space luôn ngắt được; gõ phím khác thì focus trở lại.
 
