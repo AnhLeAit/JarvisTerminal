@@ -66,12 +66,12 @@ final class Brain {
     var terminalAlpha: Double { didSet { defaults.set(terminalAlpha, forKey: "termAlpha") } }
     var flashes: [KeyFlash] = []
     var focusTick = 0          // tăng để đưa focus về terminal
-    private var spaceCount = 0
+    private var tapCount = 0
     private var sessionGen = 0   // bỏ qua sự kiện muộn của phiên cũ
-    private var spaceHandled = false
-    private var spaceHolding = false
+    private var cmdArmed = false
+    private var talkHolding = false
     private var holdTask: Task<Void, Never>?
-    private var spaceTask: Task<Void, Never>?
+    private var tapTask: Task<Void, Never>?
     @ObservationIgnored private weak var parkedResponder: NSResponder?   // ô gõ bị tạm bỏ focus lúc đang nghe / đọc
     private var dirChoices: [String] = []     // thư mục tìm được, đang chờ người dùng chọn số
     private var awaitChoice = false            // đọc xong câu hỏi thì nghe câu trả lời ngay (không cần "Jarvis")
@@ -113,6 +113,12 @@ final class Brain {
     private var bargePaused = false     // đang đọc thì nghe "Jarvis": đã tạm dừng giọng đọc, chờ lệnh
     private var discardTraining = false // huỷ dạy lệnh: bỏ câu đang nghe, không lưu cũng không thực thi
     private var workingTimer: Task<Void, Never>?
+    // Tự đọc câu trả lời sau khi chuyển lệnh cho CLI.
+    private var awaitingReply = false
+    private var sentCommand = ""             // câu vừa gửi: bỏ dòng terminal lặp lại chính câu đó
+    private var replyLines: [String] = []    // các dòng mới CLI nhả ra từ lúc gửi
+    private var replyTask: Task<Void, Never>?
+    private var replyDeadline = Date.distantPast
     private var decay: Timer?
 
     /// Icon loa theo mức âm lượng.
@@ -157,25 +163,17 @@ final class Brain {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             self?.voiceServer.stop()
         }
-        // Space (khi không đang gõ chữ) = đọc kết quả gần nhất / dừng đọc.
+        // Phím Command nhấn riêng (không kèm phím nào khác) = nghe lệnh / đọc / ngắt. Xem `commandFlags`.
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] e in
             var swallow = false
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if e.keyCode == 49 {
-                    if e.type == .keyUp {
-                        if self.spaceHandled { self.spaceHandled = false; self.spaceUp(); swallow = true }
-                        return
-                    }
-                    guard e.window?.canBecomeMain == true, !(e.window?.firstResponder is NSText) else { return }
-                    guard e.modifierFlags.intersection([.command, .control]).isEmpty else { return }
-                    if e.isARepeat { swallow = self.spaceHandled; return }
-                    self.flash("space")
-                    // Đang gõ dở một dòng: Space là dấu cách. Option+Space luôn là "đọc / nói".
-                    // Đang nghe lệnh / đang đọc thì Space luôn là phím ngắt.
-                    if !e.modifierFlags.contains(.option) && self.typed > 0 && self.session != nil && !self.interruptible { return }
-                    self.spaceHandled = true
-                    self.spaceDown()
+                // ⌘ + phím khác (⌘C, ⌘V, ⌘Tab…): không phải chạm ⌘ riêng.
+                if e.type == .keyDown, e.modifierFlags.contains(.command) { self.commandChord() }
+                // Đang nghe lệnh: Enter = gửi lệnh ngay, không chờ im lặng (không gửi Enter vào terminal).
+                if e.type == .keyDown, e.keyCode == 36 || e.keyCode == 76, self.phase == .capturing,
+                   e.window?.canBecomeMain == true, e.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+                    if !e.isARepeat { self.flash("⏎"); self.listener.finishNow() }
                     swallow = true
                     return
                 }
@@ -200,13 +198,23 @@ final class Brain {
             let now = e.modifierFlags.intersection([.command, .control])
             let added = now.subtracting(lastFlags)
             lastFlags = now
-            if e.window?.canBecomeMain == true {
-                MainActor.assumeIsolated {
-                    if added.contains(.command) { self?.flash("⌘") }
-                    if added.contains(.control) { self?.flash("⌃") }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if e.window?.canBecomeMain == true {
+                    if added.contains(.control) { self.flash("⌃") }
                 }
+                self.commandFlags(e)
             }
             return e
+        }
+        // ⌘-click cũng là tổ hợp, không phải chạm ⌘ riêng.
+        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
+            if e.modifierFlags.contains(.command) { MainActor.assumeIsolated { self?.commandChord() } }
+            return e
+        }
+        // Rời app (⌘Tab, Spotlight…) lúc đang giữ ⌘: bỏ lượt nhấn đó.
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.commandChord() }
         }
         decay = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -217,10 +225,7 @@ final class Brain {
     }
 
     // MARK: Focus
-    /// Đang thu lệnh / đang đọc: Space dùng để ngắt.
-    private var interruptible: Bool { phase == .capturing || phase == .speaking || bargePaused }
-
-    /// Khi Jarvis đang nghe lệnh hoặc đang đọc, bỏ focus khỏi terminal / ô gõ để Space luôn ngắt được;
+    /// Khi Jarvis đang nghe lệnh hoặc đang đọc, bỏ focus khỏi terminal / ô gõ (phím gõ lúc đó không lỡ đi vào terminal);
     /// xong thì trả focus lại như cũ.
     private func updateInputFocus() {
         if phase == .capturing || phase == .speaking {
@@ -323,7 +328,7 @@ final class Brain {
     }
 
     /// Xin quyền Micro + Nhận dạng giọng nói (hiện hộp thoại của macOS lần đầu), rồi bắt đầu nghe.
-    func startListening(capture: Bool = false) {
+    func startListening(capture: Bool = false, hold: Bool = false) {
         SpeechListener.requestAuthorization { [weak self] ok, what in
             guard let self else { return }
             if !ok {
@@ -339,7 +344,8 @@ final class Brain {
             self.deniedPane = nil
             self.phase = .listening
             self.listener.start()
-            if capture { self.listener.forceCapture() }
+            // hold: chỉ ghi kiểu giữ-để-nói nếu ⌘ vẫn đang giữ (người dùng có thể đã thả trong lúc chờ quyền).
+            if capture { self.listener.forceCapture(hold: hold && self.talkHolding) }
         }
     }
 
@@ -436,8 +442,9 @@ final class Brain {
         lastAgentText = ""
         pendingSpeech.removeAll()
         typed = 0
-        spaceCount = 0
-        spaceTask?.cancel()
+        tapCount = 0
+        tapTask?.cancel()
+        cancelReply()
     }
 
     private func onPTY(_ ev: PTYSession.Event, gen: Int) {
@@ -471,55 +478,142 @@ final class Brain {
     }
 
     // MARK: Đọc
-    /// Không tự đọc kết quả của CLI: chỉ đọc khi người dùng hỏi ("trạng thái", "sao rồi", Space…).
+    /// Không tự đọc kết quả của CLI: chỉ đọc khi người dùng hỏi ("trạng thái", "sao rồi", ⌘…).
+    /// Không tự đọc mọi thứ CLI in ra; chỉ đọc câu trả lời cho lệnh vừa chuyển (xem `armReply`).
     private func deliver(_ text: String) {
         if phase == .working { phase = .listening }
+        guard awaitingReply else { return }
+        let echo = fold(sentCommand)
+        for l in cleanLines(text) where !(echo.count > 3 && fold(l).contains(echo)) {
+            if replyLines.last != l { replyLines.append(l) }
+        }
+        if replyLines.count > 60 { replyLines.removeFirst(replyLines.count - 60) }
+        scheduleReplyRead()
+    }
+
+    /// Bắt đầu chờ câu trả lời cho lệnh vừa gửi.
+    private func armReply(_ text: String) {
+        replyTask?.cancel()
+        sentCommand = text
+        replyLines = []
+        awaitingReply = true
+        replyDeadline = Date().addingTimeInterval(300)   // chờ tối đa 5 phút
+        scheduleReplyRead()
+    }
+
+    private func cancelReply() {
+        replyTask?.cancel(); replyTask = nil
+        awaitingReply = false
+        replyLines = []
+    }
+
+    /// Đọc khi CLI đã im khoảng 2,5 giây và không còn báo đang bận ("esc to interrupt", vòng quay…).
+    private func scheduleReplyRead() {
+        replyTask?.cancel()
+        replyTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(2500))
+            guard !Task.isCancelled, let self, self.awaitingReply else { return }
+            if self.cliBusy, Date() < self.replyDeadline { self.scheduleReplyRead(); return }
+            self.readReply()
+        }
+    }
+
+    /// CLI còn đang xử lý: Claude / Kiro hiện "esc to interrupt" hoặc "esc to cancel" khi đang chạy.
+    private var cliBusy: Bool {
+        let low = screenText.lowercased()
+        return low.contains("esc to interrupt") || low.contains("esc to cancel") || low.contains("esc to stop")
+    }
+
+    private func readReply() {
+        let lines = replyLines
+        cancelReply()
+        guard sessionRunning, !muted, phase != .off else { return }
+        // Không có dòng mới đáng đọc (vd chỉ là khung nhập): đọc mấy dòng cuối màn hình.
+        let t = lines.isEmpty ? screenTail(5) : lines.suffix(5).joined(separator: "\n")
+        guard !t.isEmpty else { return }
+        let text = tr("\(agent.title) trả lời:", "\(agent.title) says:") + "\n" + t
+        lastAgentText = t
+        if phase == .capturing { pendingSpeech.append(text); return }   // đang nghe lệnh: đọc sau
+        say(text)
     }
 
     private func say(_ text: String) {
         speaker.speak(text)
     }
 
-    /// Nhấn xuống Space: nếu giữ quá 0,3s thì chuyển sang ghi âm (push-to-talk).
-    private func spaceDown() {
+    /// Phím Command đổi trạng thái. Chỉ tính khi nhấn ⌘ một mình (không kèm ⇧ ⌥ ⌃, không kèm phím nào khác).
+    private func commandFlags(_ e: NSEvent) {
+        let mods = e.modifierFlags.intersection([.command, .shift, .option, .control])
+        if mods == .command, !cmdArmed {
+            // Vừa nhấn ⌘.
+            guard NSApp.isActive, (e.window ?? NSApp.keyWindow)?.canBecomeMain == true else { return }
+            cmdArmed = true
+            flash("⌘")
+            talkKeyDown()
+        } else if cmdArmed, !mods.contains(.command) {
+            // Thả ⌘ mà chưa bấm phím nào khác: là một lần chạm ⌘.
+            cmdArmed = false
+            if NSApp.isActive { talkKeyUp() } else { commandChord() }
+        } else if cmdArmed, mods != .command {
+            commandChord()          // thêm ⇧ / ⌥ / ⌃ khi đang giữ ⌘
+        }
+    }
+
+    /// ⌘ được dùng làm phím tắt (⌘C, ⌘Tab, ⌘-click…): bỏ lượt nhấn này; lỡ đã bắt đầu ghi âm thì huỷ.
+    private func commandChord() {
+        guard cmdArmed || talkHolding else { return }
+        cmdArmed = false
+        holdTask?.cancel()
+        if talkHolding {
+            talkHolding = false
+            listener.restart()
+            if phase == .capturing { phase = .listening }
+            partial = ""
+        }
+    }
+
+    /// Nhấn xuống ⌘: nếu giữ quá 0,5s (không bấm thêm phím nào) thì chuyển sang ghi âm (push-to-talk).
+    private func talkKeyDown() {
         holdTask?.cancel()
         holdTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
+            try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled, let self else { return }
-            self.spaceHolding = true
+            self.talkHolding = true
             self.startPushToTalk()
         }
     }
 
-    /// Thả Space: nếu đang ghi âm thì chốt lệnh, nếu chỉ là chạm nhanh thì xử lý nhấn 1/2/3 lần.
-    private func spaceUp() {
+    /// Thả ⌘: nếu đang ghi âm thì chốt lệnh, nếu chỉ là chạm nhanh thì xử lý nhấn 1/2/3 lần.
+    private func talkKeyUp() {
         holdTask?.cancel()
-        if spaceHolding {
-            spaceHolding = false
+        if talkHolding {
+            talkHolding = false
             listener.endHold()
         } else {
-            spaceKey()
+            talkKeyTap()
         }
     }
 
     private func startPushToTalk() {
-        guard phase != .off else {
-            errorText = tr("Mic đang tắt. Bật mic để dùng giữ Space.", "Mic is off. Turn it on to hold Space to talk.")
-            return
-        }
-        spaceCount = 0; spaceTask?.cancel()
-        speaker.stop()
+        tapCount = 0; tapTask?.cancel()
+        // Đổi phase trước khi dừng đọc: nếu không, speechFinished (chạy sau speaker.stop) sẽ restart mic
+        // và huỷ luôn lượt ghi âm vừa mở.
+        if phase == .speaking { phase = .listening }
+        cancelPendingWork()
+        // Mic đang tắt: bật mic rồi ghi âm luôn.
+        if phase == .off { startListening(capture: true, hold: true); return }
+        listener.start()            // mic bị tắt tạm lúc đọc (không ngắt lời bằng giọng): bật lại
         listener.forceCapture(hold: true)
     }
 
-    /// Phím Space (khi không đang gõ dở), nhận diện theo số lần nhấn liên tiếp (<0,35s):
+    /// Chạm phím ⌘ (nhấn riêng), nhận diện theo số lần nhấn liên tiếp (<0,35s):
     /// - Nhấn 1 lần: huỷ ngay lệnh Jarvis đang xử lý (đang đọc, hàng đợi, lệnh thu dở, câu hỏi đang chờ)
     ///   rồi nghe lệnh mới, không cần "Jarvis". Phiên Claude / Kiro trong terminal không bị đụng tới.
     /// - Nhấn 2 lần: đọc 6 dòng cuối; 3 lần: đọc 3 dòng cuối.
-    func spaceKey() {
-        spaceTask?.cancel()
-        spaceCount += 1
-        if spaceCount == 1 {
+    func talkKeyTap() {
+        tapTask?.cancel()
+        tapCount += 1
+        if tapCount == 1 {
             if phase != .off, !listener.healthy {
                 // Mic đang lỗi / treo: dựng lại mic và nghe lệnh mới ngay.
                 cancelPendingWork()
@@ -529,16 +623,17 @@ final class Brain {
                 listenForCommand()
             }
         }
-        if spaceCount >= 3 { resolveSpace(); return }
-        spaceTask = Task { @MainActor [weak self] in
+        if tapCount >= 3 { resolveTaps(); return }
+        tapTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
-            self?.resolveSpace()
+            self?.resolveTaps()
         }
     }
 
     /// Huỷ lệnh Jarvis đang xử lý (không đụng tới phiên CLI đang chạy).
     private func cancelPendingWork() {
+        cancelReply()
         cancelTraining()
         bargePaused = false
         listener.bargeIn = false
@@ -551,7 +646,7 @@ final class Brain {
         partial = ""
     }
 
-    /// Space 1 lần: huỷ việc đang dở và nghe lệnh mới ngay; mic đang tắt thì bật mic rồi nghe.
+    /// ⌘ 1 lần: huỷ việc đang dở và nghe lệnh mới ngay; mic đang tắt thì bật mic rồi nghe.
     private func listenForCommand() {
         cancelPendingWork()
         if phase == .off { startListening(capture: true); return }
@@ -560,10 +655,10 @@ final class Brain {
         listener.forceCapture()     // thu lệnh mới ngay, không cần "Jarvis"
     }
 
-    private func resolveSpace() {
-        spaceTask?.cancel()
-        let n = spaceCount
-        spaceCount = 0
+    private func resolveTaps() {
+        tapTask?.cancel()
+        let n = tapCount
+        tapCount = 0
         guard n >= 2 else { return }    // 1 lần: đã nghe lệnh ngay lúc nhấn
         // 2-3 lần: bỏ lượt nghe vừa mở, đọc vài dòng cuối.
         listener.restart()
@@ -582,9 +677,14 @@ final class Brain {
 
     /// Vài dòng cuối có nội dung của màn hình; dòng đang chọn (❯) được đánh dấu.
     func screenTail(_ n: Int) -> String {
+        cleanLines(screenText).suffix(n).joined(separator: "\n")
+    }
+
+    /// Các dòng có nội dung (bỏ khung, gợi ý phím tắt); dòng đang chọn (❯) được đánh dấu.
+    private func cleanLines(_ text: String) -> [String] {
         let deco = CharacterSet(charactersIn: "─━│┃╭╮╰╯┌┐└┘❯›>●⏺•·*|").union(.whitespaces)
         var out: [String] = []
-        for raw in screenText.split(separator: "\n", omittingEmptySubsequences: true) {
+        for raw in text.split(separator: "\n", omittingEmptySubsequences: true) {
             let l = raw.trimmingCharacters(in: .whitespaces)
             guard l.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
             let low = l.lowercased()
@@ -593,7 +693,7 @@ final class Brain {
             let selected = l.hasPrefix("❯") || l.hasPrefix("›") || l.hasPrefix("> ") && !l.hasPrefix("> /")
             out.append(selected ? tr("Đang chọn: \(body)", "Selected: \(body)") : body)
         }
-        return out.suffix(n).joined(separator: "\n")
+        return out
     }
 
     /// "Kết quả thế nào rồi?": đọc 5 dòng cuối của terminal.
@@ -697,6 +797,7 @@ final class Brain {
         if phase != .off { phase = .working }
         armWorkingTimeout()
         session.send(text)
+        armReply(text)
     }
 
     private func handleCommand(_ raw: String) {
@@ -725,10 +826,24 @@ final class Brain {
         }
 
         // "type …" / "gõ …" / "nhập …": gõ chữ vào terminal, KHÔNG nhấn Enter.
-        if let t = typeText(text) { typeIntoTerminal(t); return }
+        if let t = typeText(text) {
+            let tw = fold(t).split(separator: " ").map(String.init)
+            // "gõ ok" / "gõ đồng ý" vẫn là gõ chữ; chỉ "gõ enter", "gõ xuống enter"… mới là phím.
+            let wordy: Set<String> = ["ok", "okay", "chon", "select", "dong", "xac", "return"]
+            if session != nil, !tw.isEmpty, !tw.contains(where: wordy.contains) {
+                if let (id, times) = keyCommand(["nhan"] + tw) { for _ in 0..<times { perform(id) }; return }
+                if let ids = keySequence(["nhan"] + tw) { ids.forEach { perform($0) }; return }
+            }
+            typeIntoTerminal(t); return
+        }
 
-        // 0) Cách gọi riêng người dùng đã dạy: ưu tiên trước mọi luật có sẵn.
-        if let id = personalMatch(n), perform(id) { return }
+        // Hỏi trạng thái ("đọc trạng thái", "Kiro sao rồi"…): đọc mấy dòng cuối, kể cả khi câu có tên trợ lý,
+        // không bao giờ hiểu thành lệnh mở (mở lại = tắt phiên đang chạy).
+        let asksStatus = words.count <= 10 && any(["ket qua", "trang thai", "tinh hinh", "tinh trang", "dong cuoi", "doc status", "last lines", "the nao roi", "sao roi", "ra sao roi", "xong chua", "toi dau roi",
+                                                   "result", "how is it going", "how s it going", "how did it go", "what s the status", "status"])
+
+        // 0) Cách gọi riêng người dùng đã dạy: ưu tiên trước mọi luật có sẵn (trừ lệnh mở khi đang hỏi trạng thái).
+        if let id = personalMatch(n), !(asksStatus && id.hasPrefix("open:")), perform(id) { return }
 
         // "move to <tên>" / "chuyển đến thư mục <tên>": tìm thư mục rồi hỏi chọn cái nào.
         if let name = moveTarget(words) { findFolders(name); return }
@@ -737,10 +852,7 @@ final class Brain {
         if short, any(["tieng viet", "vietnamese"]) { perform("lang:vi"); return }
         if short, any(["tieng anh", "english"]) { perform("lang:en"); return }
         if short, any(["doc lai", "nhac lai", "repeat", "read again", "say again"]) { perform("repeat"); return }
-        if words.count <= 7, any(["ket qua", "trang thai", "tinh hinh", "tinh trang", "dong cuoi", "last lines", "the nao roi", "sao roi", "ra sao roi", "xong chua", "toi dau roi",
-                                   "result", "how is it going", "how s it going", "how did it go", "what s the status", "status"]) {
-            perform("status"); return
-        }
+        if asksStatus { perform("status"); return }
         if short, any(["dong phien", "close session", "end session"]) { perform("close"); return }
         // "xoá đi": xoá cả phần đang gõ dở ("xoá" một mình vẫn là phím ⌫).
         if short, any(["xoa di", "xoa het", "xoa sach", "xoa dong", "xoa tat ca", "clear line", "delete all", "erase all", "erase it", "delete it"]) { perform("clear-line"); return }
@@ -750,8 +862,19 @@ final class Brain {
         if short, any(["phong to", "phong lon", "toan man hinh", "full screen", "fullscreen", "maximize", "zoom in"]) { perform("fullscreen"); return }
         // Trước keyCommand: "nổi lên" có chữ "lên" (phím ↑).
         if short, any(["on top", "ontop", "noi len", "bring to front", "hien len", "where are you", "where r you", "dau roi", "nghe nay", "lai day", "come here", "listen up"]) { perform("front"); return }
+        // Chỉ nghe được "enter" (hay "en tơ", "in tơ"…) mà không có "gõ / nhấn": có thể nghe lộn, bỏ qua.
+        if session != nil, (1...3).contains(words.count), Self.enterSounds.contains(n) || words.allSatisfy({ Self.enterSounds.contains($0) }) {
+            flash(tr("Nói “gõ enter”", "Say “press enter”"), wide: true)
+            NSSound(named: "Funk")?.play()
+            return
+        }
         if session != nil, let (id, times) = keyCommand(words) {
             for _ in 0..<times { perform(id) }
+            return
+        }
+        // Chuỗi phím liên tiếp: "enter enter", "xuống xuống enter", "nhấn lên lên".
+        if session != nil, let ids = keySequence(words) {
+            ids.forEach { perform($0) }
             return
         }
         if let a = openTarget(n) { perform("open:" + a.id); return }
@@ -770,7 +893,7 @@ final class Brain {
         func any(_ list: [String]) -> Bool { list.contains { " \(n) ".contains(" \($0) ") } }
         func keepReading() { phase = .speaking; listener.bargeIn = true }
 
-        // Giọng đọc đã bị dừng bằng cách khác trong lúc nghe lệnh (Space, tắt tiếng…): chạy như lệnh thường.
+        // Giọng đọc đã bị dừng bằng cách khác trong lúc nghe lệnh (⌘, tắt tiếng…): chạy như lệnh thường.
         guard speaker.isSpeaking else {
             listener.bargeIn = false
             handleCommand(raw)
@@ -836,6 +959,14 @@ final class Brain {
             let echo = " \(fold(speaker.currentText ?? "")) ".contains(" \(tail) ")
             if Self.doneWords.contains(tail), !echo { return tokens.suffix(2).joined(separator: " ") }
         }
+        // Đang đọc thì không nhận lệnh mở không cần "Jarvis": có thể là tiếng vọng của chính giọng đọc.
+        if speaker.isSpeaking { return nil }
+        // "đọc trạng thái" / "đọc tình hình" / "đọc mấy dòng cuối": chạy luôn, không cần "Jarvis".
+        let statusPhrases = ["doc trang thai", "doc tinh trang", "doc tinh hinh", "doc ket qua", "doc dong cuoi", "doc may dong cuoi",
+                             "doc nhung dong cuoi", "doc vai dong cuoi", "read status", "read the status", "read last lines"]
+        for k in stride(from: min(5, norm.count), through: 2, by: -1) {
+            if statusPhrases.contains(norm.suffix(k).joined(separator: " ")) { return tokens.suffix(k).joined(separator: " ") }
+        }
         let verbs = ["open", "mo", "chay", "start", "launch"]
         var phrases: Set<String> = []
         for a in agents {
@@ -875,6 +1006,17 @@ final class Brain {
     }
 
     private func typeIntoTerminal(_ t: String) {
+        var t = t
+        // "gõ abc enter": gõ "abc" rồi nhấn Enter.
+        var thenEnter = false
+        let tw = t.split(separator: " ").map(String.init)
+        for k in [2, 1] where tw.count > k {
+            if Self.keyPhrases[fold(tw.suffix(k).joined(separator: " "))] == "enter",
+               ["enter", "en to", "in to", "an to", "en ter", "in ter", "inter", "entor", "ento"].contains(fold(tw.suffix(k).joined(separator: " "))) {
+                t = tw.dropLast(k).joined(separator: " "); thenEnter = true; break
+            }
+        }
+        defer { if thenEnter, session != nil { perform("enter") } }
         guard !t.isEmpty else { NSSound(named: "Funk")?.play(); return }
         guard let session else {
             // Chưa có phiên: điền vào ô nhập để người dùng xem lại rồi Enter.
@@ -890,6 +1032,13 @@ final class Brain {
         focusTick += 1
         acknowledge(tr("Đã gõ.", "Typed."))
     }
+
+    /// Từ đứng trước tên phím: "nhấn / bấm / ấn / phím / gõ" và các cách nghe lệch của "gõ" ("gọi", "gò", "góp"…).
+    static let keyPrefixes: Set<String> = ["nhan", "bam", "an", "press", "hit", "phim", "key",
+                                           "go", "goi", "gop", "goc", "nhap", "type"]
+
+    /// Những cách bộ nhận dạng chép chữ "enter".
+    static let enterSounds: Set<String> = ["enter", "en to", "in to", "an to", "en tor", "en ter", "in ter", "inter", "entor", "ento", "into", "enta", "en ta", "anh to", "ent"]
 
     /// Mã phím gửi vào terminal theo id lệnh.
     private static let keyBytes: [String: [UInt8]] = {
@@ -911,7 +1060,9 @@ final class Brain {
         add("down", ["down", "xuong", "mui ten xuong", "arrow down", "di xuong"])
         add("left", ["left", "trai", "sang trai", "qua trai", "arrow left"])
         add("right", ["right", "phai", "sang phai", "qua phai", "arrow right"])
-        add("enter", ["enter", "ok", "okay", "return", "xac nhan", "dong y", "chon", "select"])
+        // Giọng Việt: bộ nhận dạng hay nghe "enter" thành "en tơ", "in tơ", "ăn tơ", "entơ"…
+        add("enter", ["enter", "ok", "okay", "return", "xac nhan", "dong y", "chon", "select",
+                      "en to", "in to", "an to", "en tor", "en ter", "in ter", "inter", "entor", "ento", "into", "enta", "en ta", "anh to", "ent"])
         add("esc", ["escape", "esc", "huy", "thoat", "cancel"])
         add("tab", ["tab"])
         add("shift-tab", ["shift tab", "sip tab"])
@@ -937,7 +1088,7 @@ final class Brain {
     private func keyCommand(_ words: [String]) -> (String, Int)? {
         var w = words
         guard !w.isEmpty, w.count <= 6 else { return nil }
-        let pre: Set<String> = ["nhan", "bam", "an", "press", "hit", "phim", "key"]
+        let pre: Set<String> = Self.keyPrefixes
         var hadPrefix = false
         while let f = w.first, pre.contains(f) { w.removeFirst(); hadPrefix = true }
         // Hậu tố lặp: "3 lần", "ba lần", "3 times".
@@ -952,7 +1103,30 @@ final class Brain {
         // Không có "nhấn/press" thì chỉ nhận câu ngắn (≤ 3 từ) để khỏi nuốt câu hỏi gửi cho trợ lý.
         guard hadPrefix || w.count <= 3 else { return nil }
         guard let id = Self.keyPhrases[w.joined(separator: " ")] else { return nil }
+        // Enter dễ bị nghe lộn ("ok", "anh tơ"…): phải có "gõ / nhấn / bấm / phím" phía trước.
+        if id == "enter", !hadPrefix { return nil }
         return (id, min(times, 9))
+    }
+
+    /// Tách cả câu thành chuỗi ≥ 2 phím (khớp cụm dài nhất trước). nil nếu có từ nào không phải phím.
+    private func keySequence(_ words: [String]) -> [String]? {
+        var w = words
+        let pre: Set<String> = Self.keyPrefixes
+        var hadPrefix = false
+        while let f = w.first, pre.contains(f) { w.removeFirst(); hadPrefix = true }
+        guard w.count >= 2, w.count <= 8 else { return nil }
+        var ids: [String] = []
+        var i = 0
+        while i < w.count {
+            var hit: (String, Int)?
+            for k in stride(from: min(3, w.count - i), through: 1, by: -1) {
+                if let id = Self.keyPhrases[w[i..<(i + k)].joined(separator: " ")] { hit = (id, k); break }
+            }
+            guard let (id, k) = hit else { return nil }
+            ids.append(id); i += k
+        }
+        guard ids.count >= 2, hadPrefix || !ids.contains("enter") else { return nil }
+        return ids
     }
 
     /// Thực thi một lệnh theo id. Trả về false nếu lệnh không áp dụng được lúc này (vd phím khi chưa có phiên).
@@ -962,15 +1136,20 @@ final class Brain {
             guard session != nil else { return false }
             key(k)
             if ["esc", "enter", "ctrl-c"].contains(id) { typed = 0 }
+            // Chọn / xác nhận trên menu của CLI: cũng đọc phản hồi. Esc / Ctrl+C: thôi chờ.
+            if id == "enter" || id.hasPrefix("digit:") || id == "yes" || id == "no" { armReply("") }
+            if id == "esc" || id == "ctrl-c" { cancelReply() }
             return true
         }
         if id.hasPrefix("open:") {
             guard let a = agents.first(where: { "open:" + $0.id == id }) else { return false }
+            // Trợ lý này đang chạy: không tắt rồi mở lại, chỉ đọc tình hình. Muốn mở lại thì "đóng phiên" trước.
+            if sessionRunning, agent.id == a.id { readStatus(); return true }
             launch(a)
             return true
         }
         switch id {
-        case "stop": speaker.stop()
+        case "stop": cancelReply(); speaker.stop()
         case "front": bringToFront(); acknowledge(tr("Tôi đây, xếp cần gì?", "I'm here, sir."))
         case "fullscreen":
             setFullScreen(true); acknowledge(tr("Vâng, đã phóng to toàn màn hình.", "Going full screen."))
@@ -1009,7 +1188,7 @@ final class Brain {
             VoiceCommand(id: "down", vi: "xuống", en: "down", what: "Phím ↓", whatEn: "Arrow ↓"),
             VoiceCommand(id: "left", vi: "trái", en: "left", what: "Phím ←", whatEn: "Arrow ←"),
             VoiceCommand(id: "right", vi: "phải", en: "right", what: "Phím →", whatEn: "Arrow →"),
-            VoiceCommand(id: "enter", vi: "enter / ok / xác nhận / đồng ý", en: "enter / ok", what: "Nhấn Enter", whatEn: "Press Enter"),
+            VoiceCommand(id: "enter", vi: "gõ enter / nhấn enter / bấm xác nhận", en: "press enter / hit enter", what: "Nhấn Enter (phải có “gõ / nhấn / bấm” phía trước)", whatEn: "Press Enter (needs “press / hit” first)"),
             VoiceCommand(id: "esc", vi: "huỷ / escape", en: "escape / esc", what: "Nhấn Esc", whatEn: "Press Esc"),
             VoiceCommand(id: "tab", vi: "tab", en: "tab", what: "Nhấn Tab", whatEn: "Press Tab"),
             VoiceCommand(id: "shift-tab", vi: "shift tab", en: "shift tab", what: "Nhấn Shift+Tab (đổi chế độ)", whatEn: "Press Shift+Tab (switch mode)"),

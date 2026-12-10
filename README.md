@@ -31,19 +31,18 @@ App mở một terminal, rồi gõ `claude` hoặc `kiro-cli` và Enter trong đ
 **Ra lệnh.** Nói "Jarvis, <câu lệnh>". Khi bạn im khoảng 1,7 giây, câu lệnh được dán vào CLI và nhấn Enter.
 Chạm vào quả cầu để nói ngay không cần "Jarvis"; chạm lần nữa để chốt lệnh; chạm khi đang đọc để dừng.
 
-**Nhấn Space để ra lệnh.** Nhấn Space một lần là huỷ ngay lệnh Jarvis đang xử lý (đang đọc, hàng đợi, lệnh nghe dở; phiên Claude / Kiro không bị ảnh hưởng) và bắt đầu nghe lệnh mới, không cần nói "Jarvis"; im lặng khoảng 1,7 giây là chốt lệnh. Mic đang tắt thì Space bật mic rồi nghe. Nhấn 2 lần = đọc 6 dòng cuối, 3 lần = đọc 3 dòng cuối.
+**Nhấn ⌘ (Command) để ra lệnh.** Nhấn rồi thả riêng phím ⌘ (không kèm phím nào khác) một lần là huỷ ngay lệnh Jarvis đang xử lý (đang đọc, hàng đợi, lệnh nghe dở; phiên Claude / Kiro không bị ảnh hưởng) và bắt đầu nghe lệnh mới, không cần nói "Jarvis"; im lặng khoảng 1,7 giây là chốt lệnh, hoặc nhấn Enter để gửi lệnh ngay (Enter lúc đó không đi vào terminal). Mic đang tắt thì ⌘ bật mic rồi nghe. Nhấn 2 lần = đọc 6 dòng cuối, 3 lần = đọc 3 dòng cuối. Phím tắt có ⌘ (⌘C, ⌘V, ⌘Tab, ⌘-click…) không bị tính. Space giờ là phím cách bình thường.
 
-**Giữ Space để nói.** Nhấn giữ Space (quá 0,3 giây) là bắt đầu ghi âm, không cần nói "Jarvis". Thả Space là chốt lệnh và gửi vào CLI. Khi đang gõ dở một dòng, Space vẫn là dấu cách; ⌥Space luôn dùng được. Cần bật mic.
+**Giữ ⌘ để nói.** Giữ riêng phím ⌘ (quá 0,5 giây) là bắt đầu ghi âm, không cần nói "Jarvis". Thả ⌘ là chốt lệnh và gửi vào CLI. Đang giữ mà bấm thêm phím khác hoặc rời app thì lượt ghi âm bị huỷ. Cần bật mic.
 
 **Gõ trực tiếp.** Terminal nhận focus sẵn (bấm vào vùng terminal để lấy lại). Gõ như terminal thường:
 chữ, Enter, Backspace, Tab, Esc, mũi tên, Home/End, Ctrl+chữ cái, ⌘V để dán.
 
 **Đọc kết quả.**
-- App không tự đọc câu trả lời của CLI. Hỏi "Jarvis, trạng thái / tình hình / sao rồi" (đọc 5 dòng cuối) hoặc nhấn Space (đọc 6 dòng cuối).
+- Sau khi chuyển lệnh (hoặc "gõ enter", chọn số trên menu), Jarvis chờ CLI trả lời xong (im khoảng 2,5 giây và không còn "esc to interrupt") rồi đọc tối đa 5 dòng mới. Nhấn ⌘, nói "dừng" hoặc Esc / Ctrl+C là thôi chờ.
+- Muốn nghe lại tình hình bất cứ lúc nào: nói "đọc trạng thái" (không cần "Jarvis"), hoặc "Jarvis, trạng thái / tình hình / sao rồi" (đọc 5 dòng cuối), hoặc nhấn ⌘ 2 lần (đọc 6 dòng cuối).
 - Mở Claude / Kiro xong, Jarvis báo "Tôi đã mở <tên trợ lý>."
-- **Space** (khi chưa đọc): 1–2 lần = đọc 6 dòng cuối; **3 lần liên tiếp = đọc 3 dòng cuối** (thường là các lựa chọn). Đọc 6 dòng cuối trên màn hình (thường là các lựa chọn; dòng đang chọn `❯` được đọc là "Đang chọn: …").
-- **Khi đang đọc**: Space 1 lần = tạm dừng / tiếp tục; **2 lần liên tiếp = bỏ qua dòng đang đọc, đọc dòng kế**; **3 lần = huỷ đọc**. (Các lần nhấn cách nhau dưới ~0,35 giây.)
-- Space chỉ đọc khi dòng lệnh đang trống. Nếu bạn đang gõ dở chữ, Space là dấu cách. **⌥Space** luôn đọc.
+- **⌘** 2 lần liên tiếp = đọc 6 dòng cuối; **3 lần = đọc 3 dòng cuối** (thường là các lựa chọn; dòng đang chọn `❯` được đọc là "Đang chọn: …"). Các lần nhấn cách nhau dưới ~0,35 giây.
 
 **Ngắt lời khi đang đọc** (bật sẵn; tắt ở Cài đặt → *Ngắt lời bằng giọng nói*). Mic vẫn mở khi app đang đọc.
 Nói "Jarvis" là giọng đọc **tạm dừng ngay** để nghe lệnh trong yên lặng, rồi:
@@ -62,20 +61,20 @@ Nói "Jarvis" là giọng đọc **tạm dừng ngay** để nghe lệnh trong y
 |---|---|
 | open / mở + claude / kiro | Mở terminal và chạy CLI |
 | up / lên, down / xuống, left / trái, right / phải | Phím mũi tên |
-| enter, ok, xác nhận, đồng ý | Enter |
+| gõ / nhấn / bấm + enter (hoặc ok, xác nhận, đồng ý) | Enter. Phải có "gõ / nhấn / bấm" phía trước để tránh nghe lộn; "gõ enter enter" = 2 lần |
 | escape, huỷ | Esc |
 | tab | Tab |
 | stop, dừng, im lặng | Dừng đọc |
 | repeat, đọc lại | Đọc lại kết quả gần nhất |
 | tiếng Việt, English | Đổi ngôn ngữ |
 | đóng phiên, close session | Đóng terminal |
-| gõ / nhập / type + <chữ> | Gõ chữ vào terminal, **không** nhấn Enter (nói "enter" để gửi). Chưa có phiên thì điền vào ô gõ |
+| gõ / nhập / type + <chữ> | Gõ chữ vào terminal, **không** nhấn Enter (nói "gõ enter" để gửi; "gõ abc enter" = gõ rồi nhấn Enter). Chưa có phiên thì điền vào ô gõ |
 
 Sau khi gửi một câu lệnh vào CLI, Jarvis báo "Tôi đã chuyển <lệnh> của bạn cho <Claude/Kiro>." (mở/đóng phiên, gõ chữ thì đáp một câu xác nhận ngắn).
-"Jarvis, trạng thái / tình hình / sao rồi": đọc 5 dòng cuối của terminal.
+"Đọc trạng thái" (không cần "Jarvis") hoặc "Jarvis, trạng thái / tình hình / sao rồi": đọc 5 dòng cuối của terminal.
 "Jarvis, move to <tên> / chuyển đến thư mục <tên>": tìm thư mục (Spotlight) trong thư mục nhà, đọc tối đa 5 kết quả rồi hỏi "Bạn chọn cái thứ mấy?" — trả lời "một", "hai", "số 3"… (không cần "Jarvis"), "huỷ" để thôi. Chỉ 1 kết quả thì chuyển luôn. App đổi thư mục làm việc; đang có phiên thì mở lại Claude / Kiro ở thư mục mới.
 Đang đọc mà nói "OK rồi" hoặc "Được rồi" (không cần "Jarvis"): dừng đọc.
-Khi Jarvis đang nghe lệnh hoặc đang đọc, terminal tạm bỏ focus để Space luôn ngắt được; gõ phím khác thì focus trở lại.
+Khi Jarvis đang nghe lệnh hoặc đang đọc, terminal tạm bỏ focus; gõ phím bất kỳ thì focus trở lại.
 
 Tên trợ lý và từ "Jarvis" được nhận cả khi nghe lệch một chút: "kilo" → Kiro, "cloud" → Claude, "javit"/"jervis" → Jarvis.
 Để tránh mở nhầm, tên trợ lý phải cùng chữ cái đầu ("open folder" không mở Claude), và wake word chỉ được lệch 1 ký tự ("David", "đã vì" không đánh thức).
@@ -86,7 +85,7 @@ Từ đó nói "Jarvis, <cách gọi riêng>" là chạy lệnh đó. Cách gọ
 - Mỗi lệnh nhớ tối đa 5 cách gọi; một câu chỉ thuộc về một lệnh. Bấm ✕ trên thẻ để xoá.
 - Câu bắt đầu bằng "gõ / nhập / type" không dùng được (dành cho lệnh gõ chữ). Đóng bảng khi đang dạy thì câu đang nghe bị bỏ.
 
-Ví dụ chọn "Yes, I trust this folder": "Jarvis, xuống" rồi "Jarvis, enter".
+Ví dụ chọn "Yes, I trust this folder": "Jarvis, xuống" rồi "Jarvis, gõ enter".
 
 ## Thư mục làm việc và tin tưởng
 Nút thư mục ở thanh dưới (hiện tên thư mục hiện tại) mở hộp chọn thư mục. Sau khi chọn, app hỏi có tin tưởng không:
@@ -118,7 +117,7 @@ Dữ liệu nằm ở `~/Library/Application Support/Jarvis/voice`; xoá thư m�
 | Mỗi lần build lại bị hỏi quyền mic | `build.sh` ký bằng chứng chỉ Apple Development nếu có (hoặc đặt `SIGN_ID=...`); ký ad-hoc thì macOS hỏi lại sau mỗi lần build |
 
 ## Hạn chế
-- Ngắt lời bằng giọng: mic nghe cả tiếng loa, nên ở xe ồn hoặc loa to có thể phải nói "Jarvis" rõ hơn bình thường. Dòng đang đọc có chữ "Jarvis" thì bỏ qua wake word trong lúc đọc dòng đó (tránh tự ngắt). Nếu app hay tự ngắt, tắt *Ngắt lời bằng giọng nói* trong Cài đặt; khi đó mic tắt lúc đọc như trước, dùng Space hoặc chạm quả cầu.
+- Ngắt lời bằng giọng: mic nghe cả tiếng loa, nên ở xe ồn hoặc loa to có thể phải nói "Jarvis" rõ hơn bình thường. Dòng đang đọc có chữ "Jarvis" thì bỏ qua wake word trong lúc đọc dòng đó (tránh tự ngắt). Nếu app hay tự ngắt, tắt *Ngắt lời bằng giọng nói* trong Cài đặt; khi đó mic tắt lúc đọc như trước, dùng ⌘ hoặc chạm quả cầu.
 - Màn hình terminal cố định 110 × 50. Hỗ trợ màu 16/256/truecolor, đậm, nghiêng, gạch chân, đảo màu; màu tự điều chỉnh theo Dark/Light mode.
 
 ## Icon

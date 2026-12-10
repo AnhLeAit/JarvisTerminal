@@ -32,6 +32,7 @@ final class SpeechListener {
     private var lastCmd = ""
     private var manual = false
     private var hold = false      // nhấn-giữ-để-nói: không tự chốt khi im lặng
+    private var holdPrefix = ""   // giữ Space: phần lệnh của các lượt nhận dạng trước (bộ nhận dạng tự kết thúc lượt khi ngừng nói)
     private var silenceTimer: Timer?
     private var restartTimer: Timer?
     /// Tự phục hồi: bộ nhận dạng (nhất là on-device) đôi khi báo lỗi liên tục (vd 209) hoặc treo không trả kết quả.
@@ -144,6 +145,7 @@ final class SpeechListener {
     func forceCapture(hold: Bool = false) {
         guard running else { return }
         self.hold = hold
+        holdPrefix = ""
         beginRecognition()
         capturing = true
         manual = true
@@ -177,7 +179,7 @@ final class SpeechListener {
         recognizer = rec
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
-        req.contextualStrings = ["Jarvis", "Javis", "Kiro", "Claude"]
+        req.contextualStrings = ["Jarvis", "Javis", "Kiro", "Claude", "Enter", "Escape", "Tab"]
         if #available(macOS 13, *) { req.addsPunctuation = true }
         if rec.supportsOnDeviceRecognition, !useServer { req.requiresOnDeviceRecognition = true }
         lastActivity = Date()
@@ -226,7 +228,8 @@ final class SpeechListener {
                 return
             }
             let found = foundWake || manual
-            let cmd = manual ? (foundWake ? wakeCmd : text.trimmingCharacters(in: .whitespaces)) : wakeCmd
+            var cmd = manual ? (foundWake ? wakeCmd : text.trimmingCharacters(in: .whitespaces)) : wakeCmd
+            if !holdPrefix.isEmpty { cmd = cmd.isEmpty ? holdPrefix : holdPrefix + " " + cmd }
             if !capturing, found, bargeIn, !manual, acceptBargeIn?(text) == false {
                 beginRecognition()      // tiếng vọng: bỏ transcript này, nghe lại từ đầu
                 return
@@ -241,12 +244,19 @@ final class SpeechListener {
                 armSilence(cmd.isEmpty ? 6 : 1.7)
             }
             if final {
+                if capturing, hold { continueHold(); return }
                 if capturing { finishCapture() } else { beginRecognition() }
                 return
             }
         }
         if failed {
-            if capturing { finishCapture() } else if errorStreak >= 2 {
+            if capturing, hold {
+                // Đang giữ Space mà bộ nhận dạng báo lỗi / hết lượt (vd im lặng): nghe tiếp, chưa chốt.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                    guard let self, self.gen == g, self.running, self.capturing, self.hold else { return }
+                    self.continueHold()
+                }
+            } else if capturing { finishCapture() } else if errorStreak >= 2 {
                 reset()         // lỗi lặp lại: dựng lại cả audio engine
             } else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
@@ -255,6 +265,12 @@ final class SpeechListener {
                 }
             }
         }
+    }
+
+    /// Giữ Space: lượt nhận dạng vừa kết thúc nhưng phím vẫn đang giữ. Giữ phần đã nghe, mở lượt mới nghe tiếp.
+    private func continueHold() {
+        holdPrefix = lastCmd
+        beginRecognition()
     }
 
     private func armSilence(_ seconds: TimeInterval) {
@@ -271,6 +287,7 @@ final class SpeechListener {
         capturing = false
         manual = false
         hold = false
+        holdPrefix = ""
         let cmd = lastCmd
         lastCmd = ""
         beginRecognition()      // phiên mới, xoá sạch transcript cũ
