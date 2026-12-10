@@ -5,21 +5,18 @@ struct MenuBarMenu: View {
     @Bindable var brain: Brain
 
     var body: some View {
-        // Trạng thái (chỉ đọc): Jarvis đang nghe / đang nói / đang xử lý / mic tắt.
+        // Trạng thái (chỉ đọc). Cài đặt khác nằm trong cửa sổ Cài đặt.
         Label(statusText, systemImage: brain.phase.symbol)
-        Text(brain.tr("Micro: ", "Mic: ") + (brain.micInUse.map { "\($0.name) · \($0.kindLabel(brain.lang == .vi))" } ?? brain.tr("không có", "none")))
-        Text(brain.tr("Ngôn ngữ: ", "Language: ") + brain.lang.label)
-        Text(brain.sessionRunning ? brain.tr("Phiên: \(brain.agent.title) đang chạy", "Session: \(brain.agent.title) running")
-                                  : brain.tr("Chưa có phiên", "No session"))
-        if let e = brain.errorText { Text("⚠︎ " + e) }
+        if let e = brain.errorText { Text("⚠ " + e) }
 
         Divider()
         Button(brain.tr("Hiện JarvisTerminal", "Show JarvisTerminal")) { brain.bringToFront() }
             .keyboardShortcut("j")
-        Toggle(brain.tr("Bật micro", "Microphone on"), isOn: Binding(get: { brain.listeningEnabled }, set: { _ in brain.toggleListening() }))
-        Toggle(brain.tr("Tắt tiếng giọng đọc", "Mute voice"), isOn: $brain.muted)
-        Button(brain.tr("Đọc lại câu trả lời", "Repeat last answer")) { brain.repeatLast() }
-        Button(brain.tr("Dừng đọc", "Stop speaking")) { brain.stopSpeaking() }
+        Toggle(brain.tr("Bật micro", "Microphone On"), isOn: Binding(get: { brain.listeningEnabled }, set: { _ in brain.toggleListening() }))
+        Toggle(brain.tr("Tắt tiếng giọng đọc", "Mute Voice"), isOn: $brain.muted)
+        if brain.phase == .speaking {
+            Button(brain.tr("Dừng đọc", "Stop Speaking")) { brain.stopSpeaking() }
+        }
 
         Divider()
         Menu(brain.tr("Ngôn ngữ", "Language")) {
@@ -36,27 +33,10 @@ struct MenuBarMenu: View {
                        isOn: Binding(get: { brain.micUID == d.uid }, set: { if $0 { brain.micUID = d.uid } }))
             }
         }
-        Menu(brain.tr("Giọng đọc", "Voice engine")) {
-            Toggle(brain.tr("Hệ thống macOS", "macOS system"),
-                   isOn: Binding(get: { brain.ttsEngine == .system }, set: { if $0 { brain.ttsEngine = .system } }))
-            Toggle(brain.tr("VieNeu (cục bộ, tự nhiên)", "VieNeu (local, natural)"),
-                   isOn: Binding(get: { brain.ttsEngine == .local }, set: { if $0 { brain.ttsEngine = .local } }))
-                .disabled(!VoiceServer.installed)
-        }
-        Menu(brain.tr("Giao diện", "Theme")) {
-            ForEach(Brain.Theme.allCases) { t in
-                Toggle(themeName(t), isOn: Binding(get: { brain.theme == t }, set: { if $0 { brain.theme = t } }))
-            }
-        }
-        Toggle(brain.tr("Ngắt lời bằng giọng nói", "Interrupt by voice"), isOn: $brain.bargeIn)
-        Toggle(brain.tr("Báo khi CLI hỏi xác nhận / làm xong", "Alert when the CLI asks or finishes"), isOn: $brain.alertPrompts)
 
         Divider()
         Button(brain.tr("Cài đặt…", "Settings…")) { brain.openSettings() }
             .keyboardShortcut(",")
-        Button(brain.tr("Cài đặt thành phần offline…", "Offline components…")) { brain.bringToFront(); brain.openSetup() }
-        Button(brain.tr("Giới thiệu JarvisTerminal", "About JarvisTerminal")) { AppInfo.showAbout() }
-        Divider()
         Button(brain.tr("Thoát JarvisTerminal", "Quit JarvisTerminal")) { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
@@ -64,18 +44,12 @@ struct MenuBarMenu: View {
     private var statusText: String {
         switch brain.phase {
         case .off: return brain.tr("Mic đang tắt", "Mic is off")
-        case .listening: return brain.tr("Đang chờ “Jarvis”", "Waiting for “Jarvis”")
+        case .listening: return brain.sessionRunning
+            ? brain.tr("Đang chờ “Jarvis” · \(brain.agent.title)", "Waiting for “Jarvis” · \(brain.agent.title)")
+            : brain.tr("Đang chờ “Jarvis”", "Waiting for “Jarvis”")
         case .capturing: return brain.tr("Jarvis đang nghe lệnh", "Jarvis is listening")
         case .working: return brain.tr("Đang xử lý", "Working")
         case .speaking: return brain.tr("Jarvis đang nói", "Jarvis is speaking")
-        }
-    }
-
-    private func themeName(_ t: Brain.Theme) -> String {
-        switch t {
-        case .system: return brain.tr("Theo hệ thống", "System")
-        case .dark: return brain.tr("Tối", "Dark")
-        case .light: return brain.tr("Sáng", "Light")
         }
     }
 }
