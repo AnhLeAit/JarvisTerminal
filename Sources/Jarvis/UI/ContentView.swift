@@ -27,6 +27,7 @@ struct ContentView: View {
         .task { brain.focusTick += 1; if brain.phase == .off { brain.startListening() } }
         .sheet(isPresented: $brain.showSetup) { SetupView(brain: brain).interactiveDismissDisabled() }
         .onChange(of: brain.setupRequest) { showSettings = false }
+        .onChange(of: brain.settingsRequest) { showSettings = true }
     }
 
     /// Hàng đầu nhỏ gọn: quả cầu + trạng thái + sóng âm + phiên.
@@ -117,8 +118,18 @@ struct ContentView: View {
                 .padding(2)
                 .background(Color.primary.opacity(0.12), in: .rect(cornerRadius: 9))
 
-                GlassButton(symbol: "cup.and.saucer.fill", active: showCoffee) { showCoffee.toggle() }
-                    .popover(isPresented: $showCoffee, arrowEdge: .top) { CoffeeView(brain: brain) }
+                // Nút cà phê kiểu MirrorTest: viên thuốc có chữ "Coffee", bấm mở thẻ mời cà phê (MoMo / Wise).
+                Button { showCoffee.toggle() } label: {
+                    Label("Coffee", systemImage: "cup.and.saucer")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Color.primary)
+                        .padding(.horizontal, 14).frame(height: 44)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(showCoffee ? .regular.tint(.white.opacity(0.12)).interactive() : .regular.interactive(), in: .capsule)
+                .help(brain.tr("Mời mình ly cà phê", "Buy me a coffee"))
+                .popover(isPresented: $showCoffee, arrowEdge: .top) { CoffeeView(brain: brain) }
 
                 GlassButton(symbol: "gearshape", active: false) { showSettings.toggle() }
                     .popover(isPresented: $showSettings) { SettingsView(brain: brain) }
@@ -623,10 +634,18 @@ private struct FlowChips: View {
 /// Mời tác giả một ly cà phê qua Momo.
 struct CoffeeView: View {
     let brain: Brain
+    /// Cách mời cà phê: MoMo / VietQR (trong nước) hoặc Wise (quốc tế).
+    private enum Method: String, CaseIterable, Identifiable {
+        case momo = "MoMo", wise = "Wise"
+        var id: Self { self }
+    }
+    @State private var method: Method = .momo
     @State private var copied = false
+    @State private var copiedWise = false
     @State private var copiedMail = false
     private let email = "anhle.ait@gmail.com"
     private let phone = "0838059792"
+    private let wiseURL = URL(string: "https://wise.com/pay/me/ngocl293")!
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -634,14 +653,43 @@ struct CoffeeView: View {
             Text(brain.tr("Mình làm app này để bạn không phải làm nó nữa. Nếu bạn thấy thích những gì mình đang làm, hãy mời mình một ly cà phê nhé. Cảm ơn bạn rất nhiều!",
                           "I built this so you don’t have to. If you like what I’m doing, feel free to buy me a coffee. Thank you so much!"))
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
+            Picker(brain.tr("Thanh toán bằng", "Pay with"), selection: $method) {
+                ForEach(Method.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 180)
+            .frame(maxWidth: .infinity)
+            switch method {
+            case .momo: momo
+            case .wise: wise
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                Text(brain.tr("Góp ý / phản hồi", "Feedback / contact")).font(.caption).foregroundStyle(.secondary)
+                Text(email).font(.system(size: 14, weight: .medium, design: .monospaced)).textSelection(.enabled)
+                HStack {
+                    Button(copiedMail ? brain.tr("Đã sao chép ✓", "Copied ✓") : brain.tr("Sao chép email", "Copy email")) {
+                        copy(email)
+                        copiedMail = true
+                    }
+                    Button(brain.tr("Gửi email", "Send email")) {
+                        let subject = "JarvisTerminal feedback".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+                        if let u = URL(string: "mailto:\(email)?subject=\(subject)") { NSWorkspace.shared.open(u) }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 340)
+    }
+
+    private var momo: some View {
+        VStack(alignment: .leading, spacing: 12) {
             VStack(spacing: 6) {
-                if let url = Bundle.main.url(forResource: "MomoQR", withExtension: "png"), let img = NSImage(contentsOf: url) {
+                if let img = bundled("MomoQR") {
                     // Mã QR thật của tác giả (VietQR / MoMo).
-                    Image(nsImage: img)
-                        .resizable().interpolation(.high)
-                        .aspectRatio(img.size, contentMode: .fit)
-                        .frame(width: 230)
-                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                    qrImage(img, width: 230)
                 } else if let qr = QR.image(QR.momoPayload(phone: phone, name: "LÊ NGỌC ANH"), size: 200) {
                     Image(nsImage: qr).interpolation(.none).resizable().frame(width: 200, height: 200)
                         .padding(10).background(.white, in: RoundedRectangle(cornerRadius: 14))
@@ -658,29 +706,46 @@ struct CoffeeView: View {
             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
             .glassEffect(.regular, in: .rect(cornerRadius: 14))
             Button(copied ? brain.tr("Đã sao chép ✓", "Copied ✓") : brain.tr("Sao chép số MoMo", "Copy MoMo number")) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(phone, forType: .string)
+                copy(phone)
                 copied = true
             }
-            Divider()
-            VStack(alignment: .leading, spacing: 6) {
-                Text(brain.tr("Góp ý / phản hồi", "Feedback / contact")).font(.caption).foregroundStyle(.secondary)
-                Text(email).font(.system(size: 14, weight: .medium, design: .monospaced)).textSelection(.enabled)
-                HStack {
-                    Button(copiedMail ? brain.tr("Đã sao chép ✓", "Copied ✓") : brain.tr("Sao chép email", "Copy email")) {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(email, forType: .string)
-                        copiedMail = true
-                    }
-                    Button(brain.tr("Gửi email", "Send email")) {
-                        let subject = "JarvisTerminal feedback".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-                        if let u = URL(string: "mailto:\(email)?subject=\(subject)") { NSWorkspace.shared.open(u) }
-                    }
+        }
+    }
+
+    private var wise: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(spacing: 6) {
+                if let img = bundled("WiseQR") { qrImage(img, width: 200) }
+                Text(brain.tr("Quét bằng điện thoại, hoặc trả từ tài khoản Wise", "Scan with your phone, or pay from your Wise account"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            HStack {
+                Button(brain.tr("Mở Wise", "Open Wise")) { NSWorkspace.shared.open(wiseURL) }
+                    .buttonStyle(.borderedProminent)
+                Button(copiedWise ? brain.tr("Đã sao chép ✓", "Copied ✓") : brain.tr("Sao chép link", "Copy link")) {
+                    copy(wiseURL.absoluteString)
+                    copiedWise = true
                 }
             }
         }
-        .padding(16)
-        .frame(width: 340)
+    }
+
+    private func bundled(_ name: String) -> NSImage? {
+        Bundle.main.url(forResource: name, withExtension: "png").flatMap { NSImage(contentsOf: $0) }
+    }
+
+    private func qrImage(_ img: NSImage, width: CGFloat) -> some View {
+        Image(nsImage: img)
+            .resizable().interpolation(.high)
+            .aspectRatio(img.size, contentMode: .fit)
+            .frame(width: width)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 }
 

@@ -66,15 +66,26 @@ final class SpeechListener {
         return Date().timeIntervalSince(loud) < 6 && Date().timeIntervalSince(lastActivity) > 8
     }
 
+    /// Xin quyền Nhận dạng giọng nói rồi Micro. macOS chỉ hiện hộp thoại khi chưa từng hỏi (notDetermined):
+    /// đã cho phép thì trả về ngay, đã từ chối thì báo để app hiện nút "Cấp quyền" (không hỏi lại).
     static func requestAuthorization(_ done: @escaping (Bool, String?) -> Void) {
-        SFSpeechRecognizer.requestAuthorization { status in
-            guard status == .authorized else {
-                DispatchQueue.main.async { done(false, "speech") }
-                return
+        func mic() {
+            switch AVCaptureDevice.authorizationStatus(for: .audio) {
+            case .authorized: DispatchQueue.main.async { done(true, nil) }
+            case .notDetermined:
+                AVCaptureDevice.requestAccess(for: .audio) { ok in
+                    DispatchQueue.main.async { done(ok, ok ? nil : "microphone") }
+                }
+            default: DispatchQueue.main.async { done(false, "microphone") }
             }
-            AVCaptureDevice.requestAccess(for: .audio) { ok in
-                DispatchQueue.main.async { done(ok, ok ? nil : "microphone") }
+        }
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized: mic()
+        case .notDetermined:
+            SFSpeechRecognizer.requestAuthorization { status in
+                if status == .authorized { mic() } else { DispatchQueue.main.async { done(false, "speech") } }
             }
+        default: DispatchQueue.main.async { done(false, "speech") }
         }
     }
 

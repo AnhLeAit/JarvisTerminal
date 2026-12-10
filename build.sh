@@ -24,6 +24,7 @@ else
 fi
 rm -rf "$ICONOUT"
 cp Resources/MomoQR.png "$APP/Contents/Resources/MomoQR.png"
+cp Resources/WiseQR.png "$APP/Contents/Resources/WiseQR.png"
 cp Resources/AboutPicture.png "$APP/Contents/Resources/AboutPicture.png"
 cp voice/voice_server.py "$APP/Contents/Resources/voice_server.py"
 cp scripts/setup-voice.sh "$APP/Contents/Resources/setup-voice.sh"

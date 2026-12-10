@@ -225,5 +225,13 @@ struct JarvisApp: App {
                 Button(AppInfo.aboutTitle(.en)) { AppInfo.showAbout() }
             }
         }
+
+        // Biểu tượng trên thanh menu: thấy ở mọi Desktop, xem trạng thái và đổi cài đặt nhanh.
+        MenuBarExtra {
+            MenuBarMenu(brain: brain)
+        } label: {
+            MenuBarIcon(brain: brain)
+        }
+        .menuBarExtraStyle(.menu)
     }
 }
