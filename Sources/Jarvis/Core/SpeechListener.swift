@@ -34,6 +34,19 @@ final class SpeechListener {
     private var hold = false      // nhấn-giữ-để-nói: không tự chốt khi im lặng
     private var silenceTimer: Timer?
     private var restartTimer: Timer?
+    /// Tự phục hồi: bộ nhận dạng (nhất là on-device) đôi khi báo lỗi liên tục (vd 209) hoặc treo không trả kết quả.
+    var onRecovered: (() -> Void)?
+    private var errorStreak = 0          // số lỗi liên tiếp chưa có kết quả nào xen giữa
+    private var useServer = false        // on-device lỗi nhiều lần: chuyển sang nhận dạng qua máy chủ Apple
+    private var lastActivity = Date()    // lần cuối bộ nhận dạng trả về gì đó (main queue)
+    private var loudAt = Date.distantPast   // lần cuối mic nghe thấy tiếng đủ lớn (ghi từ audio thread, có lock)
+    private var watchdog: Timer?
+    /// false khi đang lỗi liên tục hoặc có tiếng nói mà bộ nhận dạng im lặng quá lâu (treo).
+    var healthy: Bool { errorStreak == 0 && !stalled }
+    private var stalled: Bool {
+        lock.lock(); let loud = loudAt; lock.unlock()
+        return Date().timeIntervalSince(loud) < 6 && Date().timeIntervalSince(lastActivity) > 8
+    }
 
     static func requestAuthorization(_ done: @escaping (Bool, String?) -> Void) {
         SFSpeechRecognizer.requestAuthorization { status in
@@ -75,6 +88,7 @@ final class SpeechListener {
                 for i in 0..<n { sum += ch[i] * ch[i] }
                 let rms = n > 0 ? (sum / Float(n)).squareRoot() : 0
                 let lvl = min(1, rms * 9)
+                if lvl > 0.2 { self.lock.lock(); self.loudAt = Date(); self.lock.unlock() }
                 DispatchQueue.main.async { self.onLevel?(lvl) }
             }
         }
@@ -85,10 +99,29 @@ final class SpeechListener {
             return
         }
         beginRecognition()
+        watchdog?.invalidate()
+        watchdog = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            guard let self, self.running, self.stalled else { return }
+            self.reset()        // có tiếng nói mà không có kết quả nào: bộ nhận dạng treo
+        }
+    }
+
+    /// Dựng lại toàn bộ (audio engine + phiên nhận dạng). `capture`: xong thì nghe lệnh ngay, không cần "Jarvis".
+    func reset(capture: Bool = false) {
+        guard running else { return }
+        stop()
+        let g = gen
+        lastActivity = Date()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, self.gen == g, !self.running else { return }     // người dùng đã tắt / bật mic trong lúc chờ
+            self.start()
+            if capture { self.forceCapture() }
+        }
     }
 
     func stop() {
         running = false
+        watchdog?.invalidate(); watchdog = nil
         capturing = false
         silenceTimer?.invalidate(); restartTimer?.invalidate()
         gen += 1
@@ -146,7 +179,8 @@ final class SpeechListener {
         req.shouldReportPartialResults = true
         req.contextualStrings = ["Jarvis", "Javis", "Kiro", "Claude"]
         if #available(macOS 13, *) { req.addsPunctuation = true }
-        if rec.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
+        if rec.supportsOnDeviceRecognition, !useServer { req.requiresOnDeviceRecognition = true }
+        lastActivity = Date()
         lock.lock(); request = req; lock.unlock()
 
         task = rec.recognitionTask(with: req) { [weak self] result, error in
@@ -157,6 +191,17 @@ final class SpeechListener {
             // 1110: không có tiếng nói; 301/216: bị huỷ / làm mới; đều bình thường.
             let benign: Set<Int> = [1110, 301, 216, 203]
             let errText = (ns != nil && !benign.contains(ns!.code)) ? "\(ns!.localizedDescription) (\(ns!.code))" : nil
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.lastActivity = Date()
+                if errText != nil {
+                    self.errorStreak += 1
+                    if self.errorStreak >= 3 { self.useServer = true }
+                } else if let text, !text.isEmpty, self.errorStreak > 0 {
+                    self.errorStreak = 0
+                    self.onRecovered?()
+                }
+            }
             DispatchQueue.main.async {
                 if let errText { self?.onError?(errText) }
                 self?.handle(text: text, final: final, failed: failed, gen: g)
@@ -201,7 +246,9 @@ final class SpeechListener {
             }
         }
         if failed {
-            if capturing { finishCapture() } else {
+            if capturing { finishCapture() } else if errorStreak >= 2 {
+                reset()         // lỗi lặp lại: dựng lại cả audio engine
+            } else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
                     guard let self, self.gen == g, self.running, !self.capturing else { return }
                     self.beginRecognition()

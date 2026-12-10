@@ -278,6 +278,7 @@ final class Brain {
         }
         listener.directCommand = { [weak self] t in self?.directCommand(t) }
         listener.onError = { [weak self] e in if self?.errorText != e { self?.errorText = e } }
+        listener.onRecovered = { [weak self] in if self?.deniedPane == nil { self?.errorText = nil } }
 
         speaker.onStart = { [weak self] in
             // Gọi ở đầu mỗi dòng: chỉ xử lý lần đầu chuyển sang đọc, và không phá lúc đang nghe lệnh ngắt lời.
@@ -515,6 +516,13 @@ final class Brain {
     /// - Đang đọc / đang thu lệnh: nhấn là dừng hết, bỏ lệnh chưa xử lý và nghe lệnh mới.
     /// - Không đọc: 1-2 = đọc 6 dòng cuối, 3 = đọc 3 dòng cuối.
     func spaceKey() {
+        // Mic đang lỗi / treo: Space dựng lại mic và nghe lệnh mới ngay.
+        if spaceCount == 0, phase != .off, !listener.healthy {
+            speaker.stop()
+            errorText = nil
+            listener.reset(capture: true)
+            return
+        }
         if spaceCount == 0, phase != .off,
            speaker.isSpeaking || phase == .capturing || bargePaused || !pendingSpeech.isEmpty {
             restartForNewCommand()
@@ -724,11 +732,17 @@ final class Brain {
         if short, any(["tieng viet", "vietnamese"]) { perform("lang:vi"); return }
         if short, any(["tieng anh", "english"]) { perform("lang:en"); return }
         if short, any(["doc lai", "nhac lai", "repeat", "read again", "say again"]) { perform("repeat"); return }
-        if words.count <= 7, any(["ket qua", "trang thai", "tinh hinh", "the nao roi", "sao roi", "ra sao roi", "xong chua", "toi dau roi",
+        if words.count <= 7, any(["ket qua", "trang thai", "tinh hinh", "tinh trang", "dong cuoi", "last lines", "the nao roi", "sao roi", "ra sao roi", "xong chua", "toi dau roi",
                                    "result", "how is it going", "how s it going", "how did it go", "what s the status", "status"]) {
             perform("status"); return
         }
         if short, any(["dong phien", "close session", "end session"]) { perform("close"); return }
+        // "xoá đi": xoá cả phần đang gõ dở ("xoá" một mình vẫn là phím ⌫).
+        if short, any(["xoa di", "xoa het", "xoa sach", "xoa dong", "xoa tat ca", "clear line", "delete all", "erase all", "erase it", "delete it"]) { perform("clear-line"); return }
+        if short, any(["an di", "tron di", "an minh", "bien di", "hide", "go away", "minimize", "get out of sight"]) { perform("hide"); return }
+        // Toàn màn hình: "thoát toàn màn hình" chứa "toàn màn hình" nên xét lệnh thoát trước.
+        if short, any(["thoat toan man hinh", "thoat full", "exit full screen", "exit fullscreen", "thu nho lai", "restore window"]) { perform("unfullscreen"); return }
+        if short, any(["phong to", "phong lon", "toan man hinh", "full screen", "fullscreen", "maximize", "zoom in"]) { perform("fullscreen"); return }
         // Trước keyCommand: "nổi lên" có chữ "lên" (phím ↑).
         if short, any(["on top", "ontop", "noi len", "bring to front", "hien len", "where are you", "where r you", "dau roi", "nghe nay", "lai day", "come here", "listen up"]) { perform("front"); return }
         if session != nil, let (id, times) = keyCommand(words) {
@@ -953,6 +967,21 @@ final class Brain {
         switch id {
         case "stop": speaker.stop()
         case "front": bringToFront(); acknowledge(tr("Tôi đây, xếp cần gì?", "I'm here, sir."))
+        case "fullscreen":
+            setFullScreen(true); acknowledge(tr("Vâng, đã phóng to toàn màn hình.", "Going full screen."))
+        case "unfullscreen":
+            setFullScreen(false); acknowledge(tr("Vâng, đã thu nhỏ lại.", "Exiting full screen."))
+        case "clear-line":
+            guard session != nil else { return false }
+            if typed > 0 {
+                key(Array(repeating: 127, count: typed))   // ⌫ đúng số ký tự đã gõ
+            } else {
+                session?.sendKey([21])                     // ⌃U: xoá cả dòng khi không rõ đã gõ bao nhiêu
+            }
+            typed = 0
+        case "hide":
+            acknowledge(tr("Vâng, tôi ẩn đi đây. Gọi Jarvis nổi lên khi cần.", "Hiding now. Say Jarvis, on top when you need me."))
+            hideWindow()
         case "repeat": repeatLast()
         case "status": readStatus()
         case "lang:vi": lang = .vi; say("Đã chuyển sang tiếng Việt.")
@@ -988,11 +1017,15 @@ final class Brain {
             VoiceCommand(id: "digit:2", vi: "số 2 / hai", en: "number 2 / two", what: "Gõ 2", whatEn: "Type 2"),
             VoiceCommand(id: "digit:3", vi: "số 3 / ba", en: "number 3 / three", what: "Gõ 3", whatEn: "Type 3"),
             VoiceCommand(id: "stop", vi: "dừng / im lặng", en: "stop / silence", what: "Dừng đọc", whatEn: "Stop reading"),
-            VoiceCommand(id: "status", vi: "trạng thái / tình hình / sao rồi / xong chưa", en: "how is it going / status", what: "Đọc 5 dòng cuối của terminal", whatEn: "Read the last 5 terminal lines"),
+            VoiceCommand(id: "status", vi: "đọc tình trạng / trạng thái / tình hình / mấy dòng cuối / sao rồi / xong chưa", en: "how is it going / status", what: "Đọc 5 dòng cuối của terminal", whatEn: "Read the last 5 terminal lines"),
             VoiceCommand(id: "repeat", vi: "đọc lại / nhắc lại", en: "repeat / read again", what: "Đọc lại kết quả gần nhất", whatEn: "Read the last result again"),
             VoiceCommand(id: "lang:vi", vi: "tiếng Việt", en: "Vietnamese", what: "Nhận dạng tiếng Việt", whatEn: "Recognize Vietnamese"),
             VoiceCommand(id: "lang:en", vi: "tiếng Anh", en: "English", what: "Nhận dạng tiếng Anh", whatEn: "Recognize English"),
             VoiceCommand(id: "front", vi: "nổi lên / on top / đâu rồi / nghe này / lại đây", en: "on top / where are you", what: "Đưa cửa sổ app lên trên cùng", whatEn: "Bring the app window to the front"),
+            VoiceCommand(id: "fullscreen", vi: "phóng to / toàn màn hình", en: "full screen / maximize", what: "Phóng cửa sổ app lên toàn màn hình", whatEn: "Make the app window full screen"),
+            VoiceCommand(id: "unfullscreen", vi: "thu nhỏ lại / thoát toàn màn hình", en: "exit full screen", what: "Thoát chế độ toàn màn hình", whatEn: "Leave full screen"),
+            VoiceCommand(id: "clear-line", vi: "xoá đi / xoá hết / xoá sạch", en: "delete all / clear line", what: "Xoá hết phần đang gõ dở trên dòng lệnh", whatEn: "Erase everything typed on the command line"),
+            VoiceCommand(id: "hide", vi: "ẩn đi / trốn đi", en: "hide / go away / minimize", what: "Thu nhỏ cửa sổ app xuống Dock", whatEn: "Minimize the app window to the Dock"),
             VoiceCommand(id: "close", vi: "đóng phiên", en: "close session", what: "Đóng terminal", whatEn: "Close the terminal"),
         ]
     }
@@ -1153,6 +1186,43 @@ final class Brain {
         cfg.activates = true
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: cfg)
         focusTick += 1
+    }
+
+    /// "Jarvis, phóng to": đưa cửa sổ lên trước rồi bật/tắt chế độ toàn màn hình của macOS.
+    func setFullScreen(_ on: Bool) {
+        if on { bringToFront() }
+        guard let win = NSApp.windows.first(where: { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) else { return }
+        win.collectionBehavior.insert(.fullScreenPrimary)
+        let isFull = win.styleMask.contains(.fullScreen)
+        guard isFull != on else { return }
+        // Chờ cửa sổ hiện ra / hết thu nhỏ rồi mới chuyển, nếu không macOS có thể bỏ qua.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (on ? 0.35 : 0)) {
+            if win.styleMask.contains(.fullScreen) != on { win.toggleFullScreen(nil) }
+        }
+    }
+
+    /// "Jarvis, ẩn đi / trốn đi": thu nhỏ cửa sổ xuống Dock (vẫn nghe "Jarvis" để gọi lại bằng "nổi lên").
+    func hideWindow() {
+        guard let win = NSApp.windows.first(where: { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized }) else { return }
+        // Đang toàn màn hình thì macOS không cho thu nhỏ: thoát toàn màn hình xong mới thu nhỏ.
+        if win.styleMask.contains(.fullScreen) {
+            win.toggleFullScreen(nil)
+            miniaturizeWhenWindowed(win, tries: 20)
+        } else {
+            win.miniaturize(nil)
+        }
+    }
+
+    /// Chờ hiệu ứng thoát toàn màn hình chạy xong (tối đa ~3 giây) rồi thu nhỏ.
+    private func miniaturizeWhenWindowed(_ win: NSWindow, tries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak win] in
+            guard let win else { return }
+            if !win.styleMask.contains(.fullScreen) || tries <= 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { win.miniaturize(nil) }
+            } else {
+                self?.miniaturizeWhenWindowed(win, tries: tries - 1)
+            }
+        }
     }
 
     /// Tìm lệnh có cách gọi riêng khớp với câu vừa nói (đã chuẩn hoá). Khớp nguyên câu; cụm ≥ 2 từ thì khớp cả khi nằm trong câu.
