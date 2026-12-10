@@ -31,6 +31,8 @@ App mở một terminal, rồi gõ `claude` hoặc `kiro-cli` và Enter trong đ
 **Ra lệnh.** Nói "Jarvis, <câu lệnh>". Khi bạn im khoảng 1,7 giây, câu lệnh được dán vào CLI và nhấn Enter.
 Chạm vào quả cầu để nói ngay không cần "Jarvis"; chạm lần nữa để chốt lệnh; chạm khi đang đọc để dừng.
 
+**Nhấn Space để ra lệnh.** Nhấn Space một lần là huỷ ngay lệnh Jarvis đang xử lý (đang đọc, hàng đợi, lệnh nghe dở; phiên Claude / Kiro không bị ảnh hưởng) và bắt đầu nghe lệnh mới, không cần nói "Jarvis"; im lặng khoảng 1,7 giây là chốt lệnh. Mic đang tắt thì Space bật mic rồi nghe. Nhấn 2 lần = đọc 6 dòng cuối, 3 lần = đọc 3 dòng cuối.
+
 **Giữ Space để nói.** Nhấn giữ Space (quá 0,3 giây) là bắt đầu ghi âm, không cần nói "Jarvis". Thả Space là chốt lệnh và gửi vào CLI. Khi đang gõ dở một dòng, Space vẫn là dấu cách; ⌥Space luôn dùng được. Cần bật mic.
 
 **Gõ trực tiếp.** Terminal nhận focus sẵn (bấm vào vùng terminal để lấy lại). Gõ như terminal thường:

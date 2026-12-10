@@ -71,7 +71,6 @@ final class Brain {
     private var spaceHandled = false
     private var spaceHolding = false
     private var holdTask: Task<Void, Never>?
-    private var spaceIdle = false
     private var spaceTask: Task<Void, Never>?
     @ObservationIgnored private weak var parkedResponder: NSResponder?   // ô gõ bị tạm bỏ focus lúc đang nghe / đọc
     private var dirChoices: [String] = []     // thư mục tìm được, đang chờ người dùng chọn số
@@ -324,7 +323,7 @@ final class Brain {
     }
 
     /// Xin quyền Micro + Nhận dạng giọng nói (hiện hộp thoại của macOS lần đầu), rồi bắt đầu nghe.
-    func startListening() {
+    func startListening(capture: Bool = false) {
         SpeechListener.requestAuthorization { [weak self] ok, what in
             guard let self else { return }
             if !ok {
@@ -340,6 +339,7 @@ final class Brain {
             self.deniedPane = nil
             self.phase = .listening
             self.listener.start()
+            if capture { self.listener.forceCapture() }
         }
     }
 
@@ -513,24 +513,22 @@ final class Brain {
     }
 
     /// Phím Space (khi không đang gõ dở), nhận diện theo số lần nhấn liên tiếp (<0,35s):
-    /// - Đang đọc / đang thu lệnh: nhấn là dừng hết, bỏ lệnh chưa xử lý và nghe lệnh mới.
-    /// - Không đọc: 1-2 = đọc 6 dòng cuối, 3 = đọc 3 dòng cuối.
+    /// - Nhấn 1 lần: huỷ ngay lệnh Jarvis đang xử lý (đang đọc, hàng đợi, lệnh thu dở, câu hỏi đang chờ)
+    ///   rồi nghe lệnh mới, không cần "Jarvis". Phiên Claude / Kiro trong terminal không bị đụng tới.
+    /// - Nhấn 2 lần: đọc 6 dòng cuối; 3 lần: đọc 3 dòng cuối.
     func spaceKey() {
-        // Mic đang lỗi / treo: Space dựng lại mic và nghe lệnh mới ngay.
-        if spaceCount == 0, phase != .off, !listener.healthy {
-            speaker.stop()
-            errorText = nil
-            listener.reset(capture: true)
-            return
-        }
-        if spaceCount == 0, phase != .off,
-           speaker.isSpeaking || phase == .capturing || bargePaused || !pendingSpeech.isEmpty {
-            restartForNewCommand()
-            return
-        }
-        if spaceCount == 0 { spaceIdle = !speaker.isSpeaking }
-        spaceCount += 1
         spaceTask?.cancel()
+        spaceCount += 1
+        if spaceCount == 1 {
+            if phase != .off, !listener.healthy {
+                // Mic đang lỗi / treo: dựng lại mic và nghe lệnh mới ngay.
+                cancelPendingWork()
+                errorText = nil
+                listener.reset(capture: true)
+            } else {
+                listenForCommand()
+            }
+        }
         if spaceCount >= 3 { resolveSpace(); return }
         spaceTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
@@ -539,14 +537,24 @@ final class Brain {
         }
     }
 
-    /// Space: dừng hết (đọc, hàng đợi, lệnh vừa nghe chưa xử lý) rồi nghe lệnh mới, xong sẽ kiểm tra và thực thi.
-    private func restartForNewCommand() {
+    /// Huỷ lệnh Jarvis đang xử lý (không đụng tới phiên CLI đang chạy).
+    private func cancelPendingWork() {
+        cancelTraining()
         bargePaused = false
         listener.bargeIn = false
         pendingSpeech.removeAll()
-        speaker.stop()              // nếu đang đọc: speechFinished bật lại mic
+        dirChoices.removeAll()
+        awaitChoice = false
+        resumeWorking = false
+        speaker.stop()
         heard = ""
         partial = ""
+    }
+
+    /// Space 1 lần: huỷ việc đang dở và nghe lệnh mới ngay; mic đang tắt thì bật mic rồi nghe.
+    private func listenForCommand() {
+        cancelPendingWork()
+        if phase == .off { startListening(capture: true); return }
         listener.start()            // không làm gì nếu mic đã chạy
         listener.restart()          // bỏ transcript và lệnh đang thu dở
         listener.forceCapture()     // thu lệnh mới ngay, không cần "Jarvis"
@@ -556,16 +564,13 @@ final class Brain {
         spaceTask?.cancel()
         let n = spaceCount
         spaceCount = 0
-        if spaceIdle {
-            let t = screenTail(n >= 3 ? 3 : 6)
-            if !t.isEmpty { say(t) } else { repeatLast() }
-            return
-        }
-        switch n {
-        case 1: speaker.togglePause()
-        case 2: speaker.skip()
-        default: speaker.stop()
-        }
+        guard n >= 2 else { return }    // 1 lần: đã nghe lệnh ngay lúc nhấn
+        // 2-3 lần: bỏ lượt nghe vừa mở, đọc vài dòng cuối.
+        listener.restart()
+        if phase == .capturing { phase = .listening }
+        partial = ""
+        let t = screenTail(n >= 3 ? 3 : 6)
+        if !t.isEmpty { say(t) } else { repeatLast() }
     }
 
     /// Nút "đọc": đang đọc thì dừng, ngược lại đọc vài dòng cuối của terminal.

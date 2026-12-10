@@ -259,8 +259,8 @@ struct TerminalPanel: View {
                     text: brain.styledRuns.isEmpty
                         ? NSAttributedString(
                             string: brain.screenText.isEmpty
-                                ? brain.tr("Nói “Jarvis, mở Claude” hoặc “Jarvis, mở Kiro”.\nSpace: đọc vài dòng cuối. Gõ phím như terminal bình thường.",
-                                           "Say “Jarvis, open Claude” or “Jarvis, open Kiro”.\nSpace: read the last lines. Type as in a normal terminal.")
+                                ? brain.tr("Nói “Jarvis, mở Claude” hoặc “Jarvis, mở Kiro”.\nSpace: nghe lệnh, Space ×2: đọc vài dòng cuối. Gõ phím như terminal bình thường.",
+                                           "Say “Jarvis, open Claude” or “Jarvis, open Kiro”.\nSpace: listen for a command, Space ×2: read the last lines. Type as in a normal terminal.")
                                 : brain.screenText,
                             attributes: [.font: NSFont.monospacedSystemFont(ofSize: fs, weight: .regular),
                                          .foregroundColor: NSColor(brain.screenText.isEmpty ? fg.opacity(0.45) : fg)])
@@ -271,7 +271,7 @@ struct TerminalPanel: View {
             Divider().opacity(0.3)
             HStack(spacing: 8) {
                 if brain.sessionRunning {
-                    Text(brain.tr("Space: đọc  ·  ⌥Space luôn đọc", "Space: read  ·  ⌥Space always reads"))
+                    Text(brain.tr("Space: nghe lệnh  ·  ×2: đọc  ·  ⌥Space luôn dùng được", "Space: listen  ·  ×2: read  ·  ⌥Space always works"))
                         .font(.system(size: 11)).foregroundStyle(fg.opacity(0.45))
                     Spacer(minLength: 0)
                 } else {
@@ -430,14 +430,14 @@ struct VoiceHelpView: View {
             }
             .frame(maxHeight: 380)
             Divider()
-            Text(brain.tr("Khi chưa đọc: Space 1 lần = đọc 6 dòng cuối, 3 lần = đọc 3 dòng cuối (thường là các lựa chọn).", "When idle: Space ×1 = read last 6 lines, ×3 = read last 3 lines (usually the options)."))
+            Text(brain.tr("Space 1 lần = huỷ lệnh Jarvis đang xử lý (đang đọc, lệnh nghe dở) và nghe lệnh mới ngay, không cần “Jarvis”. Phiên Claude / Kiro vẫn chạy bình thường.",
+                          "Space ×1 = cancel Jarvis's current command (reading, half-heard command) and listen for a new one, no “Jarvis” needed. Claude / Kiro sessions keep running."))
                 .font(.caption).foregroundStyle(.secondary)
-            Text(brain.tr("Khi đang đọc: Space 1 lần = tạm dừng / tiếp tục, 2 lần = bỏ qua dòng này, 3 lần = huỷ đọc.",
-                          "While reading: Space ×1 = pause / resume, ×2 = skip this line, ×3 = cancel reading."))
+            Text(brain.tr("Space 2 lần = đọc 6 dòng cuối, 3 lần = đọc 3 dòng cuối (thường là các lựa chọn).", "Space ×2 = read last 6 lines, ×3 = read last 3 lines (usually the options)."))
                 .font(.caption).foregroundStyle(.secondary)
             Text(brain.tr("Giữ Space để nói (không cần “Jarvis”), thả ra để gửi lệnh. Chạm quả cầu cũng nói ngay.", "Hold Space to talk (no “Jarvis” needed), release to send. Tapping the orb also works."))
                 .font(.caption).foregroundStyle(.secondary)
-            Button(brain.tr("Đọc lại kết quả (Space)", "Read result (Space)")) { brain.toggleRead() }
+            Button(brain.tr("Đọc lại kết quả (Space ×2)", "Read result (Space ×2)")) { brain.toggleRead() }
         }
         .padding(16)
         .frame(width: 380)
