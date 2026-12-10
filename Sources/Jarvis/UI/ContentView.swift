@@ -70,6 +70,7 @@ struct ContentView: View {
                     }
                     .foregroundStyle(Color.primary)
                     .padding(.horizontal, 14).frame(height: 44)
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .capsule)
@@ -88,7 +89,7 @@ struct ContentView: View {
                 GlassButton(symbol: "text.line.first.and.arrowtriangle.forward", active: showHelp) { showHelp.toggle() }
                     .popover(isPresented: $showHelp, arrowEdge: .top) { VoiceHelpView(brain: brain) }
 
-                GlassButton(symbol: "play.fill", active: showAgents) { showAgents.toggle() }
+                GlassButton(symbol: "wand.and.sparkles", active: showAgents) { showAgents.toggle() }
                     .popover(isPresented: $showAgents, arrowEdge: .top) {
                         AgentMenuView(brain: brain, dismiss: { showAgents = false },
                                       edit: { a in showAgents = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { editingAgent = a } })
@@ -110,7 +111,7 @@ struct ContentView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(!ready)
-                        .help(ready ? "" : brain.tr("Chưa tải model nhận dạng offline: Cài đặt → Bàn phím → Dictation → Languages", "Offline speech model not installed: Settings → Keyboard → Dictation → Languages"))
+                        .help(ready ? "" : brain.tr("Chưa cài nhận dạng tiếng Việt: Cài đặt (⚙) → Thành phần offline → Tải và cài đặt", "Vietnamese recognition not installed: Settings (⚙) → Offline components → Download and install"))
                     }
                 }
                 .padding(2)
@@ -179,6 +180,7 @@ struct GlassButton: View {
                 .font(.system(size: 16, weight: .medium))
                 .frame(width: 44, height: 44)
                 .foregroundStyle(Color.primary)
+                .contentShape(Circle())     // bấm được cả vùng trong nút, không chỉ trên icon
         }
         .buttonStyle(.plain)
         .glassEffect(active ? .regular.tint(.white.opacity(0.12)).interactive() : .regular.interactive(), in: .circle)

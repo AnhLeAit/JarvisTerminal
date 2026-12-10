@@ -119,7 +119,7 @@ Dữ liệu nằm ở `~/Library/Application Support/Jarvis/voice`; xoá thư m�
 - Hàng trên cùng: quả cầu kính nhỏ (đổi màu theo trạng thái), trạng thái, dòng 👂 và thanh sóng âm.
 - Dòng 👂 hiện nguyên văn mọi thứ mic nghe được, để xác nhận mic hoạt động. Nó cũng hiện lỗi nhận dạng (chữ cam).
 - Thanh trượt nhỏ cạnh các nút phím dưới terminal chỉnh độ trong suốt của terminal (mặc định 1 = đặc).
-- Thanh dưới: mic, loa (bấm nhanh = tắt/bật tiếng; nhấn giữ hoặc chuột phải = thanh trượt dọc chỉnh âm lượng giọng đọc của app, không đổi âm lượng hệ thống), đọc kết quả, mở CLI (▶), VI/EN, cài đặt (ngôn ngữ, tốc độ đọc, thư mục làm việc, thử giọng).
+- Thanh dưới: mic, loa (bấm nhanh = tắt/bật tiếng; nhấn giữ hoặc chuột phải = thanh trượt dọc chỉnh âm lượng giọng đọc của app, không đổi âm lượng hệ thống), đọc kết quả, mở CLI (nút đũa phép AI ✨), VI/EN, cài đặt (ngôn ngữ, tốc độ đọc, thư mục làm việc, thử giọng).
 
 ## Xử lý sự cố mic
 | Hiện tượng | Nguyên nhân thường gặp |
