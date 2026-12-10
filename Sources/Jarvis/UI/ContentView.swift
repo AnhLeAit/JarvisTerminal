@@ -369,6 +369,9 @@ struct SettingsView: View {
             Toggle(brain.tr("Ngắt lời bằng giọng nói", "Interrupt by voice"), isOn: $brain.bargeIn)
                 .help(brain.tr("Mic vẫn mở khi đang đọc: nói “Jarvis, dừng / tiếp / bỏ qua”. Nếu hay tự ngắt vì nghe tiếng loa, tắt mục này.",
                                "Mic stays on while reading: say “Jarvis, stop / continue / skip”. Turn off if it keeps interrupting itself."))
+            Toggle(brain.tr("Báo khi CLI hỏi xác nhận / làm xong", "Alert when the CLI asks or finishes"), isOn: $brain.alertPrompts)
+                .help(brain.tr("Claude / Kiro hỏi quyền (Do you want…, y/n) hoặc xong việc dài: phát tiếng chuông và đọc các lựa chọn, kể cả khi bạn không vừa ra lệnh.",
+                               "When Claude / Kiro asks permission (Do you want…, y/n) or finishes a long task: chime and read the options, even if you didn't just send a command."))
             if brain.maleVoice {
                 LabeledContent(brain.tr("Độ trầm", "Depth")) {
                     Slider(value: $brain.voicePitch, in: 0.7...1.1).frame(width: 150)

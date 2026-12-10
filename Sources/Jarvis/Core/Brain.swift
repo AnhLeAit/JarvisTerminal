@@ -90,6 +90,8 @@ final class Brain {
     var muted: Bool { didSet { if muted { speaker.stop() } } }
     /// Ngắt lời bằng giọng: mic vẫn mở khi đang đọc, nói "Jarvis, dừng" để dừng.
     var bargeIn: Bool { didSet { defaults.set(bargeIn, forKey: "bargeIn") } }
+    /// Tự báo (chuông + đọc) khi CLI hỏi xác nhận hoặc xong việc dài, kể cả khi không vừa gửi lệnh.
+    var alertPrompts: Bool { didSet { defaults.set(alertPrompts, forKey: "alertPrompts") } }
     var volume: Double { didSet { defaults.set(volume, forKey: "volume"); speaker.volume = Float(volume); if volume > 0 && muted { muted = false } } }
     var maleVoice: Bool { didSet { defaults.set(maleVoice, forKey: "maleVoice"); speaker.preferMale = maleVoice } }
     var localVoice: String { didSet { defaults.set(localVoice, forKey: "localVoice"); VoiceServer.voice = localVoice } }
@@ -119,6 +121,11 @@ final class Brain {
     private var replyLines: [String] = []    // các dòng mới CLI nhả ra từ lúc gửi
     private var replyTask: Task<Void, Never>?
     private var replyDeadline = Date.distantPast
+    private var lastReplyAll: [String] = []      // toàn bộ câu trả lời gần nhất ("đọc hết")
+    // Tự báo khi CLI hỏi xác nhận / xong việc dài (xem `watchScreen`).
+    private var watchTask: Task<Void, Never>?
+    private var alertedPrompt = ""               // câu hỏi đã báo: không báo lại cùng một câu
+    private var watchFinish = false              // đã đọc lúc CLI còn bận (hết hạn chờ): báo khi CLI xong
     private var decay: Timer?
 
     /// Icon loa theo mức âm lượng.
@@ -139,6 +146,7 @@ final class Brain {
         workingDir = defaults.string(forKey: "cwd") ?? NSHomeDirectory()
         muted = false
         bargeIn = defaults.object(forKey: "bargeIn") as? Bool ?? true
+        alertPrompts = defaults.object(forKey: "alertPrompts") as? Bool ?? true
         volume = defaults.object(forKey: "volume") as? Double ?? 1.0
         maleVoice = defaults.object(forKey: "maleVoice") as? Bool ?? true
         voicePitch = defaults.object(forKey: "voicePitch") as? Double ?? 0.86
@@ -307,6 +315,7 @@ final class Brain {
         listener.bargeIn = false
         listener.restart()      // bỏ transcript lẫn tiếng vọng lúc đọc (không làm gì nếu mic đã tắt)
         listener.start()
+        watchScreen()           // CLI có thể đã hỏi trong lúc đang đọc
         if awaitChoice {
             awaitChoice = false
             if !dirChoices.isEmpty { listener.forceCapture() }   // nghe "cái thứ mấy" ngay, không cần "Jarvis"
@@ -445,6 +454,9 @@ final class Brain {
         tapCount = 0
         tapTask?.cancel()
         cancelReply()
+        watchTask?.cancel()
+        alertedPrompt = ""
+        watchFinish = false
     }
 
     private func onPTY(_ ev: PTYSession.Event, gen: Int) {
@@ -453,6 +465,7 @@ final class Brain {
         case .screen(let s):
             screenText = s
             armWorkingTimeout()
+            watchScreen()
         case .styled(let t):
             styledRuns = ANSI.parse(t)
         case .speak(let t):
@@ -513,7 +526,8 @@ final class Brain {
         replyTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(2500))
             guard !Task.isCancelled, let self, self.awaitingReply else { return }
-            if self.cliBusy, Date() < self.replyDeadline { self.scheduleReplyRead(); return }
+            // Đang hỏi xác nhận ("Esc to cancel" trên hộp hỏi quyền) không phải đang bận: đọc luôn câu hỏi.
+            if self.cliBusy, self.cliQuestion == nil, Date() < self.replyDeadline { self.scheduleReplyRead(); return }
             self.readReply()
         }
     }
@@ -528,8 +542,20 @@ final class Brain {
         let lines = replyLines
         cancelReply()
         guard sessionRunning, !muted, phase != .off else { return }
+        if !lines.isEmpty { lastReplyAll = lines }
+        // Hết hạn chờ mà CLI vẫn bận: đọc tạm, khi CLI xong sẽ báo thêm.
+        watchFinish = cliBusy && cliQuestion == nil
+        // CLI đang hỏi xác nhận: đọc nguyên câu hỏi và các lựa chọn (không báo lại lần nữa).
+        if let q = cliQuestion {
+            alertedPrompt = q
+            let text = tr("\(agent.title) hỏi:", "\(agent.title) asks:") + "\n" + q
+            lastAgentText = q
+            if phase == .capturing { pendingSpeech.append(text); return }
+            say(text)
+            return
+        }
         // Không có dòng mới đáng đọc (vd chỉ là khung nhập): đọc mấy dòng cuối màn hình.
-        let t = lines.isEmpty ? screenTail(5) : lines.suffix(5).joined(separator: "\n")
+        let t = lines.isEmpty ? statusTail(5) : lines.suffix(5).joined(separator: "\n")
         guard !t.isEmpty else { return }
         let text = tr("\(agent.title) trả lời:", "\(agent.title) says:") + "\n" + t
         lastAgentText = t
@@ -539,6 +565,70 @@ final class Brain {
 
     private func say(_ text: String) {
         speaker.speak(text)
+    }
+
+    // MARK: Tự báo khi CLI cần mình
+    /// Câu hỏi CLI đang chờ trả lời (hỏi quyền chạy công cụ, sửa file, y/n…): câu hỏi + các lựa chọn. nil nếu không hỏi gì.
+    /// Chỉ xét phần cuối màn hình: hộp hỏi của Claude / Kiro luôn nằm ở dưới cùng.
+    var cliQuestion: String? {
+        let lines = cleanLines(screenText).suffix(12)
+        // Hỏi kiểu gõ chữ (y/n): chắc chắn là chờ trả lời.
+        let inline = ["allow this action", "[y/n", "(y/n", "y/n/t", "[yes/no", "(yes/no"]
+        // Hỏi kiểu menu: chỉ tính khi bên dưới có lựa chọn ("1. Yes", dòng đang chọn ❯), để câu trả lời thường
+        // kết thúc bằng "Would you like…?" không bị hiểu là hộp hỏi quyền.
+        let menu = ["do you want", "would you like", "trust this", "proceed?"]
+        let selected = tr("Đang chọn:", "Selected:")
+        guard let i = lines.lastIndex(where: { l in
+            let low = l.lowercased()
+            return inline.contains { low.contains($0) } || menu.contains { low.contains($0) }
+        }) else { return nil }
+        let after = lines[lines.index(after: i)...]
+        let isInline = inline.contains { lines[i].lowercased().contains($0) }
+        let hasOptions = after.contains { l in
+            l.hasPrefix(selected) || l.range(of: #"^\d\.\s"#, options: .regularExpression) != nil
+        }
+        guard isInline || hasOptions else { return nil }
+        // Câu hỏi và tối đa 5 dòng sau nó (các lựa chọn), bỏ dòng hướng dẫn phím.
+        let tail = lines[i...].prefix(6).filter { l in
+            let low = l.lowercased()
+            return !(low.contains("esc to") || low.contains("tab to") || low.contains("enter to") || low.contains("to navigate"))
+        }
+        return tail.joined(separator: "\n")
+    }
+
+    /// Mỗi lần màn hình đổi: chờ màn hình đứng yên 1,5 giây rồi xem CLI có đang hỏi / vừa xong việc không.
+    /// Lúc đang chờ trả lời cho lệnh vừa gửi thì `readReply` lo, ở đây bỏ qua.
+    private func watchScreen() {
+        guard alertPrompts else { return }
+        watchTask?.cancel()
+        watchTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled, let self else { return }
+            self.checkAttention()
+        }
+    }
+
+    private func checkAttention() {
+        guard alertPrompts, sessionRunning, !awaitingReply else { return }
+        let q = cliQuestion
+        if q == nil { alertedPrompt = "" }
+        // Đang nghe lệnh / đang đọc / mic tắt: không chen vào; lần đổi màn hình sau sẽ xét lại.
+        guard !muted, phase == .listening || phase == .working else { return }
+        if let q, fold(q) != fold(alertedPrompt) {
+            alertedPrompt = q
+            watchFinish = false
+            NSSound(named: "Ping")?.play()
+            lastAgentText = q
+            say(tr("\(agent.title) đang hỏi:", "\(agent.title) is asking:") + "\n" + q)
+            return
+        }
+        if watchFinish, q == nil, !cliBusy {
+            watchFinish = false
+            NSSound(named: "Hero")?.play()
+            let t = statusTail(5)
+            lastAgentText = t
+            say(tr("\(agent.title) đã xong.", "\(agent.title) is done.") + (t.isEmpty ? "" : "\n" + t))
+        }
     }
 
     /// Phím Command đổi trạng thái. Chỉ tính khi nhấn ⌘ một mình (không kèm ⇧ ⌥ ⌃, không kèm phím nào khác).
@@ -664,14 +754,14 @@ final class Brain {
         listener.restart()
         if phase == .capturing { phase = .listening }
         partial = ""
-        let t = screenTail(n >= 3 ? 3 : 6)
+        let t = n >= 3 ? screenTail(3) : statusTail(6)
         if !t.isEmpty { say(t) } else { repeatLast() }
     }
 
     /// Nút "đọc": đang đọc thì dừng, ngược lại đọc vài dòng cuối của terminal.
     func toggleRead() {
         if speaker.isSpeaking { speaker.stop(); return }
-        let t = screenTail(6)
+        let t = statusTail(6)
         if !t.isEmpty { say(t) } else { repeatLast() }
     }
 
@@ -680,15 +770,30 @@ final class Brain {
         cleanLines(screenText).suffix(n).joined(separator: "\n")
     }
 
-    /// Các dòng có nội dung (bỏ khung, gợi ý phím tắt); dòng đang chọn (❯) được đánh dấu.
-    private func cleanLines(_ text: String) -> [String] {
-        let deco = CharacterSet(charactersIn: "─━│┃╭╮╰╯┌┐└┘❯›>●⏺•·*|").union(.whitespaces)
+    /// Dòng Claude in dưới mỗi công cụ được tự cho phép ở auto mode: "⎿  Allowed by auto mode".
+    private static func isAutoAllowed(_ line: String) -> Bool { line.lowercased().contains("allowed by auto mode") }
+
+    /// Tình hình hiện tại để đọc khi hỏi trạng thái: nếu Claude (auto mode) có dòng "⎿ Allowed by auto mode"
+    /// thì đọc các dòng ngay phía sau dòng đó gần nhất (kết quả của công cụ vừa chạy); không có thì đọc n dòng cuối.
+    func statusTail(_ n: Int) -> String {
+        let lines = cleanLines(screenText, keepAutoAllowed: true)
+        if let i = lines.lastIndex(where: Self.isAutoAllowed) {
+            let after = lines[(i + 1)...].filter { !Self.isAutoAllowed($0) }
+            if !after.isEmpty { return after.prefix(n).joined(separator: "\n") }
+        }
+        return lines.filter { !Self.isAutoAllowed($0) }.suffix(n).joined(separator: "\n")
+    }
+
+    /// Các dòng có nội dung (bỏ khung, gợi ý phím tắt, dòng "Allowed by auto mode"); dòng đang chọn (❯) được đánh dấu.
+    private func cleanLines(_ text: String, keepAutoAllowed: Bool = false) -> [String] {
+        let deco = CharacterSet(charactersIn: "─━│┃╭╮╰╯┌┐└┘❯›>●⏺•·*|⎿").union(.whitespaces)
         var out: [String] = []
         for raw in text.split(separator: "\n", omittingEmptySubsequences: true) {
             let l = raw.trimmingCharacters(in: .whitespaces)
             guard l.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
             let low = l.lowercased()
             if low.contains("esc to interrupt") || low.contains("ctrl+") { continue }
+            if !keepAutoAllowed, Self.isAutoAllowed(l) { continue }
             let body = l.trimmingCharacters(in: deco)
             let selected = l.hasPrefix("❯") || l.hasPrefix("›") || l.hasPrefix("> ") && !l.hasPrefix("> /")
             out.append(selected ? tr("Đang chọn: \(body)", "Selected: \(body)") : body)
@@ -703,7 +808,7 @@ final class Brain {
             say(tr("Chưa có phiên nào đang chạy. Hãy nói: mở Claude, hoặc mở Kiro.", "No session is running. Say: open Claude, or open Kiro."))
             return
         }
-        let t = screenTail(5)
+        let t = statusTail(5)
         let head = tr("Đang chạy \(agent.title), tình hình là:", "\(agent.title) is running, here's where it stands:")
         say(t.isEmpty ? tr("Đang chạy \(agent.title), terminal chưa có nội dung nào.", "\(agent.title) is running, nothing on screen yet.") : head + "\n" + t)
     }
@@ -848,6 +953,12 @@ final class Brain {
         // "move to <tên>" / "chuyển đến thư mục <tên>": tìm thư mục rồi hỏi chọn cái nào.
         if let name = moveTarget(words) { findFolders(name); return }
 
+        // Chỉnh giọng đọc: trước "dừng" và trước phím mũi tên ("nhanh lên" có chữ "lên").
+        if short, any(["doc nhanh", "noi nhanh", "nhanh len", "tang toc", "faster", "speed up", "speak faster", "read faster"]) { perform("faster"); return }
+        if short, any(["doc cham", "noi cham", "cham lai", "giam toc", "slower", "slow down", "speak slower", "read slower"]) { perform("slower"); return }
+        if short, any(["noi to", "doc to", "to len", "tang am luong", "louder", "volume up", "speak up"]) { perform("louder"); return }
+        if short, any(["noi nho", "doc nho", "giam am luong", "quieter", "softer", "volume down"]) { perform("quieter"); return }
+        if short, any(["doc het", "doc toan bo", "doc day du", "doc tat ca", "doc ca cau", "read all", "read everything", "read the whole", "read it all", "full answer"]) { perform("read-all"); return }
         if short, any(Self.doneWords + ["stop", "dung", "im lang", "be quiet", "silence", "shut up"]) { perform("stop"); return }
         if short, any(["tieng viet", "vietnamese"]) { perform("lang:vi"); return }
         if short, any(["tieng anh", "english"]) { perform("lang:en"); return }
@@ -1168,6 +1279,24 @@ final class Brain {
             hideWindow()
         case "repeat": repeatLast()
         case "status": readStatus()
+        case "faster", "slower":
+            rate = min(0.65, max(0.35, rate + (id == "faster" ? 0.05 : -0.05)))
+            speaker.stop()
+            say(rate >= 0.65 ? tr("Đây là tốc độ nhanh nhất.", "This is the fastest.")
+                : rate <= 0.35 ? tr("Đây là tốc độ chậm nhất.", "This is the slowest.")
+                : id == "faster" ? tr("Vâng, tôi đọc nhanh hơn.", "Okay, reading faster.") : tr("Vâng, tôi đọc chậm lại.", "Okay, reading slower."))
+        case "louder", "quieter":
+            muted = false
+            volume = min(1, max(0.1, volume + (id == "louder" ? 0.2 : -0.2)))
+            speaker.stop()
+            say(volume >= 1 ? tr("Đây là mức to nhất.", "This is the loudest.")
+                : volume <= 0.1 ? tr("Đây là mức nhỏ nhất.", "This is the quietest.")
+                : id == "louder" ? tr("Vâng, tôi nói to hơn.", "Okay, louder.") : tr("Vâng, tôi nói nhỏ lại.", "Okay, quieter."))
+        case "read-all":
+            speaker.stop()
+            if !lastReplyAll.isEmpty { say(lastReplyAll.joined(separator: "\n")) }
+            else if sessionRunning { let t = screenTail(20); say(t.isEmpty ? tr("Màn hình chưa có gì.", "Nothing on screen yet.") : t) }
+            else { say(tr("Chưa có câu trả lời nào.", "There's no answer yet.")) }
         case "lang:vi": lang = .vi; say("Đã chuyển sang tiếng Việt.")
         case "lang:en": lang = .en; say("Switched to English.")
         case "close":
@@ -1202,6 +1331,11 @@ final class Brain {
             VoiceCommand(id: "digit:3", vi: "số 3 / ba", en: "number 3 / three", what: "Gõ 3", whatEn: "Type 3"),
             VoiceCommand(id: "stop", vi: "dừng / im lặng", en: "stop / silence", what: "Dừng đọc", whatEn: "Stop reading"),
             VoiceCommand(id: "status", vi: "đọc tình trạng / trạng thái / tình hình / mấy dòng cuối / sao rồi / xong chưa", en: "how is it going / status", what: "Đọc 5 dòng cuối của terminal", whatEn: "Read the last 5 terminal lines"),
+            VoiceCommand(id: "read-all", vi: "đọc hết / đọc toàn bộ", en: "read all / read everything", what: "Đọc toàn bộ câu trả lời gần nhất (không chỉ 5 dòng cuối)", whatEn: "Read the whole last answer (not just the last 5 lines)"),
+            VoiceCommand(id: "faster", vi: "đọc nhanh lên", en: "faster", what: "Tăng tốc độ đọc", whatEn: "Speak faster"),
+            VoiceCommand(id: "slower", vi: "đọc chậm lại", en: "slower", what: "Giảm tốc độ đọc", whatEn: "Speak slower"),
+            VoiceCommand(id: "louder", vi: "nói to lên / tăng âm lượng", en: "louder / volume up", what: "Tăng âm lượng giọng đọc", whatEn: "Raise the reading volume"),
+            VoiceCommand(id: "quieter", vi: "nói nhỏ lại / giảm âm lượng", en: "quieter / volume down", what: "Giảm âm lượng giọng đọc", whatEn: "Lower the reading volume"),
             VoiceCommand(id: "repeat", vi: "đọc lại / nhắc lại", en: "repeat / read again", what: "Đọc lại kết quả gần nhất", whatEn: "Read the last result again"),
             VoiceCommand(id: "lang:vi", vi: "tiếng Việt", en: "Vietnamese", what: "Nhận dạng tiếng Việt", whatEn: "Recognize Vietnamese"),
             VoiceCommand(id: "lang:en", vi: "tiếng Anh", en: "English", what: "Nhận dạng tiếng Anh", whatEn: "Recognize English"),

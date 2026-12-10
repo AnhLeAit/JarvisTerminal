@@ -42,6 +42,11 @@ chữ, Enter, Backspace, Tab, Esc, mũi tên, Home/End, Ctrl+chữ cái, ⌘V đ
 - Sau khi chuyển lệnh (hoặc "gõ enter", chọn số trên menu), Jarvis chờ CLI trả lời xong (im khoảng 2,5 giây và không còn "esc to interrupt") rồi đọc tối đa 5 dòng mới. Nhấn ⌘, nói "dừng" hoặc Esc / Ctrl+C là thôi chờ.
 - Muốn nghe lại tình hình bất cứ lúc nào: nói "đọc trạng thái" (không cần "Jarvis"), hoặc "Jarvis, trạng thái / tình hình / sao rồi" (đọc 5 dòng cuối), hoặc nhấn ⌘ 2 lần (đọc 6 dòng cuối).
 - Mở Claude / Kiro xong, Jarvis báo "Tôi đã mở <tên trợ lý>."
+- **Tự báo khi CLI cần bạn** (bật sẵn; tắt ở Cài đặt → *Báo khi CLI hỏi xác nhận / làm xong*): Claude / Kiro hỏi quyền ("Do you want to proceed?", menu `1. Yes / 2. No`, `[y/n]`, "Allow this action?") thì phát tiếng *Ping* và đọc câu hỏi kèm các lựa chọn, kể cả khi bạn không vừa ra lệnh. Trả lời bằng "Jarvis, số 1" / "Jarvis, gõ enter". Mỗi câu hỏi chỉ báo một lần. Câu trả lời thường kết thúc bằng "Would you like…?" mà không có menu lựa chọn thì không tính.
+- Việc dài quá 5 phút: Jarvis đọc tạm tình hình, rồi khi CLI xong thì phát tiếng *Hero* và báo "<tên trợ lý> đã xong" kèm 5 dòng cuối.
+- Claude ở auto mode in `⎿  Allowed by auto mode` dưới mỗi công cụ tự được cho phép. Khi hỏi trạng thái ("đọc trạng thái", "sao rồi", ⌘ 2 lần, nút đọc), Jarvis đọc các dòng ngay **sau** dòng đó gần nhất (kết quả của bước vừa chạy); chính dòng "Allowed by auto mode" không bao giờ được đọc. ⌘ 3 lần vẫn đọc 3 dòng cuối (menu lựa chọn).
+- "Jarvis, đọc hết / đọc toàn bộ": đọc cả câu trả lời gần nhất (tối đa 60 dòng), không chỉ 5 dòng cuối.
+- "Jarvis, đọc nhanh lên / đọc chậm lại", "Jarvis, nói to lên / nói nhỏ lại" (hoặc "tăng / giảm âm lượng", "faster / slower / louder / quieter"): chỉnh tốc độ và âm lượng giọng đọc, không cần mở Cài đặt.
 - **⌘** 2 lần liên tiếp = đọc 6 dòng cuối; **3 lần = đọc 3 dòng cuối** (thường là các lựa chọn; dòng đang chọn `❯` được đọc là "Đang chọn: …"). Các lần nhấn cách nhau dưới ~0,35 giây.
 
 **Ngắt lời khi đang đọc** (bật sẵn; tắt ở Cài đặt → *Ngắt lời bằng giọng nói*). Mic vẫn mở khi app đang đọc.
