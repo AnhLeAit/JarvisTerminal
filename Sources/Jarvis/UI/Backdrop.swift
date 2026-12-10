@@ -12,7 +12,7 @@ struct Aurora: View {
             GeometryReader { geo in
                 let w = geo.size.width, h = geo.size.height
                 ZStack {
-                    (scheme == .dark ? Color.black.opacity(0.55) : Color.white.opacity(0.5))
+                    (scheme == .dark ? Color.black.opacity(0.82) : Color.white.opacity(0.8))
                     ForEach(0..<3, id: \.self) { i in
                         let k = Double(i)
                         Circle()

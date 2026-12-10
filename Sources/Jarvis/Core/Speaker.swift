@@ -36,7 +36,10 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     }
 
     var isSpeaking: Bool { current != nil }
-    var isPaused: Bool { player.map { !$0.isPlaying } ?? synth.isPaused }
+    /// Đang tạm dừng (do người dùng). Đoạn kế tiếp tải xong cũng không tự phát cho tới khi `resume()`.
+    private(set) var isPaused = false
+    /// Dòng đang đọc (để lọc tiếng vọng khi mic vẫn mở lúc đọc).
+    var currentText: String? { current?.text }
 
     func speak(_ text: String) {
         for chunk in Self.chunks(text) {
@@ -59,7 +62,11 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         }
         let item = queue.removeFirst()
         current = item
-        guard useLocal() else { synth.speak(item.utterance); return }
+        guard useLocal() else {
+            synth.speak(item.utterance)
+            if isPaused { synth.pauseSpeaking(at: .immediate) }
+            return
+        }
 
         // Giọng cục bộ: tạo sẵn đoạn kế tiếp trong lúc đọc đoạn này để không bị ngắt quãng.
         if item.fetch == nil { item.fetch = Task { await VoiceServer.synthesize(item.text) } }
@@ -71,11 +78,12 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
                 p.delegate = self
                 p.volume = self.volume
                 self.player = p
-                p.play()
+                if !self.isPaused { p.play() }
                 self.onStart?()
                 self.pulse = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in self?.onPulse?() }
             } else {
                 self.synth.speak(item.utterance)   // lỗi: quay về giọng hệ thống
+                if self.isPaused { self.synth.pauseSpeaking(at: .immediate) }
             }
         }
     }
@@ -93,6 +101,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         queue.removeAll()
         current?.fetch?.cancel()
         current = nil
+        isPaused = false
         stopOutput()
         onFinish?()
     }
@@ -100,14 +109,22 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     /// Bỏ qua dòng đang đọc, đọc tiếp dòng kế.
     func skip() {
         guard current != nil else { return }
-        if synth.isPaused { synth.continueSpeaking() }
+        if isPaused { resume() }
         if player != nil { stopOutput(); next() } else { synth.stopSpeaking(at: .immediate) } // didCancel -> next()
     }
 
-    func togglePause() {
-        if let p = player {
-            if p.isPlaying { p.pause() } else { p.play() }
-        } else if synth.isPaused { synth.continueSpeaking() } else { synth.pauseSpeaking(at: .immediate) }
+    func togglePause() { if isPaused { resume() } else { pause() } }
+
+    func pause() {
+        guard current != nil, !isPaused else { return }
+        isPaused = true
+        if let p = player { p.pause() } else { synth.pauseSpeaking(at: .immediate) }
+    }
+
+    func resume() {
+        guard isPaused else { return }
+        isPaused = false
+        if let p = player { p.play() } else if synth.isPaused { synth.continueSpeaking() }
     }
 
     /// Chọn giọng: ưu tiên nam (nếu bật), rồi chất lượng cao nhất (Enhanced/Premium nếu đã tải).

@@ -42,6 +42,17 @@ chữ, Enter, Backspace, Tab, Esc, mũi tên, Home/End, Ctrl+chữ cái, ⌘V đ
 - **Khi đang đọc**: Space 1 lần = tạm dừng / tiếp tục; **2 lần liên tiếp = bỏ qua dòng đang đọc, đọc dòng kế**; **3 lần = huỷ đọc**. (Các lần nhấn cách nhau dưới ~0,35 giây.)
 - Space chỉ đọc khi dòng lệnh đang trống. Nếu bạn đang gõ dở chữ, Space là dấu cách. **⌥Space** luôn đọc.
 
+**Ngắt lời khi đang đọc** (bật sẵn; tắt ở Cài đặt → *Ngắt lời bằng giọng nói*). Mic vẫn mở khi app đang đọc.
+Nói "Jarvis" là giọng đọc **tạm dừng ngay** để nghe lệnh trong yên lặng, rồi:
+
+| Nói sau "Jarvis" | Tác dụng |
+|---|---|
+| dừng, dừng lại, ngưng, thôi, im lặng, đủ rồi, stop, enough | Dừng đọc hẳn |
+| tạm dừng, chờ chút, pause, wait | Giữ tạm dừng (nói "Jarvis, tiếp" để đọc tiếp) |
+| tiếp, đọc tiếp, continue, (im lặng) | Đọc tiếp |
+| bỏ qua, tiếp theo, next, skip | Bỏ dòng đang đọc, đọc dòng kế |
+| lệnh khác | Dừng đọc rồi chạy lệnh đó (vd "Jarvis, xuống", hoặc câu hỏi mới gửi CLI) |
+
 **Lệnh giọng nói** (nói sau "Jarvis"):
 
 | Nói | Tác dụng |
@@ -55,6 +66,21 @@ chữ, Enter, Backspace, Tab, Esc, mũi tên, Home/End, Ctrl+chữ cái, ⌘V đ
 | repeat, đọc lại | Đọc lại kết quả gần nhất |
 | tiếng Việt, English | Đổi ngôn ngữ |
 | đóng phiên, close session | Đóng terminal |
+| gõ / nhập / type + <chữ> | Gõ chữ vào terminal, **không** nhấn Enter (nói "enter" để gửi). Chưa có phiên thì điền vào ô gõ |
+
+Sau khi gửi một câu lệnh vào CLI, Jarvis báo "Tôi đã chuyển <lệnh> của bạn cho <Claude/Kiro>." (mở/đóng phiên, gõ chữ thì đáp một câu xác nhận ngắn).
+"Jarvis, trạng thái / tình hình / sao rồi": đọc 5 dòng cuối của terminal.
+Đang đọc mà nói "OK rồi" hoặc "Được rồi" (không cần "Jarvis"): dừng đọc.
+Khi Jarvis đang nghe lệnh hoặc đang đọc, terminal tạm bỏ focus để Space luôn ngắt được; gõ phím khác thì focus trở lại.
+
+Tên trợ lý và từ "Jarvis" được nhận cả khi nghe lệch một chút: "kilo" → Kiro, "cloud" → Claude, "javit"/"jervis" → Jarvis.
+Để tránh mở nhầm, tên trợ lý phải cùng chữ cái đầu ("open folder" không mở Claude), và wake word chỉ được lệch 1 ký tự ("David", "đã vì" không đánh thức).
+
+### Dạy cách gọi riêng
+Mở bảng **Lệnh giọng nói** (nút danh sách lệnh ở thanh dưới, cạnh nút loa), bấm vào một lệnh rồi nói cách bạn muốn gọi nó (không cần "Jarvis"; bấm lần nữa để lưu ngay).
+Từ đó nói "Jarvis, <cách gọi riêng>" là chạy lệnh đó. Cách gọi riêng được ưu tiên trước các luật có sẵn.
+- Mỗi lệnh nhớ tối đa 5 cách gọi; một câu chỉ thuộc về một lệnh. Bấm ✕ trên thẻ để xoá.
+- Câu bắt đầu bằng "gõ / nhập / type" không dùng được (dành cho lệnh gõ chữ). Đóng bảng khi đang dạy thì câu đang nghe bị bỏ.
 
 Ví dụ chọn "Yes, I trust this folder": "Jarvis, xuống" rồi "Jarvis, enter".
 
@@ -84,9 +110,11 @@ Dữ liệu nằm ở `~/Library/Application Support/Jarvis/voice`; xoá thư m�
 | Thanh sóng âm đứng yên khi nói | Mic không thu được tiếng: kiểm tra quyền Microphone và thiết bị đầu vào |
 | Sóng âm nhảy nhưng dòng 👂 trống | Chưa có model nhận dạng cho ngôn ngữ đó: bật Dictation, thử đổi VI ↔ EN |
 | Dòng 👂 có chữ nhưng không kích hoạt | Nghe sai từ "Jarvis": thêm cách nghe đó vào `WakeWord.phrases` (`Sources/Jarvis/Core/Language.swift`) |
+| Một lệnh hay bị nghe sai | Dạy cách gọi riêng cho lệnh đó trong bảng Lệnh giọng nói |
+| Mỗi lần build lại bị hỏi quyền mic | `build.sh` ký bằng chứng chỉ Apple Development nếu có (hoặc đặt `SIGN_ID=...`); ký ad-hoc thì macOS hỏi lại sau mỗi lần build |
 
 ## Hạn chế
-- Khi app đang đọc, mic tạm tắt để không nghe lại chính nó, nên không ngắt lời bằng giọng được. Dùng Space hoặc chạm quả cầu.
+- Ngắt lời bằng giọng: mic nghe cả tiếng loa, nên ở xe ồn hoặc loa to có thể phải nói "Jarvis" rõ hơn bình thường. Dòng đang đọc có chữ "Jarvis" thì bỏ qua wake word trong lúc đọc dòng đó (tránh tự ngắt). Nếu app hay tự ngắt, tắt *Ngắt lời bằng giọng nói* trong Cài đặt; khi đó mic tắt lúc đọc như trước, dùng Space hoặc chạm quả cầu.
 - Màn hình terminal cố định 110 × 50. Hỗ trợ màu 16/256/truecolor, đậm, nghiêng, gạch chân, đảo màu; màu tự điều chỉnh theo Dark/Light mode.
 - Dòng giống hệt dòng đã đọc sẽ không được tự đọc lại; dùng Space để đọc lại.
 

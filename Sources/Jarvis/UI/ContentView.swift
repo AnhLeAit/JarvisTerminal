@@ -23,28 +23,19 @@ struct ContentView: View {
             ZStack { ForEach(brain.flashes) { KeyBadge(flash: $0) } }
                 .allowsHitTesting(false)
         }
-        .containerBackground(for: .window) { Aurora(phase: brain.phase, level: brain.level).opacity(0.96) }
+        .containerBackground(for: .window) { LiveAurora(brain: brain) }
         .task { brain.focusTick += 1; if brain.phase == .off { brain.startListening() } }
     }
 
     /// Hàng đầu nhỏ gọn: quả cầu + trạng thái + sóng âm + phiên.
     private var topBar: some View {
         HStack(spacing: 12) {
-            Orb(phase: brain.phase, level: brain.level, size: 64) { brain.orbTapped() }
+            LiveOrb(brain: brain)
             VStack(alignment: .leading, spacing: 3) {
                 Text(brain.phase.title(brain))
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
-                HStack(alignment: .top, spacing: 4) {
-                    Image(systemName: "ear").font(.system(size: 11)).foregroundStyle(.secondary)
-                    Text(heardLine)
-                        .font(.system(size: 12))
-                        .foregroundStyle(brain.partial.isEmpty ? .secondary : .primary)
-                        .lineLimit(2)
-                }
-                if let e = brain.errorText {
-                    Text(e).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(2)
-                }
-                Bars(phase: brain.phase, level: brain.level).frame(height: 14)
+                LiveHeard(brain: brain)
+                LiveBars(brain: brain).frame(height: 14)
             }
             Spacer(minLength: 0)
             if brain.deniedPane != nil {
@@ -61,14 +52,6 @@ struct ContentView: View {
             .padding(.horizontal, 11).padding(.vertical, 6)
             .glassEffect(.regular, in: .capsule)
         }
-        .animation(.smooth, value: brain.partial)
-    }
-
-    private var heardLine: String {
-        if !brain.partial.isEmpty { return "→ “\(brain.partial)”" }
-        if !brain.heard.isEmpty { return "“\(brain.heard)”" }
-        if brain.phase == .off { return brain.tr("Mic đang tắt", "Mic is off") }
-        return brain.tr("Chưa nghe thấy gì… (\(brain.micInfo))", "Nothing heard yet… (\(brain.micInfo))")
     }
 
     private var controls: some View {
@@ -112,10 +95,21 @@ struct ContentView: View {
 
                 Spacer(minLength: 0)
 
-                Picker("", selection: $brain.lang) {
-                    ForEach(Lang.allCases) { Text($0.short).tag($0) }
+                HStack(spacing: 2) {
+                    ForEach(Lang.allCases) { l in
+                        Button { brain.lang = l } label: {
+                            Text(l.short)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Color.primary)
+                                .frame(width: 40, height: 28)
+                                .background(brain.lang == l ? Color.accentColor.opacity(0.45) : Color.clear, in: .rect(cornerRadius: 7))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 84)
+                .padding(2)
+                .background(Color.primary.opacity(0.12), in: .rect(cornerRadius: 9))
 
                 GlassButton(symbol: "cup.and.saucer.fill", active: showCoffee) { showCoffee.toggle() }
                     .popover(isPresented: $showCoffee, arrowEdge: .top) { CoffeeView(brain: brain) }
@@ -125,6 +119,49 @@ struct ContentView: View {
             }
         }
     }
+}
+
+// Các view con tự đọc `brain.level` để chỉ chúng render lại (~30 lần/giây khi đang đọc),
+// không kéo theo cả ContentView, nếu không các nút sẽ bị nuốt click.
+private struct LiveOrb: View {
+    let brain: Brain
+    var body: some View { Orb(phase: brain.phase, level: brain.level, size: 64) { brain.orbTapped() } }
+}
+
+private struct LiveHeard: View {
+    let brain: Brain
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .top, spacing: 4) {
+                Image(systemName: "ear").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(heardLine)
+                    .font(.system(size: 12))
+                    .foregroundStyle(brain.partial.isEmpty ? .secondary : .primary)
+                    .lineLimit(2)
+            }
+            if let e = brain.errorText {
+                Text(e).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(2)
+            }
+        }
+        .animation(.smooth, value: brain.partial)
+    }
+
+    private var heardLine: String {
+        if !brain.partial.isEmpty { return "→ “\(brain.partial)”" }
+        if !brain.heard.isEmpty { return "“\(brain.heard)”" }
+        if brain.phase == .off { return brain.tr("Mic đang tắt", "Mic is off") }
+        return brain.tr("Chưa nghe thấy gì… (\(brain.micInfo))", "Nothing heard yet… (\(brain.micInfo))")
+    }
+}
+
+private struct LiveBars: View {
+    let brain: Brain
+    var body: some View { Bars(phase: brain.phase, level: brain.level) }
+}
+
+private struct LiveAurora: View {
+    let brain: Brain
+    var body: some View { Aurora(phase: brain.phase, level: brain.level).opacity(0.96) }
 }
 
 struct GlassButton: View {
@@ -143,35 +180,64 @@ struct GlassButton: View {
     }
 }
 
-/// View nhận phím và chuyển thẳng vào terminal.
-struct KeyCatcher: NSViewRepresentable {
+/// Khung chữ terminal: chọn / copy được (kéo chuột, ⌘A, ⌘C), phím gõ vẫn chuyển thẳng vào terminal.
+struct TerminalTextView: NSViewRepresentable {
+    var text: NSAttributedString
     var focusTick: Int
     var onKey: (NSEvent) -> Void
 
     final class Coordinator { var tick = -1 }
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    final class CatcherView: NSView {
+    final class KeyTextView: NSTextView {
         var onKey: (NSEvent) -> Void = { _ in }
         override var acceptsFirstResponder: Bool { true }
         override func keyDown(with event: NSEvent) { onKey(event) }
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
-            guard window?.firstResponder === self, event.modifierFlags.contains(.command),
-                  event.charactersIgnoringModifiers == "v" else { return false }
-            onKey(event); return true
+            guard window?.firstResponder === self, event.modifierFlags.contains(.command) else { return false }
+            switch event.charactersIgnoringModifiers {
+            case "v": onKey(event); return true
+            case "c": copy(nil); return true
+            case "a": selectAll(nil); return true
+            default: return false
+            }
         }
-        override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
     }
 
-    func makeNSView(context: Context) -> CatcherView {
-        let v = CatcherView(); v.onKey = onKey
-        return v
+    func makeNSView(context: Context) -> NSScrollView {
+        let sv = NSScrollView()
+        sv.drawsBackground = false
+        sv.hasVerticalScroller = true
+        sv.autohidesScrollers = true
+        let tv = KeyTextView()
+        tv.isEditable = false
+        tv.isSelectable = true
+        tv.drawsBackground = false
+        tv.isRichText = true
+        tv.textContainerInset = NSSize(width: 14, height: 14)
+        tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = false
+        tv.autoresizingMask = [.width]
+        tv.textContainer?.widthTracksTextView = true
+        tv.onKey = onKey
+        sv.documentView = tv
+        return sv
     }
-    func updateNSView(_ v: CatcherView, context: Context) {
-        v.onKey = onKey
+
+    func updateNSView(_ sv: NSScrollView, context: Context) {
+        guard let tv = sv.documentView as? KeyTextView else { return }
+        tv.onKey = onKey
+        if !tv.textStorage!.isEqual(to: text) {
+            let clip = sv.contentView.bounds
+            let atBottom = clip.maxY >= tv.frame.height - 24
+            let sel = tv.selectedRange()
+            tv.textStorage?.setAttributedString(text)
+            if sel.length > 0, NSMaxRange(sel) <= text.length { tv.setSelectedRange(sel) }   // giữ vùng đang chọn
+            if atBottom { tv.scrollToEndOfDocument(nil) }
+        }
         if context.coordinator.tick != focusTick {
             context.coordinator.tick = focusTick
-            DispatchQueue.main.async { v.window?.makeFirstResponder(v) }
+            DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
         }
     }
 }
@@ -189,31 +255,18 @@ struct TerminalPanel: View {
             GeometryReader { geo in
                 // Co chữ để vừa đủ 110 cột, không bị xuống dòng.
                 let fs = min(15, max(8, (geo.size.width - 28) / (cols * 0.602)))
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            if brain.styledRuns.isEmpty {
-                                Text(brain.screenText.isEmpty
-                                     ? brain.tr("Nói “Jarvis, mở Claude” hoặc “Jarvis, mở Kiro”.\nSpace: đọc vài dòng cuối. Gõ phím như terminal bình thường.",
-                                                "Say “Jarvis, open Claude” or “Jarvis, open Kiro”.\nSpace: read the last lines. Type as in a normal terminal.")
-                                     : brain.screenText)
-                                    .font(.system(size: fs, design: .monospaced))
-                                    .foregroundStyle(brain.screenText.isEmpty ? fg.opacity(0.45) : fg)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            } else {
-                                Text(ANSI.attributed(brain.styledRuns, dark: scheme == .dark, fg: fg, bg: bg, size: fs))
-                                    .font(.system(size: fs, design: .monospaced))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            Color.clear.frame(height: 1).id("end")
-                        }
-                        .padding(14)
-                        .background(KeyCatcher(focusTick: brain.focusTick) { brain.terminalKey($0) })
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture { brain.focusTick += 1 }
-                    .onChange(of: brain.screenText) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
-                }
+                TerminalTextView(
+                    text: brain.styledRuns.isEmpty
+                        ? NSAttributedString(
+                            string: brain.screenText.isEmpty
+                                ? brain.tr("Nói “Jarvis, mở Claude” hoặc “Jarvis, mở Kiro”.\nSpace: đọc vài dòng cuối. Gõ phím như terminal bình thường.",
+                                           "Say “Jarvis, open Claude” or “Jarvis, open Kiro”.\nSpace: read the last lines. Type as in a normal terminal.")
+                                : brain.screenText,
+                            attributes: [.font: NSFont.monospacedSystemFont(ofSize: fs, weight: .regular),
+                                         .foregroundColor: NSColor(brain.screenText.isEmpty ? fg.opacity(0.45) : fg)])
+                        : ANSI.attributed(ns: brain.styledRuns, dark: scheme == .dark, fg: NSColor(fg), bg: NSColor(bg), size: fs),
+                    focusTick: brain.focusTick,
+                    onKey: { brain.terminalKey($0) })
             }
             Divider().opacity(0.3)
             HStack(spacing: 8) {
@@ -297,6 +350,9 @@ struct SettingsView: View {
                 }
             }
             Toggle(brain.tr("Giọng nam trầm ấm", "Warm deep male voice"), isOn: $brain.maleVoice)
+            Toggle(brain.tr("Ngắt lời bằng giọng nói", "Interrupt by voice"), isOn: $brain.bargeIn)
+                .help(brain.tr("Mic vẫn mở khi đang đọc: nói “Jarvis, dừng / tiếp / bỏ qua”. Nếu hay tự ngắt vì nghe tiếng loa, tắt mục này.",
+                               "Mic stays on while reading: say “Jarvis, stop / continue / skip”. Turn off if it keeps interrupting itself."))
             if brain.maleVoice {
                 LabeledContent(brain.tr("Độ trầm", "Depth")) {
                     Slider(value: $brain.voicePitch, in: 0.7...1.1).frame(width: 150)
@@ -330,34 +386,33 @@ struct SettingsView: View {
 struct VoiceHelpView: View {
     let brain: Brain
 
-    private struct Row: Identifiable { let id = UUID(); let vi: String; let en: String; let what: String; let whatEn: String }
-    private let rows: [Row] = [
-        .init(vi: "Jarvis, mở Claude / mở Kiro", en: "Jarvis, open Claude / open Kiro", what: "Mở terminal và chạy CLI", whatEn: "Open terminal and run the CLI"),
-        .init(vi: "Jarvis, <câu lệnh>", en: "Jarvis, <your request>", what: "Dán vào CLI và Enter", whatEn: "Paste into the CLI and press Enter"),
-        .init(vi: "lên / xuống / trái / phải", en: "up / down / left / right", what: "Phím mũi tên (chọn menu)", whatEn: "Arrow keys (pick a menu item)"),
-        .init(vi: "enter / ok / xác nhận / đồng ý", en: "enter / ok", what: "Nhấn Enter", whatEn: "Press Enter"),
-        .init(vi: "huỷ / escape", en: "escape / esc", what: "Nhấn Esc", whatEn: "Press Esc"),
-        .init(vi: "tab", en: "tab", what: "Nhấn Tab", whatEn: "Press Tab"),
-        .init(vi: "dừng / im lặng", en: "stop / silence", what: "Dừng đọc", whatEn: "Stop reading"),
-        .init(vi: "đọc lại / nhắc lại", en: "repeat / read again", what: "Đọc lại kết quả gần nhất", whatEn: "Read the last result again"),
-        .init(vi: "tiếng Việt / tiếng Anh", en: "Vietnamese / English", what: "Đổi ngôn ngữ nhận dạng", whatEn: "Switch recognition language"),
-        .init(vi: "đóng phiên", en: "close session", what: "Đóng terminal", whatEn: "Close the terminal"),
-    ]
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(brain.tr("Lệnh giọng nói", "Voice commands")).font(.headline)
             Text(brain.tr("Nói “Jarvis” trước, rồi nói lệnh. Lệnh ngắn (≤ 2 từ) chạy khi đã có terminal.",
                           "Say “Jarvis” first, then the command. Short commands (≤ 2 words) need a running terminal."))
                 .font(.caption).foregroundStyle(.secondary)
+            Text(brain.tr("Bấm vào một lệnh rồi nói cách bạn muốn gọi nó: Jarvis sẽ nhớ giọng và cách nói của bạn.",
+                          "Click a command, then say it your way: Jarvis will remember how you say it."))
+                .font(.caption).foregroundStyle(Color.accentColor)
             Divider()
-            ForEach(rows) { r in
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("🇻🇳 \(r.vi)").font(.system(size: 12.5, weight: .medium))
-                    Text("🇬🇧 \(r.en)").font(.system(size: 12.5, weight: .medium))
-                    Text(brain.tr(r.what, r.whatEn)).font(.caption).foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(brain.tr("🗣 Jarvis, <câu lệnh>", "🗣 Jarvis, <your request>")).font(.system(size: 12.5, weight: .medium))
+                        Text(brain.tr("Dán vào CLI và Enter", "Paste into the CLI and press Enter")).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(brain.tr("🗣 Jarvis, gõ / nhập <chữ>", "🗣 Jarvis, type <text>")).font(.system(size: 12.5, weight: .medium))
+                        Text(brain.tr("Gõ chữ vào terminal, không nhấn Enter (nói “enter” để gửi)", "Type into the terminal without Enter (say “enter” to send)"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    ForEach(brain.trainableCommands) { CommandRow(brain: brain, cmd: $0) }
                 }
             }
+            .frame(maxHeight: 380)
             Divider()
             Text(brain.tr("Khi chưa đọc: Space 1 lần = đọc 6 dòng cuối, 3 lần = đọc 3 dòng cuối (thường là các lựa chọn).", "When idle: Space ×1 = read last 6 lines, ×3 = read last 3 lines (usually the options)."))
                 .font(.caption).foregroundStyle(.secondary)
@@ -369,7 +424,109 @@ struct VoiceHelpView: View {
             Button(brain.tr("Đọc lại kết quả (Space)", "Read result (Space)")) { brain.toggleRead() }
         }
         .padding(16)
-        .frame(width: 360)
+        .frame(width: 380)
+        .onDisappear { brain.cancelTraining() }
+    }
+}
+
+/// Một lệnh trong bảng trợ giúp: bấm để dạy cách gọi riêng, hiện các cách gọi đã dạy.
+private struct CommandRow: View {
+    let brain: Brain
+    let cmd: VoiceCommand
+    @State private var hover = false
+
+    private var training: Bool { brain.trainingCommand == cmd.id }
+    private var phrases: [String] { brain.personalPhrases[cmd.id] ?? [] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { brain.startTraining(cmd.id) } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("🇻🇳 \(cmd.vi)").font(.system(size: 12.5, weight: .medium))
+                        Text("🇬🇧 \(cmd.en)").font(.system(size: 12.5, weight: .medium))
+                        Text(training ? listeningText : brain.tr(cmd.what, cmd.whatEn))
+                            .font(.caption)
+                            .foregroundStyle(training ? Color.accentColor : .secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: training ? "waveform" : "mic.badge.plus")
+                        .font(.system(size: 14))
+                        .foregroundStyle(training || hover ? Color.accentColor : .secondary)
+                        .symbolEffect(.variableColor.iterative, isActive: training)
+                        .frame(width: 22)
+                }
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(training ? Color.accentColor.opacity(0.18) : (hover ? Color.primary.opacity(0.06) : .clear),
+                            in: .rect(cornerRadius: 8))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hover = $0 }
+            .help(training ? brain.tr("Bấm lần nữa để lưu ngay", "Click again to save now")
+                           : brain.tr("Bấm rồi nói cách bạn gọi lệnh này", "Click, then say how you call this command"))
+
+            if !phrases.isEmpty {
+                FlowChips(items: phrases, highlight: brain.lastTrained?.id == cmd.id ? brain.lastTrained?.phrase : nil) {
+                    brain.removePhrase($0, from: cmd.id)
+                }
+                .padding(.horizontal, 8)
+            }
+        }
+    }
+
+    private var listeningText: String {
+        brain.partial.isEmpty
+            ? brain.tr("Đang nghe… hãy nói lệnh theo cách của bạn", "Listening… say the command your way")
+            : "→ “\(brain.partial)”"
+    }
+}
+
+/// Xếp các view con thành hàng, hết chỗ thì xuống dòng.
+private struct Flow: Layout {
+    var spacing: CGFloat = 4
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, w: CGFloat = 0
+        for v in subviews {
+            let sz = v.sizeThatFits(.unspecified)
+            if x > 0, x + sz.width > maxW { x = 0; y += rowH + spacing; rowH = 0 }
+            x += sz.width + spacing; rowH = max(rowH, sz.height); w = max(w, x - spacing)
+        }
+        return CGSize(width: min(w, maxW), height: y + rowH)
+    }
+    func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = b.minX, y = b.minY, rowH: CGFloat = 0
+        for v in subviews {
+            let sz = v.sizeThatFits(.unspecified)
+            if x > b.minX, x + sz.width > b.maxX { x = b.minX; y += rowH + spacing; rowH = 0 }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sz))
+            x += sz.width + spacing; rowH = max(rowH, sz.height)
+        }
+    }
+}
+
+/// Các cách gọi đã dạy, xếp thành hàng; bấm ✕ để xoá.
+private struct FlowChips: View {
+    let items: [String]
+    let highlight: String?
+    let remove: (String) -> Void
+
+    var body: some View {
+        Flow(spacing: 4) {
+            ForEach(items, id: \.self) { p in
+                HStack(spacing: 3) {
+                    Text("“\(p)”").font(.system(size: 11)).lineLimit(1)
+                    Button { remove(p) } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
+                        .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background((p == highlight ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.1)), in: .capsule)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -674,3 +831,4 @@ struct VerticalSlider: NSViewRepresentable {
         @objc func changed(_ s: NSSlider) { parent.value = s.doubleValue }
     }
 }
+

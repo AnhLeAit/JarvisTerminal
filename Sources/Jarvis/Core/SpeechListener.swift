@@ -13,6 +13,12 @@ final class SpeechListener {
     var onError: ((String) -> Void)?
     var onHeard: ((String) -> Void)?      // mọi thứ nghe được (kể cả chưa có wake word)
     var onInfo: ((String) -> Void)?       // thông tin thiết bị / bộ nhận dạng
+    /// Lệnh rõ ràng được chạy cả khi không nói "Jarvis" (vd "Open Kiro"). Trả về câu lệnh nếu khớp.
+    var directCommand: ((String) -> String?)?
+    /// Đang đọc mà mic vẫn mở (ngắt lời bằng giọng): mic nghe cả tiếng loa, nên wake word phải qua bộ lọc tiếng vọng.
+    var bargeIn = false
+    /// Trả về false nếu câu nghe được chỉ là tiếng vọng của chính giọng đọc.
+    var acceptBargeIn: ((String) -> Bool)?
 
     private let engine = AVAudioEngine()
     private var recognizer: SFSpeechRecognizer?
@@ -168,8 +174,18 @@ final class SpeechListener {
         if let text {
             if !text.isEmpty { onHeard?(text) }
             let (foundWake, wakeCmd) = WakeWord.split(text)
+            if !capturing, !foundWake, !manual, let cmd = directCommand?(text) {
+                capturing = true
+                lastCmd = cmd
+                finishCapture()
+                return
+            }
             let found = foundWake || manual
             let cmd = manual ? (foundWake ? wakeCmd : text.trimmingCharacters(in: .whitespaces)) : wakeCmd
+            if !capturing, found, bargeIn, !manual, acceptBargeIn?(text) == false {
+                beginRecognition()      // tiếng vọng: bỏ transcript này, nghe lại từ đầu
+                return
+            }
             if !capturing, found {
                 capturing = true
                 lastCmd = ""

@@ -26,5 +26,13 @@ rm -rf "$ICONOUT"
 cp Resources/MomoQR.png "$APP/Contents/Resources/MomoQR.png"
 cp voice/voice_server.py "$APP/Contents/Resources/voice_server.py"
 cp scripts/setup-voice.sh "$APP/Contents/Resources/setup-voice.sh"
-codesign --force --deep --sign - "$APP"
+# Ký bằng chứng chỉ cố định để macOS nhớ quyền Micro / Nhận dạng giọng nói qua các lần build.
+# Ký ad-hoc (-) đổi danh tính mỗi lần build nên lần nào cũng bị hỏi lại quyền.
+SIGN_ID="${SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID Application/ {print $2; exit}')}"
+if [ -n "$SIGN_ID" ]; then
+  codesign --force --deep --sign "$SIGN_ID" "$APP"
+else
+  echo "Không tìm thấy chứng chỉ ký, dùng ad-hoc (sẽ bị hỏi quyền lại sau mỗi lần build)"
+  codesign --force --deep --sign - "$APP"
+fi
 echo "OK -> $APP   (mở bằng: open $APP)"

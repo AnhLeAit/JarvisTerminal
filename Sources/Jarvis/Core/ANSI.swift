@@ -125,4 +125,28 @@ enum ANSI {
         }
         return out
     }
+
+    /// Bản AppKit của `attributed` cho NSTextView (chọn và copy được).
+    static func attributed(ns runs: [Run], dark: Bool, fg: NSColor, bg: NSColor, size: CGFloat) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        let regular = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        let bold = NSFont.monospacedSystemFont(ofSize: size, weight: .bold)
+        func ns(_ c: Color256) -> NSColor { let v = rgb(c, dark: dark); return NSColor(srgbRed: v.0, green: v.1, blue: v.2, alpha: 1) }
+        for r in runs {
+            var f: NSColor? = r.fg.map(ns)
+            var b: NSColor? = r.bg.map(ns)
+            if let c = r.fg {
+                let v = rgb(c, dark: dark)
+                let lum = 0.2126 * v.0 + 0.7152 * v.1 + 0.0722 * v.2
+                if b == nil, (dark && lum < 0.12) || (!dark && lum > 0.88) { f = nil }
+            }
+            if r.inverse { swap(&f, &b); if f == nil { f = bg }; if b == nil { b = fg } }
+            var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: f ?? fg, .font: r.bold ? bold : regular]
+            if let b { attrs[.backgroundColor] = b }
+            if r.underline { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            if r.italic { attrs[.obliqueness] = 0.15 }
+            out.append(NSAttributedString(string: r.text, attributes: attrs))
+        }
+        return out
+    }
 }

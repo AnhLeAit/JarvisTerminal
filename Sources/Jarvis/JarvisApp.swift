@@ -5,14 +5,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     private var trimming = false
+    private var trimQueued = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // SwiftUI dựng menu sau khi app khởi động và có thể dựng lại: cắt gọn lại mỗi lần.
         for t in [0.0, 0.3, 1.0] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in self?.trimMenus() } }
+        // Không sửa menu ngay trong notification: lúc đó SwiftUI đang cập nhật menu (vd khi đổi ngôn ngữ),
+        // xoá item giữa chừng làm cửa sổ không nhận click nữa. Gom lại và chạy sau khi SwiftUI xong.
         NotificationCenter.default.addObserver(forName: NSMenu.didAddItemNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.trimMenus()
+            self?.scheduleTrim()
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.scheduleTrim()
+        }
+    }
+
+    private func scheduleTrim() {
+        guard !trimming, !trimQueued else { return }
+        trimQueued = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            self?.trimQueued = false
             self?.trimMenus()
         }
     }
@@ -35,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     || i.action == #selector(NSApplication.unhideAllApplications(_:)) { app.removeItem(i) }
             }
             tidy(app)
+            MainActor.assumeIsolated { AppInfo.localizeMenu() }
         }
         if let edit = main.items.dropFirst().first(where: { isEdit($0.submenu) })?.submenu {
             for i in Array(edit.items) where !i.isSeparatorItem && !(i.action.map { editActions.contains($0) } ?? false) { edit.removeItem(i) }
@@ -59,6 +72,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 enum AppInfo {
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.1" }
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1" }
+
+    static func aboutTitle(_ lang: Lang) -> String { lang == .vi ? "Giới thiệu JarvisTerminal" : "About JarvisTerminal" }
+
+    /// Đổi tiêu đề mục About trực tiếp trên NSMenu (không qua SwiftUI để tránh dựng lại menu).
+    @MainActor static func localizeMenu() {
+        let titles = Set(Lang.allCases.map(aboutTitle))
+        let want = aboutTitle(Brain.shared.lang)
+        for item in NSApp.mainMenu?.items.first?.submenu?.items ?? [] where titles.contains(item.title) && item.title != want {
+            item.title = want
+        }
+    }
 
     /// Hộp thoại About chuẩn của macOS, kèm lời giới thiệu và liên hệ.
     @MainActor static func showAbout() {
@@ -103,7 +127,9 @@ struct JarvisApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {}          // một cửa sổ duy nhất
             CommandGroup(replacing: .appInfo) {
-                Button(brain.tr("Giới thiệu JarvisTerminal", "About JarvisTerminal")) { AppInfo.showAbout() }
+                // Không đọc `brain` ở đây: commands phụ thuộc state sẽ dựng lại menu mỗi lần đổi,
+                // đụng với trimMenus() thành vòng lặp làm treo UI. Tiêu đề được đổi qua AppInfo.localizeMenu().
+                Button(AppInfo.aboutTitle(.en)) { AppInfo.showAbout() }
             }
         }
     }
