@@ -1036,8 +1036,11 @@ final class Brain {
         // Chỉnh giọng đọc: trước "dừng" và trước phím mũi tên ("nhanh lên" có chữ "lên").
         if short, any(["doc nhanh", "noi nhanh", "nhanh len", "tang toc", "faster", "speed up", "speak faster", "read faster"]) { perform("faster"); return }
         if short, any(["doc cham", "noi cham", "cham lai", "giam toc", "slower", "slow down", "speak slower", "read slower"]) { perform("slower"); return }
-        if short, any(["noi to", "doc to", "to len", "tang am luong", "louder", "volume up", "speak up"]) { perform("louder"); return }
-        if short, any(["noi nho", "doc nho", "giam am luong", "quieter", "softer", "volume down"]) { perform("quieter"); return }
+        // Bật / tắt tiếng: "unmute" chứa "mute" nên xét trước; trước "dừng" và trước lệnh mở ("mở loa").
+        if short, any(Self.unmuteWords) { perform("unmute"); return }
+        if short, any(Self.muteWords) { perform("mute"); return }
+        if short, any(Self.louderWords) { perform("louder"); return }
+        if short, any(Self.quieterWords) { perform("quieter"); return }
         if short, any(["doc het", "doc toan bo", "doc day du", "doc tat ca", "doc ca cau", "read all", "read everything", "read the whole", "read it all", "full answer"]) { perform("read-all"); return }
         if short, any(Self.doneWords + ["stop", "dung", "im lang", "be quiet", "silence", "shut up"]) { perform("stop"); return }
         if short, any(["tieng viet", "vietnamese"]) { perform("lang:vi"); return }
@@ -1102,6 +1105,12 @@ final class Brain {
             if n.isEmpty || any(["tiep", "tiep tuc", "doc tiep", "continue", "go on", "resume", "keep going"]) {
                 keepReading(); speaker.resume(); return     // im lặng sau "Jarvis" = đọc tiếp
             }
+            // Chỉnh âm lượng lúc đang đọc: đổi ngay rồi đọc tiếp; tắt tiếng thì dừng hẳn.
+            if any(Self.muteWords) && !any(Self.unmuteWords) { stopBargeIn(); perform("mute"); return }
+            if any(Self.louderWords) || any(Self.quieterWords) {
+                setVolume(up: any(Self.louderWords))
+                keepReading(); speaker.resume(); return
+            }
             if any(Self.doneWords + ["dung", "dung lai", "ngung", "im", "im lang", "thoi", "du roi", "huy", "tat", "khong can", "stop", "quiet", "silence", "shut up", "enough", "cancel"]) {
                 stopBargeIn(); return
             }
@@ -1121,6 +1130,19 @@ final class Brain {
     }
 
     /// Xác nhận lịch sự bằng giọng nói khi đã nhận và thực thi lệnh. `nil` = câu chung, đổi luân phiên.
+    static let muteWords = ["mute", "tat tieng", "tat am thanh", "tat loa", "tat giong"]
+    static let unmuteWords = ["unmute", "un mute", "bat tieng", "bat am thanh", "bat loa", "mo tieng", "mo loa", "mo am thanh", "bat giong"]
+    static let louderWords = ["noi to", "doc to", "to len", "to hon", "to nua", "lon hon", "tang am", "tang tieng", "tang volume",
+                              "louder", "volume up", "speak up", "turn up", "turn it up", "increase volume"]
+    static let quieterWords = ["noi nho", "doc nho", "nho lai", "nho hon", "nho di", "be hon", "giam am", "giam tieng", "giam volume",
+                               "quieter", "softer", "volume down", "turn down", "turn it down", "decrease volume", "lower volume"]
+
+    /// Tăng / giảm 20% âm lượng giọng đọc (bật lại tiếng nếu đang tắt).
+    private func setVolume(up: Bool) {
+        muted = false
+        volume = min(1, max(0.1, volume + (up ? 0.2 : -0.2)))
+    }
+
     /// "OK rồi" / "Được rồi": đủ rồi, dừng đọc.
     static let doneWords = ["ok roi", "okay roi", "oke roi", "duoc roi"]
 
@@ -1365,9 +1387,16 @@ final class Brain {
             say(rate >= 0.65 ? tr("Đây là tốc độ nhanh nhất.", "This is the fastest.")
                 : rate <= 0.35 ? tr("Đây là tốc độ chậm nhất.", "This is the slowest.")
                 : id == "faster" ? tr("Vâng, tôi đọc nhanh hơn.", "Okay, reading faster.") : tr("Vâng, tôi đọc chậm lại.", "Okay, reading slower."))
-        case "louder", "quieter":
+        case "mute":
+            muted = true            // giữ mức âm lượng cũ để bật lại
+            NSSound(named: "Pop")?.play()
+        case "unmute":
             muted = false
-            volume = min(1, max(0.1, volume + (id == "louder" ? 0.2 : -0.2)))
+            if volume < 0.1 { volume = 0.6 }
+            speaker.stop()
+            say(tr("Đã bật tiếng.", "Sound is back on."))
+        case "louder", "quieter":
+            setVolume(up: id == "louder")
             speaker.stop()
             say(volume >= 1 ? tr("Đây là mức to nhất.", "This is the loudest.")
                 : volume <= 0.1 ? tr("Đây là mức nhỏ nhất.", "This is the quietest.")
@@ -1414,6 +1443,8 @@ final class Brain {
             VoiceCommand(id: "read-all", vi: "đọc hết / đọc toàn bộ", en: "read all / read everything", what: "Đọc toàn bộ câu trả lời gần nhất (không chỉ 5 dòng cuối)", whatEn: "Read the whole last answer (not just the last 5 lines)"),
             VoiceCommand(id: "faster", vi: "đọc nhanh lên", en: "faster", what: "Tăng tốc độ đọc", whatEn: "Speak faster"),
             VoiceCommand(id: "slower", vi: "đọc chậm lại", en: "slower", what: "Giảm tốc độ đọc", whatEn: "Speak slower"),
+            VoiceCommand(id: "mute", vi: "tắt tiếng / mute đi", en: "mute", what: "Tắt tiếng giọng đọc", whatEn: "Mute the reading voice"),
+            VoiceCommand(id: "unmute", vi: "bật tiếng / mở loa", en: "unmute", what: "Bật lại tiếng", whatEn: "Unmute"),
             VoiceCommand(id: "louder", vi: "nói to lên / tăng âm lượng", en: "louder / volume up", what: "Tăng âm lượng giọng đọc", whatEn: "Raise the reading volume"),
             VoiceCommand(id: "quieter", vi: "nói nhỏ lại / giảm âm lượng", en: "quieter / volume down", what: "Giảm âm lượng giọng đọc", whatEn: "Lower the reading volume"),
             VoiceCommand(id: "repeat", vi: "đọc lại / nhắc lại", en: "repeat / read again", what: "Đọc lại kết quả gần nhất", whatEn: "Read the last result again"),
