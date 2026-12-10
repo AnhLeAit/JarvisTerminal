@@ -37,6 +37,7 @@ Chạm vào quả cầu để nói ngay không cần "Jarvis"; chạm lần nữ
 
 **Gõ trực tiếp.** Terminal nhận focus sẵn (bấm vào vùng terminal để lấy lại). Gõ như terminal thường:
 chữ, Enter, Backspace, Tab, Esc, mũi tên, Home/End, Ctrl+chữ cái, ⌘V để dán.
+**Bấm chuột để di chuyển con trỏ** trên dòng đang soạn: bấm một lần (không kéo) vào chỗ muốn sửa, app gửi đúng số phím ←/→ để con trỏ tới đó. Ô nhập nhiều dòng (Claude) thì bấm sang dòng khác cũng được (gửi thêm ↑/↓), nhưng chỉ khi không vắt qua viền ô nhập, để không lỡ mở lịch sử lệnh. Bấm ở chỗ khác ngoài ô nhập thì không làm gì. Kéo chuột vẫn là chọn chữ để copy.
 
 **Đọc kết quả.**
 - Sau khi chuyển lệnh (hoặc "gõ enter", chọn số trên menu), Jarvis chờ CLI trả lời xong (im khoảng 2,5 giây và không còn "esc to interrupt") rồi đọc tối đa 5 dòng mới. Nhấn ⌘, nói "dừng" hoặc Esc / Ctrl+C là thôi chờ.

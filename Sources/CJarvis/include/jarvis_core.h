@@ -5,7 +5,7 @@
 
 typedef struct JvSession JvSession;
 
-enum { JV_EV_SCREEN = 1, JV_EV_SPEAK = 2, JV_EV_EXIT = 3, JV_EV_STYLED = 4 };
+enum { JV_EV_SCREEN = 1, JV_EV_SPEAK = 2, JV_EV_EXIT = 3, JV_EV_STYLED = 4, JV_EV_CURSOR = 5 };
 
 typedef void (*JvCallback)(void *user, int32_t kind, const char *text);
 

@@ -185,13 +185,23 @@ struct TerminalTextView: NSViewRepresentable {
     var text: NSAttributedString
     var focusTick: Int
     var onKey: (NSEvent) -> Void
+    var onClick: (Int) -> Void = { _ in }
 
     final class Coordinator { var tick = -1 }
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class KeyTextView: NSTextView {
         var onKey: (NSEvent) -> Void = { _ in }
+        var onClick: (Int) -> Void = { _ in }
         override var acceptsFirstResponder: Bool { true }
+        /// Bấm một lần (không kéo chọn chữ) = di chuyển con trỏ soạn thảo tới đó.
+        override func mouseDown(with event: NSEvent) {
+            let idx = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+            super.mouseDown(with: event)      // chạy hết vòng kéo chọn chữ, trả về khi nhả chuột
+            guard event.clickCount == 1, selectedRange().length == 0,
+                  event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return }
+            onClick(idx)
+        }
         override func keyDown(with event: NSEvent) { onKey(event) }
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             guard window?.firstResponder === self, event.modifierFlags.contains(.command) else { return false }
@@ -220,6 +230,7 @@ struct TerminalTextView: NSViewRepresentable {
         tv.autoresizingMask = [.width]
         tv.textContainer?.widthTracksTextView = true
         tv.onKey = onKey
+        tv.onClick = onClick
         sv.documentView = tv
         return sv
     }
@@ -227,6 +238,7 @@ struct TerminalTextView: NSViewRepresentable {
     func updateNSView(_ sv: NSScrollView, context: Context) {
         guard let tv = sv.documentView as? KeyTextView else { return }
         tv.onKey = onKey
+        tv.onClick = onClick
         if !tv.textStorage!.isEqual(to: text) {
             let clip = sv.contentView.bounds
             let atBottom = clip.maxY >= tv.frame.height - 24
@@ -266,7 +278,8 @@ struct TerminalPanel: View {
                                          .foregroundColor: NSColor(brain.screenText.isEmpty ? fg.opacity(0.45) : fg)])
                         : ANSI.attributed(ns: brain.styledRuns, dark: scheme == .dark, fg: NSColor(fg), bg: NSColor(bg), size: fs),
                     focusTick: brain.focusTick,
-                    onKey: { brain.terminalKey($0) })
+                    onKey: { brain.terminalKey($0) },
+                    onClick: { brain.terminalClick(at: $0) })
             }
             Divider().opacity(0.3)
             HStack(spacing: 8) {

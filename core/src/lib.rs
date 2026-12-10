@@ -17,6 +17,7 @@ pub const EV_SCREEN: i32 = 1; // toàn bộ nội dung đã làm sạch (để h
 pub const EV_SPEAK: i32 = 2; // phần văn bản mới, nên đọc lên
 pub const EV_EXIT: i32 = 3; // tiến trình kết thúc
 pub const EV_STYLED: i32 = 4; // như EV_SCREEN nhưng có mã màu SGR (ESC[...m)
+pub const EV_CURSOR: i32 = 5; // vị trí con trỏ: "<dòng> <cột UTF-16> <1|0 hiện/ẩn>", dòng tính trong EV_STYLED
 
 const ROWS: u16 = 50;
 const COLS: u16 = 110;
@@ -126,6 +127,28 @@ fn collect_rows(p: &mut vt100::Parser, keep: usize, styled: bool) -> Vec<String>
     out
 }
 
+/// Vị trí con trỏ tính theo danh sách dòng mà `collect_rows(p, keep, _)` trả về:
+/// (chỉ số dòng, cột tính bằng đơn vị UTF-16 trong chuỗi của dòng đó, con trỏ có hiện không).
+fn cursor_pos(p: &mut vt100::Parser, keep: usize) -> (usize, usize, bool) {
+    let (rows, _) = p.screen().size();
+    p.screen_mut().set_scrollback(usize::MAX);
+    let total = p.screen().scrollback();
+    p.screen_mut().set_scrollback(0);
+    let first_needed = (total + rows as usize).saturating_sub(keep).min(total);
+    let screen = p.screen();
+    let (r, c) = screen.cursor_position();
+    let mut col = 0usize;
+    for x in 0..c {
+        let Some(cell) = screen.cell(r, x) else { break };
+        if cell.is_wide_continuation() {
+            continue;
+        }
+        let t = cell.contents();
+        col += if t.is_empty() { 1 } else { t.encode_utf16().count() };
+    }
+    (total + r as usize - first_needed, col, !screen.hide_cursor())
+}
+
 fn all_lines(p: &mut vt100::Parser) -> Vec<String> {
     collect_rows(p, usize::MAX, false)
 }
@@ -169,6 +192,8 @@ fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cur
             styled.pop();
         }
         emit(cb, user, EV_STYLED, &styled.join("\n"));
+        let (line, col, visible) = cursor_pos(parser, SCREEN_MAX_LINES);
+        emit(cb, user, EV_CURSOR, &format!("{line} {col} {}", visible as u8));
     };
 
     loop {
@@ -352,6 +377,22 @@ mod tests {
     static OUT: M<Vec<(i32, String)>> = M::new(Vec::new());
     extern "C" fn cb(_: *mut c_void, k: i32, t: *const c_char) {
         OUT.lock().unwrap().push((k, unsafe { CStr::from_ptr(t) }.to_string_lossy().into()));
+    }
+
+    #[test]
+    fn cursor_pos_matches_styled_rows() {
+        let mut p = vt100::Parser::new(ROWS, COLS, SCROLLBACK);
+        p.process("ab\r\nxin chào".as_bytes());
+        assert_eq!(cursor_pos(&mut p, SCREEN_MAX_LINES), (1, 8, true));
+        // Ký tự rộng chiếm 2 ô nhưng chỉ là 1 ký tự trong chuỗi của dòng.
+        p.process("\r\n中x\x1b[?25l".as_bytes());
+        assert_eq!(cursor_pos(&mut p, SCREEN_MAX_LINES), (2, 2, false));
+        // Có lịch sử cuộn: chỉ số dòng vẫn khớp với danh sách collect_rows.
+        for i in 0..80 { p.process(format!("\r\nrow {i}").as_bytes()); }
+        let rows = collect_rows(&mut p, SCREEN_MAX_LINES, false);
+        let (l, c, _) = cursor_pos(&mut p, SCREEN_MAX_LINES);
+        assert_eq!(rows[l], "row 79");
+        assert_eq!(c, 6);
     }
 
     #[test]

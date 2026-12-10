@@ -75,6 +75,8 @@ final class Brain {
     @ObservationIgnored private weak var parkedResponder: NSResponder?   // ô gõ bị tạm bỏ focus lúc đang nghe / đọc
     private var dirChoices: [String] = []     // thư mục tìm được, đang chờ người dùng chọn số
     private var awaitChoice = false            // đọc xong câu hỏi thì nghe câu trả lời ngay (không cần "Jarvis")
+    @ObservationIgnored private var termCursor: (line: Int, col: Int, visible: Bool)?   // con trỏ thật của terminal
+    @ObservationIgnored private var seekTask: Task<Void, Never>?
     private var typed = 0      // số ký tự đang gõ dở ở dòng lệnh (0 = dòng trống / đang ở menu)
 
     // MARK: Cài đặt (lưu UserDefaults)
@@ -468,6 +470,8 @@ final class Brain {
             watchScreen()
         case .styled(let t):
             styledRuns = ANSI.parse(t)
+        case .cursor(let line, let col, let visible):
+            termCursor = (line, col, visible)
         case .speak(let t):
             messages.append(Message(role: .agent, text: t))
             if messages.count > 200 { messages.removeFirst(50) }
@@ -890,6 +894,82 @@ final class Brain {
             session.sendKey(bytes)
             if !f.contains(.control), let l = Self.keyLabel(bytes) { flash(l) }
         }
+    }
+
+    // MARK: Click để di chuyển con trỏ
+    /// Bấm chuột vào chỗ trong ô soạn lệnh: gửi ←/→ (và ↑/↓ nếu ô nhập nhiều dòng) để con trỏ tới đúng chỗ đó.
+    /// `index` là vị trí chèn (UTF-16) trong chữ đang hiển thị (ghép từ `styledRuns`).
+    func terminalClick(at index: Int) {
+        guard session != nil, !styledRuns.isEmpty else { return }
+        let lines = styledRuns.map(\.text).joined().components(separatedBy: "\n")
+        var start = 0, line = 0
+        while line < lines.count - 1, start + (lines[line] as NSString).length < index {
+            start += (lines[line] as NSString).length + 1
+            line += 1
+        }
+        let col = max(0, index - start)
+        guard let cur = cursorPosition(lines) else { return }
+        seekTask?.cancel()
+        if line != cur.line {
+            // Khác dòng: chỉ đi khi cả hai dòng nằm trong cùng ô nhập (không vắt qua viền ─), để ↑/↓ không lỡ mở lịch sử lệnh.
+            guard abs(line - cur.line) <= 12, line < lines.count,
+                  !(min(line, cur.line)...max(line, cur.line)).contains(where: { Self.isBorder(lines[$0]) }) else { return }
+            let up = line < cur.line
+            for _ in 0..<abs(line - cur.line) { session?.sendKey(up ? [27, 91, 65] : [27, 91, 66]) }
+            flash(up ? "↑" : "↓")
+            // Chờ màn hình vẽ lại rồi chỉnh cột trên dòng mới.
+            seekTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled, let self else { return }
+                let now = self.styledRuns.map(\.text).joined().components(separatedBy: "\n")
+                if let c = self.cursorPosition(now), c.line == line, line < now.count { self.moveColumn(in: now[line], from: c.col, to: col) }
+            }
+        } else {
+            moveColumn(in: lines[line], from: cur.col, to: col)
+        }
+        typed = 0       // không còn biết chắc con trỏ ở cuối dòng: "xoá đi" dùng ⌃U
+        focusTick += 1
+    }
+
+    /// Gửi ←/→ theo số ký tự (không phải UTF-16) giữa hai cột trên cùng một dòng.
+    private func moveColumn(in line: String, from a: Int, to b: Int) {
+        let ns = line as NSString
+        func chars(_ u: Int) -> Int {
+            let u = min(max(0, u), ns.length)
+            return (ns.substring(to: u) as String).count
+        }
+        // Bấm quá cuối dòng: coi như cuối dòng (CLI tự dừng ở cuối phần chữ).
+        let from = a > ns.length ? line.count + (a - ns.length) : chars(a)
+        let to = b > ns.length ? line.count + (b - ns.length) : chars(b)
+        let d = min(300, abs(to - from))
+        guard d > 0 else { return }
+        let k: [UInt8] = to > from ? [27, 91, 67] : [27, 91, 68]
+        for _ in 0..<d { session?.sendKey(k) }      // từng phím một: lõi Rust đổi sang ESC O x khi CLI bật DECCKM
+        flash(to > from ? "→ \(d)" : "← \(d)", wide: true)
+    }
+
+    /// Vị trí con trỏ đang soạn: con trỏ thật nếu đang hiện; Claude Code ẩn con trỏ thật và tự vẽ một ô đảo màu,
+    /// nên khi con trỏ bị ẩn thì lấy ô đảo màu 1 ký tự cuối cùng trên màn hình.
+    private func cursorPosition(_ lines: [String]) -> (line: Int, col: Int)? {
+        if let c = termCursor, c.visible { return (c.line, c.col) }
+        var line = 0, col = 0
+        var found: (Int, Int)?
+        for r in styledRuns {
+            let parts = r.text.components(separatedBy: "\n")
+            for (i, p) in parts.enumerated() {
+                if i > 0 { line += 1; col = 0 }
+                if r.inverse, p.count == 1, parts.count == 1 { found = (line, col) }
+                col += (p as NSString).length
+            }
+        }
+        if let found { return found }
+        return termCursor.map { ($0.line, $0.col) }
+    }
+
+    /// Dòng viền của ô nhập ("╭────╮", "────────").
+    private static func isBorder(_ l: String) -> Bool {
+        let t = l.trimmingCharacters(in: .whitespaces)
+        return t.contains("─") && t.allSatisfy { "─━╭╮╰╯┌┐└┘".contains($0) }
     }
 
     private func sendToCLI(_ text: String) {

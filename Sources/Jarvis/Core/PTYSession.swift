@@ -6,6 +6,7 @@ final class PTYSession {
     enum Event {
         case screen(String)   // toàn bộ nội dung đã làm sạch
         case styled(String)   // như screen nhưng có mã màu SGR
+        case cursor(line: Int, col: Int, visible: Bool)   // con trỏ: dòng trong `styled`, cột UTF-16
         case speak(String)    // phần mới nên đọc
         case exit
     }
@@ -25,6 +26,10 @@ final class PTYSession {
             case Int(JV_EV_SCREEN): ev = .screen(s)
             case Int(JV_EV_SPEAK): ev = .speak(s)
             case Int(JV_EV_STYLED): ev = .styled(s)
+            case Int(JV_EV_CURSOR):
+                let p = s.split(separator: " ").compactMap { Int($0) }
+                guard p.count == 3 else { return }
+                ev = .cursor(line: p[0], col: p[1], visible: p[2] != 0)
             default: ev = .exit
             }
             DispatchQueue.main.async { me.onEvent(ev) }
