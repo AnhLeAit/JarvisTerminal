@@ -113,6 +113,16 @@ final class SpeechListener {
                     .compactMap { $0 }.joined(separator: " · "))
         configObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             guard let self, self.running else { return }
+            // macOS báo "đổi cấu hình" cả ngay sau khi chính engine vừa chạy (đặt micro, bật tap). Dựng lại mỗi lần
+            // như vậy tạo vòng lặp tắt / bật mic liên tục (đèn báo micro nhấp nháy). Chỉ dựng lại khi micro hoặc
+            // định dạng thật sự đổi; nếu không, engine dừng thì chạy tiếp, còn chạy thì bỏ qua.
+            let now = AudioDevices.resolve(uid: self.preferredMicUID)
+            let fmt = self.engine.inputNode.outputFormat(forBus: 0)
+            let same = now?.uid == device?.uid && fmt.sampleRate == format.sampleRate && fmt.channelCount == format.channelCount
+            if same {
+                if !self.engine.isRunning { try? self.engine.start() }
+                return
+            }
             self.stop()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.start() }
         }
@@ -141,8 +151,11 @@ final class SpeechListener {
         beginRecognition()
         watchdog?.invalidate()
         watchdog = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            guard let self, self.running, self.stalled else { return }
-            self.reset()        // có tiếng nói mà không có kết quả nào: bộ nhận dạng treo
+            guard let self, self.running, !self.capturing, self.stalled else { return }
+            // Có tiếng (cả tiếng ồn nền) mà bộ nhận dạng không trả gì: chỉ mở lại phiên nhận dạng.
+            // Không dựng lại audio engine: tắt / bật mic làm đèn báo micro của macOS nhấp nháy, và mic vẫn đang chạy tốt
+            // (có tiếng thu được nghĩa là tap vẫn nhận âm thanh).
+            self.beginRecognition()
         }
     }
 
@@ -446,3 +459,4 @@ final class SpeechListener {
         }
     }
 }
+
