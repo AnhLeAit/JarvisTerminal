@@ -1209,7 +1209,13 @@ final class Brain {
         if short, any(Self.louderWords) { perform("louder"); return }
         if short, any(Self.quieterWords) { perform("quieter"); return }
         if short, any(["doc het", "doc toan bo", "doc day du", "doc tat ca", "doc ca cau", "read all", "read everything", "read the whole", "read it all", "full answer"]) { perform("read-all"); return }
-        if short, any(Self.doneWords + ["stop", "dung", "im lang", "be quiet", "silence", "shut up"]) { perform("stop"); return }
+        if short, Self.doItWords.contains(where: { " \(n) ".contains(" \($0) ") }) { perform("do-it"); return }
+        if short, any(Self.doneWords + ["stop", "dung", "im lang", "be quiet", "silence", "shut up"]) {
+            perform("stop")
+            // "Stop / dừng" (không phải "OK rồi") lúc trợ lý đang chạy: gửi Esc để nó dừng làm việc.
+            if !any(Self.doneWords) { perform("interrupt") }
+            return
+        }
         if short, any(["tieng viet", "vietnamese"]) { perform("lang:vi"); return }
         if short, any(["tieng anh", "english"]) { perform("lang:en"); return }
         if short, any(["doc lai", "nhac lai", "repeat", "read again", "say again"]) { perform("repeat"); return }
@@ -1530,6 +1536,11 @@ final class Brain {
         }
         switch id {
         case "stop": cancelReply(); speaker.stop()
+        case "interrupt":
+            guard session != nil, cliBusy else { return false }
+            key([27]); typed = 0; cancelReply()
+            acknowledge(tr("Đã dừng \(agent.title).", "Stopped \(agent.title)."))
+        case "do-it": followSuggestion()
         case "front": bringToFront(); acknowledge(tr("Tôi đây, xếp cần gì?", "I'm here, sir."))
         case "fullscreen":
             setFullScreen(true); acknowledge(tr("Vâng, đã phóng to toàn màn hình.", "Going full screen."))
@@ -1586,6 +1597,44 @@ final class Brain {
         return true
     }
 
+    // MARK: Làm theo gợi ý
+    /// Cách nói "làm đi" (đã `fold`, khớp nguyên từ).
+    static let doItWords = ["lam di", "cu lam di", "lam theo goi y", "lam theo di", "lam nhu goi y", "do it", "go for it", "go ahead", "follow the suggestion", "take the suggestion"]
+
+    /// Gợi ý trợ lý đang hiện trong ô nhập (chữ mờ sau con trỏ, nhấn Tab để nhận). nil nếu không có.
+    private func suggestionText() -> String? {
+        guard !styledRuns.isEmpty else { return nil }
+        let lines = styledRuns.map(\.text).joined().components(separatedBy: "\n")
+        guard let cur = cursorPosition(lines), cur.line < lines.count else { return nil }
+        let ns = lines[cur.line] as NSString
+        guard cur.col < ns.length else { return nil }
+        let border = CharacterSet(charactersIn: "│┃╮╯┐┘").union(.whitespaces)
+        let s = ns.substring(from: cur.col).trimmingCharacters(in: border)
+        return s.contains(where: { $0.isLetter || $0.isNumber }) ? s : nil
+    }
+
+    /// "Làm đi": Tab nhận gợi ý, rồi Enter để chạy; đọc lại gợi ý vừa làm theo.
+    private func followSuggestion() {
+        guard session != nil else { return }
+        guard let s = suggestionText() else {
+            acknowledge(tr("\(agent.title) chưa có gợi ý nào.", "\(agent.title) has no suggestion right now."))
+            return
+        }
+        key([9])
+        flash("⇥", wide: false)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard let self, self.session != nil else { return }
+            self.key([13])
+            self.typed = 0
+            self.armReply("")
+        }
+        let shown = s.count > 200 ? String(s.prefix(200)) + "…" : s
+        let line = tr("Đã làm theo gợi ý của \(agent.title): \(shown)", "Followed \(agent.title)'s suggestion: \(shown)")
+        messages.append(Message(role: .system, text: line))
+        acknowledge(line)
+    }
+
     // MARK: Cá nhân hoá lệnh
     /// Danh sách lệnh có thể dạy cách gọi riêng.
     var trainableCommands: [VoiceCommand] {
@@ -1607,7 +1656,8 @@ final class Brain {
             VoiceCommand(id: "digit:1", vi: "số 1 / một", en: "number 1 / one", what: "Gõ 1 (chọn mục trong menu; nói được 1…9)", whatEn: "Type 1 (pick a menu item; 1…9 work)"),
             VoiceCommand(id: "digit:2", vi: "số 2 / hai", en: "number 2 / two", what: "Gõ 2", whatEn: "Type 2"),
             VoiceCommand(id: "digit:3", vi: "số 3 / ba", en: "number 3 / three", what: "Gõ 3", whatEn: "Type 3"),
-            VoiceCommand(id: "stop", vi: "dừng / im lặng", en: "stop / silence", what: "Dừng đọc", whatEn: "Stop reading"),
+            VoiceCommand(id: "stop", vi: "dừng / im lặng", en: "stop / silence", what: "Dừng đọc; nếu trợ lý đang làm việc thì gửi Esc để nó dừng", whatEn: "Stop reading; if the agent is working, send Esc to stop it"),
+            VoiceCommand(id: "do-it", vi: "làm đi / cứ làm đi / làm theo gợi ý", en: "do it / go ahead", what: "Nhấn Tab rồi Enter để làm theo gợi ý của trợ lý, và đọc lại gợi ý đó", whatEn: "Press Tab then Enter to follow the agent's suggestion, and read it back"),
             VoiceCommand(id: "status", vi: "đọc tình trạng / trạng thái / tình hình / mấy dòng cuối / sao rồi / xong chưa", en: "how is it going / status", what: "Đọc 5 dòng cuối của terminal", whatEn: "Read the last 5 terminal lines"),
             VoiceCommand(id: "read-all", vi: "đọc hết / đọc toàn bộ", en: "read all / read everything", what: "Đọc toàn bộ câu trả lời gần nhất (không chỉ 5 dòng cuối)", whatEn: "Read the whole last answer (not just the last 5 lines)"),
             VoiceCommand(id: "faster", vi: "đọc nhanh lên", en: "faster", what: "Tăng tốc độ đọc", whatEn: "Speak faster"),
