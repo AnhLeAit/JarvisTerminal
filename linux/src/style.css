@@ -186,3 +186,77 @@ popover.settings-pop preferencesgroup > box > box > .boxed-list,
 popover.settings-pop list.boxed-list {
   background-color: alpha(currentColor, 0.06);
 }
+
+/* Ô icon màu của cửa sổ Cài đặt (như IconTile của bản macOS / System Settings). */
+.tile {
+  border-radius: 7px;
+  color: white;
+  box-shadow: inset 0 1px alpha(white, 0.25);
+}
+.tile-small { border-radius: 6px; }
+.tile-gray   { background-image: linear-gradient(180deg, #a1a1a6, #7c7c82); }
+.tile-blue   { background-image: linear-gradient(180deg, #3d9bff, #0a6cff); }
+.tile-pink   { background-image: linear-gradient(180deg, #ff5f8a, #ff2d55); }
+.tile-orange { background-image: linear-gradient(180deg, #ffb340, #ff8c00); }
+.tile-purple { background-image: linear-gradient(180deg, #c77dff, #a64dff); }
+.tile-teal   { background-image: linear-gradient(180deg, #5ad6e6, #2ab3c9); }
+.tile-indigo { background-image: linear-gradient(180deg, #7d7aff, #5856d6); }
+.tile-cyan   { background-image: linear-gradient(180deg, #6ad8ff, #32ade6); }
+.tile-green  { background-image: linear-gradient(180deg, #4cd964, #28b446); }
+.tile-red    { background-image: linear-gradient(180deg, #ff6961, #ff3b30); }
+.tile-yellow { background-image: linear-gradient(180deg, #ffd84d, #ffbf00); }
+
+button.link-btn { color: @accent_color; }
+
+/* Cửa sổ Giới thiệu: hình minh hoạ “rảnh tay” (như HandsFreeIllustration của bản macOS). */
+.hf-bg {
+  border-radius: 14px;
+  padding: 0 12px;
+  background-image:
+    radial-gradient(circle at 50% 50%, alpha(white, 0.18), transparent 160px),
+    radial-gradient(circle at 8% 15%, alpha(white, 0.5) 1.5px, transparent 2.5px),
+    radial-gradient(circle at 30% 85%, alpha(white, 0.5) 1px, transparent 2px),
+    radial-gradient(circle at 45% 12%, alpha(white, 0.5) 1px, transparent 2px),
+    radial-gradient(circle at 62% 90%, alpha(white, 0.5) 1.5px, transparent 2.5px),
+    radial-gradient(circle at 78% 10%, alpha(white, 0.5) 1px, transparent 2px),
+    radial-gradient(circle at 95% 80%, alpha(white, 0.5) 1.5px, transparent 2.5px),
+    linear-gradient(135deg, rgb(13, 89, 128), rgb(56, 41, 158), rgb(31, 82, 199));
+}
+.hf-use {
+  border-radius: 13px;
+  background-color: alpha(white, 0.16);
+  box-shadow: inset 0 0 0 1px alpha(white, 0.3);
+  color: white;
+}
+.hf-use-label { color: alpha(white, 0.95); font-size: 10.5px; font-weight: 600; }
+.hf-white { color: white; }
+.hf-dim { color: alpha(white, 0.7); }
+.hf-say {
+  color: rgb(38, 38, 89);
+  background-color: alpha(white, 0.92);
+  border-radius: 999px;
+  padding: 4px 8px;
+  font-size: 10px;
+  font-weight: 600;
+}
+.hf-orb {
+  border-radius: 28px;
+  background-image: radial-gradient(circle at 35% 30%, white, rgb(140, 217, 255) 45%, rgb(89, 102, 242));
+  box-shadow: 0 0 10px alpha(cyan, 0.6), 0 0 22px alpha(cyan, 0.35), inset 0 0 0 1px alpha(white, 0.6);
+}
+.hf-wave { color: rgb(51, 51, 140); }
+.hf-free { color: alpha(white, 0.9); font-size: 10px; font-weight: 700; }
+.hf-term {
+  padding: 8px;
+  border-radius: 9px;
+  background-color: alpha(black, 0.72);
+  box-shadow: inset 0 0 0 1px alpha(white, 0.18);
+}
+.hf-dot { border-radius: 3px; }
+.hf-dot-r { background-color: alpha(#ff5f57, 0.85); }
+.hf-dot-y { background-color: alpha(#febc2e, 0.85); }
+.hf-dot-g { background-color: alpha(#28c840, 0.85); }
+.hf-t { font-family: monospace; font-size: 8px; font-weight: 500; padding: 1.5px 0; }
+.hf-t-cmd { color: alpha(white, 0.85); }
+.hf-t-ask { color: rgb(140, 217, 255); }
+.hf-t-ok { color: rgb(128, 242, 153); }

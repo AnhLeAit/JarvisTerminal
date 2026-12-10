@@ -159,20 +159,15 @@
                     <ToggleButton x:Name="ViButton" Content="VI" Width="44" Height="30" CornerRadius="7" Click="Lang_Click" Tag="vi" BorderThickness="0" />
                     <ToggleButton x:Name="EnButton" Content="EN" Width="44" Height="30" CornerRadius="7" Click="Lang_Click" Tag="en" BorderThickness="0" />
                 </StackPanel>
-                <Button x:Name="CoffeeButton" Grid.Column="7" Style="{StaticResource GlassButton}" Padding="14,0">
+                <!-- Bấm: thẻ mời cà phê dạng TeachingTip có mũi tên chỉ vào nút (như popover của bản macOS). -->
+                <Button x:Name="CoffeeButton" Grid.Column="7" Style="{StaticResource GlassButton}" Padding="14,0" Click="CoffeeButton_Click">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <local:IconView Icon="coffee" Size="16" />
                         <TextBlock Text="Coffee" VerticalAlignment="Center" FontWeight="Medium" />
                     </StackPanel>
-                    <Button.Flyout>
-                        <Flyout x:Name="CoffeeFlyout" Placement="Top" />
-                    </Button.Flyout>
                 </Button>
+                <!-- Bấm: bảng cài đặt nhanh. Ctrl+, (như ⌘, trên bản macOS) mở cửa sổ Cài đặt đầy đủ, gắn trong MainWindow.xaml.cs. -->
                 <Button x:Name="SettingsButton" Grid.Column="8" Style="{StaticResource GlassButton}" Click="SettingsButton_Click">
-                    <Button.KeyboardAccelerators>
-                        <!-- Ctrl+, mở cài đặt (như ⌘, trên bản macOS). -->
-                        <KeyboardAccelerator Modifiers="Control" Key="188" />
-                    </Button.KeyboardAccelerators>
                     <local:IconView Icon="gear" Size="17" />
                 </Button>
             </Grid>

@@ -8,9 +8,9 @@ namespace JarvisTerminal;
 /// <summary>Cài đặt, sửa lệnh mở trợ lý, thẻ mời cà phê.</summary>
 internal static class Dialogs
 {
-    const string Email = "anhle.ait@gmail.com";
+    internal const string Email = "anhle.ait@gmail.com";
     const string Phone = "0838059792";
-    const string Name = "LÊ NGỌC ANH";
+    internal const string Name = "LÊ NGỌC ANH";
     const string WiseUrl = "https://wise.com/pay/me/ngocl293";
 
     static void Copy(string text)
@@ -33,7 +33,8 @@ internal static class Dialogs
     public static UIElement Coffee(MainWindow w)
     {
         string done = w.Tr("Đã sao chép ✓", "Copied ✓");
-        var root = new StackPanel { Width = 340, Spacing = 12 };
+        // 340 như CoffeeView của bản macOS, trừ lề trong của TeachingTip (12 mỗi bên).
+        var root = new StackPanel { Width = 316, Spacing = 12 };
         root.Children.Add(new TextBlock { Text = "☕ " + w.Tr("Mời mình ly cà phê", "Buy me a coffee"), Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
         root.Children.Add(new TextBlock
         {
@@ -96,6 +97,23 @@ internal static class Dialogs
         mailRow.Children.Add(send);
         root.Children.Add(mailRow);
         return root;
+    }
+
+    /// <summary>Thẻ mời cà phê: TeachingTip có mũi tên chỉ vào nút Coffee, như popover của bản macOS.</summary>
+    public static void ShowCoffee(MainWindow w)
+    {
+        var tip = new TeachingTip
+        {
+            Target = w.CoffeeButton,
+            PreferredPlacement = TeachingTipPlacementMode.Top,
+            PlacementMargin = new Thickness(6),
+            IsLightDismissEnabled = true,
+            Content = new ScrollViewer { Content = Coffee(w), MaxHeight = 600, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+        };
+        tip.Resources["TeachingTipMaxWidth"] = 364.0;
+        tip.Closed += (_, _) => w.Root.Children.Remove(tip);
+        w.Root.Children.Add(tip);
+        tip.IsOpen = true;
     }
 
     static FrameworkElement Row(string title, string icon, UIElement control, string? subtitle = null)
@@ -206,6 +224,14 @@ internal static class Dialogs
         list.Children.Add(Caption(w.Tr("Bọc kiro-cli / claude trong một terminal điều khiển bằng lời: gõ hoặc nói lệnh, nghe đọc kết quả.",
                                        "Wraps kiro-cli / claude in a terminal you drive with words: type or say commands, hear the results.")));
 
+        var more = new HyperlinkButton { Content = w.Tr("Xem thêm…", "More…"), Padding = new Thickness(0, 2, 0, 2) };
+        more.Click += (_, _) => { dlg.IsOpen = false; AboutWindow.Show(w); };
+        list.Children.Add(more);
+        // Mở cửa sổ cài đặt đầy đủ (như “Tất cả cài đặt…” của bản macOS).
+        var all = new HyperlinkButton { Content = w.Tr("Tất cả cài đặt…", "All Settings…"), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
+        all.Click += (_, _) => { dlg.IsOpen = false; SettingsWindow.Show(w); };
+        list.Children.Add(all);
+
         list.Width = 372;
         dlg.Content = new ScrollViewer { Content = list, MaxHeight = 500, Padding = new Thickness(0, 0, 12, 0) };
         dlg.Closed += (_, _) => w.Root.Children.Remove(dlg);
@@ -215,7 +241,9 @@ internal static class Dialogs
     }
 
     /// <summary>Thêm (agent = null) hoặc sửa một lệnh mở trợ lý AI.</summary>
-    public static async Task EditAgent(MainWindow w, AgentView? agent)
+    /// <param name="root">XamlRoot của cửa sổ hiện hộp thoại (mặc định: cửa sổ chính).</param>
+    /// <param name="after">Gọi sau khi lưu hoặc xoá (vd dựng lại cửa sổ Cài đặt).</param>
+    public static async Task EditAgent(MainWindow w, AgentView? agent, XamlRoot? root = null, Action? after = null)
     {
         var title = new TextBox { Header = w.Tr("Tên", "Name"), PlaceholderText = "Claude", Text = agent?.Title ?? "" };
         var voice = new TextBox { Header = w.Tr("Câu gọi (gợi ý)", "Phrase (hint)"), PlaceholderText = "Open Claude", Text = agent?.Voice ?? "" };
@@ -228,7 +256,7 @@ internal static class Dialogs
                                         "Type the phrase in the command box or pick it from the ★ menu to run this command in the terminal.")));
         var dlg = new ContentDialog
         {
-            XamlRoot = w.Content.XamlRoot,
+            XamlRoot = root ?? w.Content.XamlRoot,
             Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
             Title = w.Tr("Lệnh mở trợ lý AI", "AI assistant launcher"),
             Content = panel,
@@ -246,5 +274,6 @@ internal static class Dialogs
         else if (r == ContentDialogResult.Secondary && agent != null) Native.jb_delete_agent(w.E, agent.Id);
         else return;
         w.Refresh();
+        after?.Invoke();
     }
 }

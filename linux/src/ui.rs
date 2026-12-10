@@ -455,11 +455,10 @@ impl Ui {
         // Menu ứng dụng / phím tắt: Ctrl+, (⌘, khi chạy trên Mac) mở cài đặt như bản macOS.
         if let Some(app) = ui.window.application() {
             let pref = gio::SimpleAction::new("preferences", None);
-            let (w, sb) = (Rc::downgrade(&ui), settings_btn.clone());
+            let w = Rc::downgrade(&ui);
             pref.connect_activate(move |_, _| {
                 if let Some(ui) = w.upgrade() {
-                    ui.window.present();
-                    dialogs::show_settings(&ui, &sb);
+                    crate::settings_window::show(&ui, crate::settings_window::Pane::General);
                 }
             });
             app.add_action(&pref);
@@ -538,6 +537,22 @@ impl Ui {
                     if let Some(ui) = w.upgrade() {
                         if c == "@settings" {
                             dialogs::show_settings(&ui, &sb);
+                            return;
+                        }
+                        if c == "@coffee" {
+                            ui.coffee_btn.popup();
+                            return;
+                        }
+                        if c == "@about" {
+                            dialogs::show_about(&ui);
+                            return;
+                        }
+                        if c == "@settings-about" {
+                            crate::settings_window::show(&ui, crate::settings_window::Pane::About);
+                            return;
+                        }
+                        if c == "@settings-window" {
+                            crate::settings_window::show(&ui, crate::settings_window::Pane::General);
                             return;
                         }
                         ui.engine.borrow_mut().submit(&c);
@@ -676,6 +691,7 @@ impl Ui {
         if prev_lang.as_deref() != Some(s.settings.lang.as_str()) {
             self.vi_btn.notify("active");
             dialogs::build_coffee(self, &self.coffee_btn);
+            crate::settings_window::refresh_if_open();
         }
 
         // Theme

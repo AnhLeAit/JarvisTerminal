@@ -26,7 +26,7 @@ public sealed partial class MainWindow : Window
     List<(FlashView f, double born)> _flashes = new();
     bool _updating;
     int _lastFocusTick = -1;
-    string _helpSig = "", _theme = "", _lang = "";
+    string _helpSig = "", _theme = "";
 
     internal IntPtr E => Engine.Handle;
     internal IntPtr Hwnd => WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -88,8 +88,15 @@ public sealed partial class MainWindow : Window
         Native.jb_set_system_dark(E, SystemDark() ? 1 : 0);
         _uiSettings.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() => { Native.jb_set_system_dark(E, SystemDark() ? 1 : 0); Refresh(); });
 
+        // Ctrl+, mở cửa sổ Cài đặt đầy đủ (như ⌘, trên bản macOS).
+        var prefs = new KeyboardAccelerator { Modifiers = Windows.System.VirtualKeyModifiers.Control, Key = (Windows.System.VirtualKey)188 };
+        prefs.Invoked += (_, e) => { e.Handled = true; SettingsWindow.Show(this); };
+        Root.KeyboardAccelerators.Add(prefs);
+
         Closed += (_, _) =>
         {
+            SettingsWindow.CloseIfOpen();
+            AboutWindow.CloseIfOpen();
             _timer?.Stop();
             Speech.Stop();
             Native.jb_close_session(E);
@@ -206,11 +213,6 @@ public sealed partial class MainWindow : Window
         ToolTipService.SetToolTip(AgentsButton, Tr("Trợ lý AI", "AI agents"));
         ToolTipService.SetToolTip(SettingsButton, Tr("Cài đặt", "Settings"));
         ToolTipService.SetToolTip(CoffeeButton, Tr("Mời mình ly cà phê", "Buy me a coffee"));
-        if (_lang != s.Settings.Lang)
-        {
-            _lang = s.Settings.Lang;
-            CoffeeFlyout.Content = Dialogs.Coffee(this);
-        }
 
         if (_theme != s.Settings.Theme)
         {
@@ -236,6 +238,7 @@ public sealed partial class MainWindow : Window
         Badges.Invalidate();
 
         RebuildHelp(s);
+        SettingsWindow.RefreshIfOpen();
         _updating = false;
         if (s.FocusTick != _lastFocusTick)
         {
@@ -313,6 +316,8 @@ public sealed partial class MainWindow : Window
     }
 
     void SettingsButton_Click(object sender, RoutedEventArgs e) => _ = Dialogs.ShowSettings(this);
+
+    void CoffeeButton_Click(object sender, RoutedEventArgs e) => Dialogs.ShowCoffee(this);
 
     void AgentsMenu_Opening(object sender, object e)
     {

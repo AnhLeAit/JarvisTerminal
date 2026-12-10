@@ -6,11 +6,11 @@ use gtk::{gdk, gio, glib};
 use jarvis_backend::engine::AgentView;
 use std::rc::Rc;
 
-const EMAIL: &str = "anhle.ait@gmail.com";
+pub(crate) const EMAIL: &str = "anhle.ait@gmail.com";
 const PHONE: &str = "0838059792";
-const NAME: &str = "LÊ NGỌC ANH";
+pub(crate) const NAME: &str = "LÊ NGỌC ANH";
 const WISE_URL: &str = "https://wise.com/pay/me/ngocl293";
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn texture(bytes: &'static [u8]) -> Option<gdk::Texture> {
     gdk::Texture::from_bytes(&glib::Bytes::from_static(bytes)).ok()
@@ -24,6 +24,17 @@ fn open_uri(ui: &Ui, uri: &str) {
     gtk::UriLauncher::new(uri).launch(Some(&ui.window), None::<&gio::Cancellable>, |_| {});
 }
 
+/// Ảnh QR rộng đúng `width` px. GtkPicture tự báo kích thước thật của ảnh (744 px) làm bảng phình to,
+/// nên bọc trong AdwClamp và cho phép thu nhỏ.
+fn qr(t: &gdk::Texture, width: i32) -> gtk::Widget {
+    let pic = gtk::Picture::for_paintable(t);
+    pic.set_can_shrink(true);
+    pic.set_content_fit(gtk::ContentFit::Contain);
+    pic.set_size_request(width, width * t.height() / t.width().max(1));
+    pic.add_css_class("qr");
+    adw::Clamp::builder().maximum_size(width).tightening_threshold(width).child(&pic).halign(gtk::Align::Center).build().upcast()
+}
+
 /// Nút “☕ Coffee” và thẻ mời cà phê (MoMo / VietQR hoặc Wise), dựng lại khi đổi ngôn ngữ.
 pub fn build_coffee(ui: &Rc<Ui>, btn: &gtk::MenuButton) {
     let label = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -32,7 +43,8 @@ pub fn build_coffee(ui: &Rc<Ui>, btn: &gtk::MenuButton) {
     btn.set_child(Some(&label));
     btn.set_tooltip_text(Some(&ui.tr("Mời mình ly cà phê", "Buy me a coffee")));
 
-    let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).width_request(340).margin_top(8).margin_bottom(8).margin_start(8).margin_end(8).build();
+    // Rộng 340 như CoffeeView của bản macOS (308 + lề 16 mỗi bên).
+    let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).width_request(308).margin_top(16).margin_bottom(16).margin_start(16).margin_end(16).build();
     outer.append(&gtk::Label::builder().label(format!("☕ {}", ui.tr("Mời mình ly cà phê", "Buy me a coffee"))).xalign(0.0).css_classes(["heading"]).build());
     outer.append(
         &gtk::Label::builder()
@@ -53,13 +65,9 @@ pub fn build_coffee(ui: &Rc<Ui>, btn: &gtk::MenuButton) {
     // MoMo / VietQR
     let momo = gtk::Box::new(gtk::Orientation::Vertical, 10);
     if let Some(t) = texture(include_bytes!("../../Resources/MomoQR.png")) {
-        let pic = gtk::Picture::for_paintable(&t);
-        pic.set_size_request(230, 243);
-        pic.set_halign(gtk::Align::Center);
-        pic.add_css_class("qr");
-        momo.append(&pic);
+        momo.append(&qr(&t, 230));
     }
-    momo.append(&gtk::Label::builder().label(ui.tr("Quét bằng MoMo hoặc app ngân hàng (VietQR)", "Scan with MoMo or any banking app (VietQR)")).css_classes(["caption", "dim-label"]).build());
+    momo.append(&gtk::Label::builder().label(ui.tr("Quét bằng MoMo hoặc app ngân hàng (VietQR)", "Scan with MoMo or any banking app (VietQR)")).wrap(true).justify(gtk::Justification::Center).css_classes(["caption", "dim-label"]).build());
     let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).css_classes(["card", "pad"]).build();
     card.append(&gtk::Label::builder().label("MoMo").xalign(0.0).css_classes(["caption", "dim-label"]).build());
     card.append(&gtk::Label::builder().label(PHONE).xalign(0.0).selectable(true).css_classes(["title-2", "monospace"]).build());
@@ -78,13 +86,9 @@ pub fn build_coffee(ui: &Rc<Ui>, btn: &gtk::MenuButton) {
     // Wise
     let wise = gtk::Box::new(gtk::Orientation::Vertical, 10);
     if let Some(t) = texture(include_bytes!("../../Resources/WiseQR.png")) {
-        let pic = gtk::Picture::for_paintable(&t);
-        pic.set_size_request(200, 263);
-        pic.set_halign(gtk::Align::Center);
-        pic.add_css_class("qr");
-        wise.append(&pic);
+        wise.append(&qr(&t, 200));
     }
-    wise.append(&gtk::Label::builder().label(ui.tr("Quét bằng điện thoại, hoặc trả từ tài khoản Wise", "Scan with your phone, or pay from your Wise account")).css_classes(["caption", "dim-label"]).build());
+    wise.append(&gtk::Label::builder().label(ui.tr("Quét bằng điện thoại, hoặc trả từ tài khoản Wise", "Scan with your phone, or pay from your Wise account")).wrap(true).justify(gtk::Justification::Center).css_classes(["caption", "dim-label"]).build());
     let row = gtk::Box::builder().spacing(8).halign(gtk::Align::Center).build();
     let open = gtk::Button::with_label(&ui.tr("Mở Wise", "Open Wise"));
     open.add_css_class("suggested-action");
@@ -126,8 +130,8 @@ pub fn build_coffee(ui: &Rc<Ui>, btn: &gtk::MenuButton) {
     row.append(&send);
     outer.append(&row);
 
-    let pop = gtk::Popover::builder().child(&outer).build();
-    pop.set_position(gtk::PositionType::Top);
+    // Mũi tên chỉ vào nút Coffee, nền đặc giống bảng cài đặt ⚙.
+    let pop = gtk::Popover::builder().child(&outer).has_arrow(true).position(gtk::PositionType::Top).css_classes(["settings-pop"]).build();
     btn.set_popover(Some(&pop));
 }
 
@@ -272,6 +276,16 @@ pub fn show_settings(ui: &Rc<Ui>, anchor: &impl IsA<gtk::Widget>) {
     folder.add(&frow);
     page.append(&folder);
 
+    // Mở cửa sổ cài đặt đầy đủ (như “Tất cả cài đặt…” của bản macOS).
+    let all = gtk::Button::builder().label(ui.tr("Tất cả cài đặt…", "All Settings…")).css_classes(["flat", "link-btn"]).halign(gtk::Align::Center).build();
+    let (w, d) = (Rc::downgrade(ui), dlg.clone());
+    all.connect_clicked(move |_| {
+        if let Some(ui) = w.upgrade() {
+            d.popdown();
+            crate::settings_window::show(&ui, crate::settings_window::Pane::General);
+        }
+    });
+
     // Giới thiệu
     let about = adw::PreferencesGroup::new();
     let arow = adw::ActionRow::builder().title(ui.tr("Giới thiệu JarvisTerminal", "About JarvisTerminal")).subtitle(VERSION).activatable(true).build();
@@ -286,6 +300,7 @@ pub fn show_settings(ui: &Rc<Ui>, anchor: &impl IsA<gtk::Widget>) {
     });
     about.add(&arow);
     page.append(&about);
+    page.append(&all);
 
     dlg.set_parent(anchor);
     // Giữ bảng trong cửa sổ: dời sang trái nếu nút nằm sát mép phải (mũi tên vẫn chỉ vào nút).
@@ -306,18 +321,7 @@ pub fn show_settings(ui: &Rc<Ui>, anchor: &impl IsA<gtk::Widget>) {
 }
 
 pub fn show_about(ui: &Rc<Ui>) {
-    let a = adw::AboutDialog::builder()
-        .application_name("JarvisTerminal")
-        .application_icon("dev.jarvis.JarvisTerminal")
-        .version(VERSION)
-        .developer_name(NAME)
-        .support_url(format!("mailto:{EMAIL}"))
-        .comments(ui.tr(
-            "Bọc kiro-cli / claude trong một terminal điều khiển bằng lời: gõ hoặc nói lệnh, nghe đọc kết quả.",
-            "Wraps kiro-cli / claude in a terminal you drive with words: type or say commands, hear the results.",
-        ))
-        .build();
-    a.present(Some(&ui.window));
+    crate::about::show(ui);
 }
 
 /// Thêm (agent = None) hoặc sửa một lệnh mở trợ lý AI.

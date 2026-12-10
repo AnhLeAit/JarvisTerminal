@@ -45,6 +45,7 @@ internal static class Native
 
     [DllImport("user32.dll")] public static extern bool MessageBeep(uint type);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
 
     /// <summary>Lấy chuỗi JSON do Rust cấp rồi trả bộ nhớ lại cho Rust.</summary>
     public static string TakeString(IntPtr p)

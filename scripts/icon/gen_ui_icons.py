@@ -117,6 +117,38 @@ def waves(n):
 
 
 ICONS = {
+    # Cho cửa sổ Cài đặt (power, arrow.down.circle.fill, star.fill, rectangle.on.rectangle, keyboard.fill,
+    # checkmark.circle.fill, gearshape.2.fill, speaker.fill, hand.raised)
+    "power": band(12, 13, 8, 2.2, -50, 230) + " " + rrect(10.9, 2, 2.2, 10, 1.1),
+    "download": ring(12, 12, 9.6, 1.9) + " " + rrect(11.05, 6.4, 1.9, 8.4, 0.95) + " " + capsule(8.2, 12.2, 12, 16, 1.9) + " " + capsule(15.8, 12.2, 12, 16, 1.9),
+    "star": poly([(12 + (9.8 if i % 2 == 0 else 4.2) * math.cos(math.radians(-90 + i * 36)), 12.6 + (9.8 if i % 2 == 0 else 4.2) * math.sin(math.radians(-90 + i * 36))) for i in range(10)]),
+    "layers": frame(6.6, 2.6, 15, 12, 2.4, 1.8) + " " + frame(2.4, 8.2, 15, 12, 2.4, 1.8),
+    "keyboard": frame(1.6, 5.4, 20.8, 13.2, 2.6, 1.8) + " " + " ".join(rrect(4.6 + i * 3.2, 8.4, 2, 2, 0.5) for i in range(5)) + " " + " ".join(rrect(4.6 + i * 3.2, 11.4, 2, 2, 0.5) for i in range(5)) + " " + rrect(7.6, 14.4, 8.8, 1.8, 0.9),
+    "check-circle": circle(12, 12, 10) + " " + poly([(6.6, 12.2), (8.1, 10.7), (10.6, 13.2), (15.9, 7.9), (17.4, 9.4), (10.6, 16.2)], hole=True),
+    "gears": gear(9.2, 9.2, 7.6, 5.7, 8, 2.4) + " " + gear(17.6, 17.6, 5, 3.8, 7, 1.6),
+    "speaker": speaker(),
+    # Cho màn hình Giới thiệu (frying.pan.fill, figure.and.child.holdinghands, steeringwheel, waveform,
+    # chevron.compact.right, lock.shield, arrow.down.circle, doc.on.doc, envelope, checkmark)
+    "frying-pan": circle(9.2, 12, 7.4) + " " + rrect(15, 10.7, 7.6, 2.6, 1.3),
+    "family": " ".join([
+        circle(7, 3.9, 2.4), rrect(4.4, 7.2, 5.2, 8.2, 2.6), rrect(4.7, 13.6, 1.9, 8.4, 0.95), rrect(7.4, 13.6, 1.9, 8.4, 0.95),
+        circle(17.2, 9.8, 2), rrect(15.1, 12.6, 4.2, 5.4, 2.1), rrect(15.3, 16.6, 1.6, 5.4, 0.8), rrect(17.5, 16.6, 1.6, 5.4, 0.8),
+        capsule(9, 10, 15.6, 14.2, 1.6),
+    ]),
+    "steering-wheel": " ".join([
+        ring(12, 12, 10, 2.1), circle(12, 12.6, 2.8),
+        capsule(3, 10.6, 9.6, 12, 2.4), capsule(21, 10.6, 14.4, 12, 2.4), capsule(12, 15, 12, 20.6, 2.4),
+    ]),
+    "waveform": " ".join(rrect(2.6 + i * 4, 12 - h / 2, 2.2, h, 1.1) for i, h in enumerate([6, 13, 19, 11, 15])),
+    "chevron-right": capsule(9, 5, 15.4, 12, 2.6) + " " + capsule(15.4, 12, 9, 19, 2.6),
+    "lock-shield": " ".join([
+        poly([(12, 1.6), (20.6, 4.8), (20.6, 11.4), (19.6, 15.4), (16.4, 19.2), (12, 22.4), (7.6, 19.2), (4.4, 15.4), (3.4, 11.4), (3.4, 4.8)]),
+        poly([(12, 3.7), (18.7, 6.2), (18.7, 11.3), (17.9, 14.6), (15.2, 17.8), (12, 20.1), (8.8, 17.8), (6.1, 14.6), (5.3, 11.3), (5.3, 6.2)], hole=True),
+        rrect(8.6, 11, 6.8, 5.4, 1.2), band(12, 11, 2.1, 1.4, 180, 360),
+    ]),
+    "envelope": frame(2, 5, 20, 14, 2.4, 1.8) + " " + capsule(4.2, 7.6, 12, 13.2, 1.8) + " " + capsule(19.8, 7.6, 12, 13.2, 1.8),
+    "copy": frame(8, 7, 13.4, 15, 2.2, 1.8) + " " + rrect(3, 2, 11.4, 1.8, 0.9) + " " + rrect(3, 2, 1.8, 13.4, 0.9),
+    "checkmark": capsule(4.6, 12.6, 9.4, 17.4, 2.4) + " " + capsule(9.4, 17.4, 19.4, 6.6, 2.4),
     # Logo hệ điều hành cho nhãn "… Edition" (macOS dùng SF Symbol apple.logo).
     "os-windows": " ".join(rrect(x, y, 9.4, 9.4, 0.6) for x in (2.2, 12.4) for y in (2.2, 12.4)),
     "os-linux": " ".join([

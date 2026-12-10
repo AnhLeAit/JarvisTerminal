@@ -1,7 +1,9 @@
 //! JarvisTerminal cho Linux: giao diện native GTK4 + libadwaita, logic dùng chung ở `backend/` (Rust).
 
+mod about;
 mod dialogs;
 mod icons;
+mod settings_window;
 mod speech;
 mod terminal;
 mod ui;
