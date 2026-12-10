@@ -190,8 +190,8 @@ final class SpeechListener {
             let final = result?.isFinal ?? false
             let ns = error as NSError?
             let failed = error != nil
-            // 1110: không có tiếng nói; 301/216: bị huỷ / làm mới; đều bình thường.
-            let benign: Set<Int> = [1110, 301, 216, 203]
+            // 1110: không có tiếng nói; 301/216: bị huỷ / làm mới; 209: lỗi tạm của kAFAssistantErrorDomain; đều bình thường.
+            let benign: Set<Int> = [1110, 301, 216, 203, 209]
             let errText = (ns != nil && !benign.contains(ns!.code)) ? "\(ns!.localizedDescription) (\(ns!.code))" : nil
             DispatchQueue.main.async {
                 guard let self else { return }
