@@ -27,7 +27,6 @@ struct ContentView: View {
         .task { brain.focusTick += 1; if brain.phase == .off { brain.startListening() } }
         .sheet(isPresented: $brain.showSetup) { SetupView(brain: brain).interactiveDismissDisabled() }
         .onChange(of: brain.setupRequest) { showSettings = false }
-        .onChange(of: brain.settingsRequest) { showSettings = true }
     }
 
     /// Hàng đầu nhỏ gọn: quả cầu + trạng thái + sóng âm + phiên.
@@ -351,6 +350,7 @@ struct TerminalPanel: View {
 
 struct SettingsView: View {
     @Bindable var brain: Brain
+    @State private var showAdvanced = false
 
     private var voiceStatusText: String {
         switch brain.voiceStatus {
@@ -362,111 +362,207 @@ struct SettingsView: View {
         case .failed(let e): return brain.tr("Lỗi: \(e). Đang dùng giọng hệ thống.", "Error: \(e). Using system voice.")
         }
     }
+
     var body: some View {
-        Form {
-            // Thành phần offline: lỡ đóng màn hình cài đặt lần đầu thì tải lại ở đây.
-            Section(brain.tr("Thành phần offline", "Offline components")) {
-                componentRow(brain.tr("Nhận dạng tiếng Việt (PhoWhisper-medium, ~1 GB)", "Vietnamese recognition (PhoWhisper-medium, ~1 GB)"),
-                             ok: STTServer.installed, busy: { if case .installing = brain.sttStatus { return true } else { return false } }())
-                componentRow(brain.tr("Giọng đọc VieNeu (tuỳ chọn, ~1,5 GB)", "VieNeu voice (optional, ~1.5 GB)"),
-                             ok: VoiceServer.installed, busy: { if case .installing = brain.voiceStatus { return true } else { return false } }())
-                Button(STTServer.installed && VoiceServer.installed
-                       ? brain.tr("Mở màn hình cài đặt…", "Open setup screen…")
-                       : brain.tr("Tải và cài đặt…", "Download and install…")) { brain.openSetup() }
-            }
-            Picker(brain.tr("Ngôn ngữ", "Language"), selection: $brain.lang) {
-                ForEach(Lang.allCases) { l in Text(l.label).tag(l).selectionDisabled(!brain.offlineLangs.contains(l)) }
-            }
-            Section(brain.tr("Micro", "Microphone")) {
-                if let m = brain.micInUse {
-                    LabeledContent(brain.tr("Đang dùng", "In use")) {
-                        Label("\(m.name) · \(m.kindLabel(brain.lang == .vi))", systemImage: m.symbol)
-                            .lineLimit(1).truncationMode(.middle)
-                    }
-                } else {
-                    Text(brain.tr("Không tìm thấy micro", "No microphone found")).foregroundStyle(.orange)
+        VStack(spacing: 0) {
+            HStack {
+                Text(brain.tr("Cài đặt", "Settings")).font(.title3.weight(.semibold))
+                Spacer()
+                Button { AppInfo.showAbout() } label: {
+                    Image(systemName: "info.circle").font(.system(size: 15))
+                        .frame(width: 28, height: 28).contentShape(Circle())
                 }
-                Picker(brain.tr("Chọn micro", "Choose microphone"), selection: $brain.micUID) {
-                    Text(brain.tr("Tự động (theo macOS)", "Automatic (macOS default)")).tag("")
-                    ForEach(brain.micInputs) { d in
-                        Text("\(d.name) (\(d.kindLabel(brain.lang == .vi)))").tag(d.uid)
-                    }
-                }
-                if brain.micInUse?.kind == .bluetooth {
-                    Text(brain.tr("Micro Bluetooth: macOS sẽ hạ chất lượng âm thanh tai nghe khi micro mở. Muốn nghe hay hơn, chọn micro có sẵn của máy.",
-                                  "Bluetooth mic: macOS lowers headphone audio quality while the mic is on. For better sound, pick the built-in mic."))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .help(brain.tr("Giới thiệu JarvisTerminal \(AppInfo.version)", "About JarvisTerminal \(AppInfo.version)"))
             }
-            .onAppear { brain.refreshMics() }
-            Picker(brain.tr("Giao diện", "Theme"), selection: $brain.theme) {
+            .padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 8)
+
+            ScrollView {
+                VStack(spacing: 12) {
+                    generalCard
+                    voiceCard
+                    behaviorCard
+                    folderCard
+                    advancedCard
+                    Button(brain.tr("Tất cả cài đặt…", "All Settings…")) { SettingsWindow.show() }
+                        .buttonStyle(.link).padding(.top, 2)
+                }
+                .padding(.top, 2).padding(.bottom, 16)
+            }
+            .contentMargins(.horizontal, 16, for: .scrollContent)
+            .scrollIndicators(.hidden)
+        }
+        .frame(width: 360, height: 560)
+        .onAppear { brain.refreshMics() }
+    }
+
+    // MARK: - Cards
+
+    private var generalCard: some View {
+        card {
+            row(brain.tr("Ngôn ngữ", "Language"), "globe") {
+                Picker("", selection: $brain.lang) {
+                    ForEach(Lang.allCases) { l in Text(l.label).tag(l).selectionDisabled(!brain.offlineLangs.contains(l)) }
+                }
+                .labelsHidden().fixedSize()
+            }
+            row(brain.tr("Trợ lý mặc định", "Default agent"), "sparkles") {
+                Picker("", selection: $brain.agent) {
+                    ForEach(brain.agents) { Text($0.title).tag($0) }
+                }
+                .labelsHidden().fixedSize()
+            }
+            Picker("", selection: $brain.theme) {
                 Text(brain.tr("Theo hệ thống", "System")).tag(Brain.Theme.system)
                 Text(brain.tr("Tối", "Dark")).tag(Brain.Theme.dark)
                 Text(brain.tr("Sáng", "Light")).tag(Brain.Theme.light)
             }
-            .pickerStyle(.segmented)
-            Picker(brain.tr("Trợ lý mặc định", "Default agent"), selection: $brain.agent) {
-                ForEach(brain.agents) { Text($0.title).tag($0) }
-            }
-            Picker(brain.tr("Giọng đọc", "Voice engine"), selection: $brain.ttsEngine) {
-                Text(brain.tr("Hệ thống macOS", "macOS system")).tag(Speaker.Engine.system)
-                Text(brain.tr("VieNeu (cục bộ, tự nhiên)", "VieNeu (local, natural)")).tag(Speaker.Engine.local)
-            }
-            if brain.ttsEngine == .local {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(voiceStatusText).font(.caption).foregroundStyle(brain.voiceStatus == .ready ? .green : .secondary)
-                    switch brain.voiceStatus {
-                    case .notInstalled, .failed:
-                        Button(brain.tr("Tải giọng VieNeu (~1,5 GB)", "Download VieNeu voice (~1.5 GB)")) { brain.installVoice() }
-                        Text(brain.tr("Miễn phí, chạy offline trên máy. Cần internet một lần để tải.", "Free, runs offline on this Mac. Needs internet once to download."))
-                            .font(.caption2).foregroundStyle(.secondary)
-                    case .installing(let line):
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text(line).font(.system(size: 10, design: .monospaced)).lineLimit(1).truncationMode(.head)
-                        }
-                        Button(brain.tr("Huỷ", "Cancel")) { brain.cancelVoiceInstall() }
-                    default: EmptyView()
-                    }
-                    Picker(brain.tr("Giọng tiếng Việt", "Vietnamese voice"), selection: $brain.localVoice) {
-                        ForEach(VoiceServer.maleVoices, id: \.name) { v in Text("\(v.name)  (\(v.info))").tag(v.name) }
-                    }
-                    .onChange(of: brain.localVoice) { brain.testVoice() }
+            .pickerStyle(.segmented).labelsHidden()
+        }
+    }
+
+    private var voiceCard: some View {
+        card(brain.tr("Giọng nói", "Voice")) {
+            row(brain.tr("Micro", "Microphone"), brain.micInUse?.symbol ?? "mic.slash") {
+                Picker("", selection: $brain.micUID) {
+                    Text(brain.tr("Tự động (theo macOS)", "Automatic (macOS default)")).tag("")
+                    ForEach(brain.micInputs) { d in Text(d.name).tag(d.uid) }
                 }
+                .labelsHidden().frame(maxWidth: 170)
             }
-            Toggle(brain.tr("Giọng nam trầm ấm", "Warm deep male voice"), isOn: $brain.maleVoice)
-            Toggle(brain.tr("Ngắt lời bằng giọng nói", "Interrupt by voice"), isOn: $brain.bargeIn)
+            if brain.micInUse == nil {
+                Text(brain.tr("Không tìm thấy micro", "No microphone found")).font(.caption).foregroundStyle(.orange)
+            } else if brain.micInUse?.kind == .bluetooth {
+                Text(brain.tr("Micro Bluetooth làm giảm chất lượng âm thanh tai nghe. Nên chọn micro có sẵn của máy.",
+                              "Bluetooth mic lowers headphone audio quality. Prefer the built-in mic."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            row(brain.tr("Giọng đọc", "Voice engine"), "speaker.wave.2") {
+                Picker("", selection: $brain.ttsEngine) {
+                    Text(brain.tr("macOS", "macOS")).tag(Speaker.Engine.system)
+                    Text("VieNeu").tag(Speaker.Engine.local)
+                }
+                .labelsHidden().fixedSize()
+            }
+            if brain.ttsEngine == .local { localVoiceSection }
+            row(brain.tr("Tốc độ đọc", "Speech rate"), "gauge.with.dots.needle.50percent") {
+                Slider(value: $brain.rate, in: 0.35...0.65).frame(width: 130)
+                Button { brain.testVoice() } label: { Image(systemName: "play.circle.fill").font(.system(size: 18)) }
+                    .buttonStyle(.plain).help(brain.tr("Thử giọng đọc", "Test voice"))
+            }
+        }
+    }
+
+    @ViewBuilder private var localVoiceSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(voiceStatusText).font(.caption).foregroundStyle(brain.voiceStatus == .ready ? .green : .secondary)
+            switch brain.voiceStatus {
+            case .notInstalled, .failed:
+                Button(brain.tr("Tải giọng VieNeu (~1,5 GB)", "Download VieNeu voice (~1.5 GB)")) { brain.installVoice() }
+                Text(brain.tr("Miễn phí, chạy offline. Cần internet một lần để tải.", "Free, runs offline. Needs internet once to download."))
+                    .font(.caption2).foregroundStyle(.secondary)
+            case .installing(let line):
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(line).font(.system(size: 10, design: .monospaced)).lineLimit(1).truncationMode(.head)
+                }
+                Button(brain.tr("Huỷ", "Cancel")) { brain.cancelVoiceInstall() }
+            default: EmptyView()
+            }
+        }
+        row(brain.tr("Giọng tiếng Việt", "Vietnamese voice"), "person.wave.2") {
+            Picker("", selection: $brain.localVoice) {
+                ForEach(VoiceServer.maleVoices, id: \.name) { v in Text("\(v.name)  (\(v.info))").tag(v.name) }
+            }
+            .labelsHidden().frame(maxWidth: 170)
+            .onChange(of: brain.localVoice) { brain.testVoice() }
+        }
+    }
+
+    private var behaviorCard: some View {
+        card(brain.tr("Hành vi", "Behavior")) {
+            switchRow(brain.tr("Ngắt lời bằng giọng nói", "Interrupt by voice"), "waveform.badge.mic", $brain.bargeIn)
                 .help(brain.tr("Mic vẫn mở khi đang đọc: nói “Jarvis, dừng / tiếp / bỏ qua”. Nếu hay tự ngắt vì nghe tiếng loa, tắt mục này.",
                                "Mic stays on while reading: say “Jarvis, stop / continue / skip”. Turn off if it keeps interrupting itself."))
-            Toggle(brain.tr("Báo khi CLI hỏi xác nhận / làm xong", "Alert when the CLI asks or finishes"), isOn: $brain.alertPrompts)
-                .help(brain.tr("Claude / Kiro hỏi quyền (Do you want…, y/n) hoặc xong việc dài: phát tiếng chuông và đọc các lựa chọn, kể cả khi bạn không vừa ra lệnh.",
-                               "When Claude / Kiro asks permission (Do you want…, y/n) or finishes a long task: chime and read the options, even if you didn't just send a command."))
-            if brain.maleVoice {
-                LabeledContent(brain.tr("Độ trầm", "Depth")) {
-                    Slider(value: $brain.voicePitch, in: 0.7...1.1).frame(width: 150)
-                }
-            }
-            LabeledContent(brain.tr("Tốc độ đọc", "Speech rate")) {
-                Slider(value: $brain.rate, in: 0.35...0.65).frame(width: 150)
-            }
-            LabeledContent(brain.tr("Thư mục", "Folder")) {
-                HStack {
-                    Text(brain.workingDir).lineLimit(1).truncationMode(.head).frame(maxWidth: 160)
-                    Button(brain.tr("Chọn…", "Choose…")) { brain.chooseFolder() }
-                }
+            switchRow(brain.tr("Báo khi CLI hỏi / làm xong", "Alert when CLI asks or finishes"), "bell.badge", $brain.alertPrompts)
+                .help(brain.tr("Claude / Kiro hỏi quyền (y/n) hoặc xong việc dài: phát tiếng chuông và đọc các lựa chọn.",
+                               "When Claude / Kiro asks permission (y/n) or finishes a long task: chime and read the options."))
+        }
+    }
+
+    private var folderCard: some View {
+        card {
+            row(brain.tr("Thư mục", "Folder"), "folder") {
+                Text(brain.workingDir).font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.head).frame(maxWidth: 130, alignment: .trailing)
+                Button(brain.tr("Chọn…", "Choose…")) { brain.chooseFolder() }.controlSize(.small)
             }
             if brain.isWorkingDirTrusted {
                 Button(brain.tr("Bỏ tin tưởng thư mục này", "Stop trusting this folder")) { brain.untrustWorkingDir() }
+                    .controlSize(.small)
             }
-            Button(brain.tr("Thử giọng đọc", "Test voice")) { brain.testVoice() }
-            Button(brain.tr("Giới thiệu JarvisTerminal \(AppInfo.version)", "About JarvisTerminal \(AppInfo.version)")) { AppInfo.showAbout() }
-            Text(brain.tr("Lệnh giọng nói: “dừng”, “đọc lại”, “enter”, “huỷ”, “tiếng Anh”, “đóng phiên”.",
-                          "Voice commands: “stop”, “repeat”, “enter”, “escape”, “Vietnamese”, “close session”."))
-                .font(.caption).foregroundStyle(.secondary)
         }
-        .formStyle(.grouped)
-        .frame(width: 380)
-        .padding(8)
+    }
+
+    private var advancedCard: some View {
+        card {
+            DisclosureGroup(isExpanded: $showAdvanced) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(brain.tr("Thành phần offline", "Offline components")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.top, 8)
+                    componentRow(brain.tr("Nhận dạng tiếng Việt (~1 GB)", "Vietnamese recognition (~1 GB)"),
+                                 ok: STTServer.installed, busy: { if case .installing = brain.sttStatus { return true } else { return false } }())
+                    componentRow(brain.tr("Giọng VieNeu (~1,5 GB)", "VieNeu voice (~1.5 GB)"),
+                                 ok: VoiceServer.installed, busy: { if case .installing = brain.voiceStatus { return true } else { return false } }())
+                    Button(STTServer.installed && VoiceServer.installed
+                           ? brain.tr("Mở màn hình cài đặt…", "Open setup screen…")
+                           : brain.tr("Tải và cài đặt…", "Download and install…")) { brain.openSetup() }
+                        .controlSize(.small)
+                    Divider()
+                    Toggle(brain.tr("Giọng nam trầm ấm (giọng macOS)", "Warm deep male voice (macOS voice)"), isOn: $brain.maleVoice)
+                        .toggleStyle(.switch).controlSize(.small)
+                    if brain.maleVoice {
+                        row(brain.tr("Độ trầm", "Depth"), "waveform.path") {
+                            Slider(value: $brain.voicePitch, in: 0.7...1.1).frame(width: 150)
+                        }
+                    }
+                    Divider()
+                    Text(brain.tr("Lệnh giọng nói: “dừng”, “đọc lại”, “enter”, “huỷ”, “tiếng Anh”, “đóng phiên”.",
+                                  "Voice commands: “stop”, “repeat”, “enter”, “escape”, “Vietnamese”, “close session”."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } label: {
+                Label(brain.tr("Nâng cao", "Advanced"), systemImage: "slider.horizontal.3").font(.callout.weight(.medium))
+            }
+        }
+    }
+
+    // MARK: - Building blocks
+
+    private func card<C: View>(_ title: String? = nil, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let title { Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase) }
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+    }
+
+    private func row<C: View>(_ title: String, _ symbol: String, @ViewBuilder _ content: () -> C) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).frame(width: 18).foregroundStyle(.secondary)
+            Text(title).lineLimit(1)
+            Spacer(minLength: 6)
+            content()
+        }
+    }
+
+    private func switchRow(_ title: String, _ symbol: String, _ isOn: Binding<Bool>) -> some View {
+        row(title, symbol) {
+            Toggle("", isOn: isOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
+        }
     }
 
     private func componentRow(_ title: String, ok: Bool, busy: Bool) -> some View {

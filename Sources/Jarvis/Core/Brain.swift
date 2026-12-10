@@ -492,12 +492,9 @@ final class Brain {
         if ok { applyLang(); listener.restart() }
     }
 
-    /// Mở popover Cài đặt (từ biểu tượng trên thanh menu): đưa cửa sổ lên trước rồi mở.
-    var settingsRequest = 0
-    func openSettings() {
-        bringToFront()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.settingsRequest += 1 }
-    }
+    /// Mở cửa sổ Cài đặt đầy đủ (⌘, / thanh menu).
+    var settingsPane: SettingsPane = .general
+    func openSettings() { SettingsWindow.show() }
 
     /// Mở lại màn hình cài đặt từ Cài đặt (đóng popover trước rồi mới hiện sheet).
     func openSetup() {

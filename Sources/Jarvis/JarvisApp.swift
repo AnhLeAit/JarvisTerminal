@@ -88,13 +88,16 @@ enum AppInfo {
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1" }
 
     static func aboutTitle(_ lang: Lang) -> String { lang == .vi ? "Giới thiệu JarvisTerminal" : "About JarvisTerminal" }
+    static func settingsTitle(_ lang: Lang) -> String { lang == .vi ? "Cài đặt…" : "Settings…" }
 
     /// Đổi tiêu đề mục About trực tiếp trên NSMenu (không qua SwiftUI để tránh dựng lại menu).
     @MainActor static func localizeMenu() {
-        let titles = Set(Lang.allCases.map(aboutTitle))
-        let want = aboutTitle(Brain.shared.lang)
-        for item in NSApp.mainMenu?.items.first?.submenu?.items ?? [] where titles.contains(item.title) && item.title != want {
-            item.title = want
+        let lang = Brain.shared.lang
+        for (titleFor, want) in [(aboutTitle, aboutTitle(lang)), (settingsTitle, settingsTitle(lang))] {
+            let titles = Set(Lang.allCases.map(titleFor))
+            for item in NSApp.mainMenu?.items.first?.submenu?.items ?? [] where titles.contains(item.title) && item.title != want {
+                item.title = want
+            }
         }
     }
 
@@ -220,6 +223,10 @@ struct JarvisApp: App {
                 // Không đọc `brain` ở đây: commands phụ thuộc state sẽ dựng lại menu mỗi lần đổi,
                 // đụng với trimMenus() thành vòng lặp làm treo UI. Tiêu đề được đổi qua AppInfo.localizeMenu().
                 Button(AppInfo.aboutTitle(.en)) { AppInfo.showAbout() }
+            }
+            CommandGroup(replacing: .appSettings) {
+                Button(AppInfo.settingsTitle(.en)) { Brain.shared.openSettings() }
+                    .keyboardShortcut(",")
             }
         }
 
