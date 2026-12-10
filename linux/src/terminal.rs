@@ -1,0 +1,358 @@
+//! Khung terminal: GtkTextView chỉ đọc (chọn / sao chép được), phím gõ và bộ gõ (IBus / Fcitx, gồm tiếng Việt)
+//! được chuyển thẳng vào PTY. Bấm chuột một lần = đưa con trỏ soạn thảo tới đó (như bản macOS).
+
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib, graphene, pango};
+use jarvis_backend::engine::{CursorView, RunView};
+use jarvis_backend::{NamedKey, Snapshot};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+type TagKey = (u32, Option<u32>, bool, bool, bool);
+
+/// Việc terminal báo lên cửa sổ chính.
+pub enum Input {
+    Named(NamedKey, bool),
+    Text(String, bool, bool),
+    Paste(String),
+    Click(usize, usize),
+}
+
+pub struct Terminal {
+    pub scroller: gtk::ScrolledWindow,
+    pub view: gtk::TextView,
+    buffer: gtk::TextBuffer,
+    tags: RefCell<HashMap<TagKey, gtk::TextTag>>,
+    cursor_tag: gtk::TextTag,
+    hint_tag: gtk::TextTag,
+    last_rows: RefCell<Vec<Vec<RunView>>>,
+    last_cursor: Cell<Option<CursorView>>,
+    last_hint: RefCell<String>,
+    last_dark: Cell<Option<bool>>,
+    /// Mỗi dòng: cột ô bắt đầu của từng ký tự (để đổi vị trí bấm chuột sang cột ô).
+    cells: RefCell<Vec<Vec<usize>>>,
+    font_css: gtk::CssProvider,
+    font_px: Cell<i32>,
+}
+
+impl Terminal {
+    pub fn new(on_input: impl Fn(Input) -> bool + 'static) -> Rc<Terminal> {
+        let buffer = gtk::TextBuffer::new(None);
+        let view = gtk::TextView::builder()
+            .buffer(&buffer)
+            .editable(false)
+            .cursor_visible(false)
+            .monospace(true)
+            .wrap_mode(gtk::WrapMode::None)
+            .left_margin(14)
+            .right_margin(14)
+            .top_margin(14)
+            .bottom_margin(14)
+            .focusable(true)
+            .css_classes(["jarvis-term"])
+            .build();
+        let scroller = gtk::ScrolledWindow::builder().child(&view).vexpand(true).hexpand(true).build();
+        let cursor_tag = gtk::TextTag::builder().name("cursor").build();
+        let hint_tag = gtk::TextTag::builder().name("hint").foreground_rgba(&gdk::RGBA::new(0.5, 0.5, 0.5, 1.0)).build();
+        buffer.tag_table().add(&hint_tag);
+        buffer.tag_table().add(&cursor_tag);
+        let font_css = gtk::CssProvider::new();
+        gtk::style_context_add_provider_for_display(&gdk::Display::default().unwrap(), &font_css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+
+        let t = Rc::new(Terminal {
+            scroller,
+            view,
+            buffer,
+            tags: RefCell::new(HashMap::new()),
+            cursor_tag,
+            hint_tag,
+            last_rows: RefCell::new(vec![]),
+            last_cursor: Cell::new(None),
+            last_hint: RefCell::new(String::new()),
+            last_dark: Cell::new(None),
+            cells: RefCell::new(vec![]),
+            font_css,
+            font_px: Cell::new(0),
+        });
+        t.attach_input(Rc::new(on_input));
+        t
+    }
+
+    fn attach_input(self: &Rc<Self>, on_input: Rc<dyn Fn(Input) -> bool>) {
+        // Bộ gõ: chữ thường và chữ có dấu đến qua "commit".
+        let im = gtk::IMMulticontext::new();
+        im.set_client_widget(Some(&self.view));
+        let cb = on_input.clone();
+        im.connect_commit(move |_, s| {
+            cb(Input::Text(s.to_string(), false, false));
+        });
+
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.set_im_context(Some(&im));
+        let cb = on_input.clone();
+        let view = self.view.clone();
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
+            let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+            let alt = state.contains(gdk::ModifierType::ALT_MASK);
+            let named = match key {
+                gdk::Key::Up | gdk::Key::KP_Up => Some(NamedKey::Up),
+                gdk::Key::Down | gdk::Key::KP_Down => Some(NamedKey::Down),
+                gdk::Key::Left | gdk::Key::KP_Left => Some(NamedKey::Left),
+                gdk::Key::Right | gdk::Key::KP_Right => Some(NamedKey::Right),
+                gdk::Key::Home | gdk::Key::KP_Home => Some(NamedKey::Home),
+                gdk::Key::End | gdk::Key::KP_End => Some(NamedKey::End),
+                gdk::Key::Page_Up => Some(NamedKey::PageUp),
+                gdk::Key::Page_Down => Some(NamedKey::PageDown),
+                gdk::Key::Delete | gdk::Key::KP_Delete => Some(NamedKey::Delete),
+                gdk::Key::Escape => Some(NamedKey::Escape),
+                gdk::Key::BackSpace => Some(NamedKey::Backspace),
+                gdk::Key::Return | gdk::Key::KP_Enter => Some(NamedKey::Enter),
+                gdk::Key::Tab => Some(NamedKey::Tab),
+                gdk::Key::ISO_Left_Tab => Some(NamedKey::BackTab),
+                _ => None,
+            };
+            // Phím terminal không dùng (vd Tab khi chưa có phiên) trả lại cho GTK để chuyển focus.
+            if let Some(k) = named {
+                return if cb(Input::Named(k, shift)) { glib::Propagation::Stop } else { glib::Propagation::Proceed };
+            }
+            // Như terminal trên Linux: Ctrl+Shift+C / V để sao chép / dán, Ctrl+chữ là mã điều khiển.
+            if ctrl && shift && matches!(key, gdk::Key::C | gdk::Key::c) {
+                view.emit_copy_clipboard();
+                return glib::Propagation::Stop;
+            }
+            if ctrl && shift && matches!(key, gdk::Key::V | gdk::Key::v) {
+                let cb = cb.clone();
+                view.clipboard().read_text_async(None::<&gio::Cancellable>, move |r| {
+                    if let Ok(Some(t)) = r {
+                            cb(Input::Paste(t.to_string()));
+                    }
+                });
+                return glib::Propagation::Stop;
+            }
+            if let Some(c) = key.to_unicode() {
+                if (ctrl || alt) && !c.is_control() {
+                    let c = if ctrl { c.to_ascii_lowercase() } else { c };
+                    return if cb(Input::Text(c.to_string(), ctrl, alt)) { glib::Propagation::Stop } else { glib::Propagation::Proceed };
+                }
+                if !c.is_control() {
+                    return if cb(Input::Text(c.to_string(), false, false)) { glib::Propagation::Stop } else { glib::Propagation::Proceed };
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        self.view.add_controller(keys);
+
+        let focus = gtk::EventControllerFocus::new();
+        let (a, b) = (im.clone(), im.clone());
+        focus.connect_enter(move |_| a.focus_in());
+        focus.connect_leave(move |_| b.focus_out());
+        self.view.add_controller(focus);
+
+        // Bấm một lần (không kéo chọn chữ): báo vị trí. Dùng bộ nhận sự kiện thô vì GtkTextView tự nhận cú bấm.
+        let legacy = gtk::EventControllerLegacy::new();
+        legacy.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let me = Rc::downgrade(self);
+        let press: Rc<Cell<Option<(f64, f64)>>> = Rc::new(Cell::new(None));
+        legacy.connect_event(move |_, ev| {
+            let Some(t) = me.upgrade() else { return glib::Propagation::Proceed };
+            let is_left = ev.downcast_ref::<gdk::ButtonEvent>().is_some_and(|b| b.button() == 1);
+            if !is_left {
+                return glib::Propagation::Proceed;
+            }
+            let Some(pos) = t.widget_pos(ev) else { return glib::Propagation::Proceed };
+            match ev.event_type() {
+                gdk::EventType::ButtonPress => press.set(Some(pos)),
+                gdk::EventType::ButtonRelease => {
+                    if let Some(p) = press.take() {
+                        let moved = (p.0 - pos.0).abs() > 4.0 || (p.1 - pos.1).abs() > 4.0;
+                        let plain = !ev.modifier_state().intersects(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::CONTROL_MASK);
+                        if !moved && plain {
+                            let t2 = t.clone();
+                            let cb = on_input.clone();
+                            // Chờ TextView xử lý xong cú bấm (bỏ vùng chọn cũ) rồi mới xét.
+                            glib::idle_add_local_once(move || {
+                                if !t2.buffer.has_selection() {
+                                    if let Some((row, col)) = t2.cell_at(pos) {
+                                        let _ = cb(Input::Click(row, col));
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+            glib::Propagation::Proceed
+        });
+        self.view.add_controller(legacy);
+    }
+
+    /// Toạ độ sự kiện (theo bề mặt cửa sổ) -> toạ độ trong TextView.
+    fn widget_pos(&self, ev: &gdk::Event) -> Option<(f64, f64)> {
+        let (x, y) = ev.position()?;
+        let native = self.view.native()?;
+        let (nx, ny) = native.surface_transform();
+        let p = native.upcast_ref::<gtk::Widget>().compute_point(&self.view, &graphene::Point::new((x - nx) as f32, (y - ny) as f32))?;
+        Some((p.x() as f64, p.y() as f64))
+    }
+
+    fn cell_at(&self, pos: (f64, f64)) -> Option<(usize, usize)> {
+        let (bx, by) = self.view.window_to_buffer_coords(gtk::TextWindowType::Widget, pos.0 as i32, pos.1 as i32);
+        let it = self.view.iter_at_location(bx, by)?;
+        let row = it.line() as usize;
+        let off = it.line_offset() as usize;
+        let cells = self.cells.borrow();
+        let line = cells.get(row)?;
+        let col = match line.get(off) {
+            Some(c) => *c,
+            None => line.last().map_or(0, |c| c + 1) + off.saturating_sub(line.len()),
+        };
+        // Bấm quá cuối dòng: tính thêm theo bề rộng ô.
+        let (end_rect, _) = self.view.cursor_locations(Some(&it));
+        let extra = if off >= line.len() && self.font_px.get() > 0 {
+            let cw = self.font_px.get() as f64 * 0.602;
+            ((bx - end_rect.x() - end_rect.width()) as f64 / cw).max(0.0) as usize
+        } else {
+            0
+        };
+        Some((row, col + extra))
+    }
+
+    /// Co chữ để vừa 110 cột (như bản macOS), trong khoảng 8–15 px.
+    pub fn fit_font(&self) {
+        let w = self.scroller.width() as f64;
+        if w <= 0.0 {
+            return;
+        }
+        let px = (15.0_f64).min((8.0_f64).max((w - 28.0) / (110.0 * 0.602))).round() as i32;
+        if px != self.font_px.get() {
+            self.font_px.set(px);
+            self.font_css.load_from_string(&format!("textview.jarvis-term {{ font-size: {px}px; }}"));
+        }
+    }
+
+    fn tag(&self, r: &RunView) -> gtk::TextTag {
+        let key: TagKey = (r.fg, r.bg, r.bold, r.italic, r.underline);
+        if let Some(t) = self.tags.borrow().get(&key) {
+            return t.clone();
+        }
+        let hex = |v: u32| format!("#{v:06x}");
+        let t = gtk::TextTag::new(None);
+        t.set_foreground(Some(&hex(r.fg)));
+        if let Some(bg) = r.bg {
+            t.set_background(Some(&hex(bg)));
+        }
+        if r.bold {
+            t.set_weight(700);
+        }
+        if r.italic {
+            t.set_style(pango::Style::Italic);
+        }
+        if r.underline {
+            t.set_underline(pango::Underline::Single);
+        }
+        self.buffer.tag_table().add(&t);
+        // Ô con trỏ luôn nằm trên cùng.
+        self.cursor_tag.set_priority(self.buffer.tag_table().size() - 1);
+        self.tags.borrow_mut().insert(key, t.clone());
+        t
+    }
+
+    pub fn update(&self, s: &Snapshot, accent: (f64, f64, f64)) {
+        self.fit_font();
+        let same = *self.last_rows.borrow() == s.rows
+            && self.last_cursor.get() == s.cursor
+            && *self.last_hint.borrow() == s.hint
+            && self.last_dark.get() == Some(s.dark);
+        if same {
+            return;
+        }
+        if self.last_dark.get() != Some(s.dark) {
+            // Đổi theme: bảng màu khác, dựng lại các tag.
+            let table = self.buffer.tag_table();
+            for t in self.tags.borrow_mut().drain().map(|(_, t)| t) {
+                table.remove(&t);
+            }
+        }
+        let bg = if s.dark { "#000000" } else { "#ffffff" };
+        self.cursor_tag.set_background_rgba(Some(&gdk::RGBA::new(accent.0 as f32, accent.1 as f32, accent.2 as f32, 0.9)));
+        self.cursor_tag.set_foreground(Some(bg));
+
+        let adj = self.scroller.vadjustment();
+        let at_bottom = adj.value() + adj.page_size() >= adj.upper() - 24.0;
+        let sel = self.buffer.selection_bounds().map(|(a, b)| (a.offset(), b.offset()));
+
+        self.buffer.set_text("");
+        let mut end = self.buffer.end_iter();
+        let mut cells = Vec::with_capacity(s.rows.len());
+        if s.rows.is_empty() && !s.hint.is_empty() {
+            self.buffer.insert_with_tags(&mut end, &s.hint, &[&self.hint_tag]);
+        }
+        for (ri, row) in s.rows.iter().enumerate() {
+            if ri > 0 {
+                self.buffer.insert(&mut end, "\n");
+            }
+            let mut line_cells = vec![];
+            let mut w = 0usize;
+            let cursor_col = s.cursor.filter(|c| c.row == ri).map(|c| c.col);
+            for r in row {
+                if r.col > w {
+                    let pad = " ".repeat(r.col - w);
+                    line_cells.extend(w..r.col);
+                    self.buffer.insert(&mut end, &pad);
+                    w = r.col;
+                }
+                for ch in r.text.chars() {
+                    line_cells.push(w);
+                    w += jarvis_backend::ansi::char_width(ch).max(1);
+                }
+                self.buffer.insert_with_tags(&mut end, &r.text, &[&self.tag(r)]);
+            }
+            // Con trỏ nằm sau chữ cuối: thêm ô trống để vẽ được.
+            if let Some(c) = cursor_col {
+                if c >= w {
+                    let pad = " ".repeat(c - w);
+                    line_cells.extend(w..c);
+                    self.buffer.insert(&mut end, &pad);
+                    line_cells.push(c);
+                    self.buffer.insert_with_tags(&mut end, " ", &[&self.cursor_tag]);
+                }
+            }
+            cells.push(line_cells);
+        }
+        // Tô ô con trỏ (khi nằm trong chữ).
+        if let Some(c) = s.cursor {
+            if let Some(line) = cells.get(c.row) {
+                if let Some(off) = line.iter().position(|x| *x >= c.col) {
+                    if line[off] == c.col {
+                        if let Some(mut a) = self.buffer.iter_at_line_offset(c.row as i32, off as i32) {
+                            let mut b = a;
+                            b.forward_char();
+                            self.buffer.apply_tag(&self.cursor_tag, &a, &b);
+                            a.forward_char();
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((a, b)) = sel {
+            let (ia, ib) = (self.buffer.iter_at_offset(a), self.buffer.iter_at_offset(b));
+            self.buffer.select_range(&ia, &ib);
+        }
+        if at_bottom {
+            let sc = self.scroller.clone();
+            glib::idle_add_local_once(move || {
+                let adj = sc.vadjustment();
+                adj.set_value(adj.upper() - adj.page_size());
+            });
+        }
+        *self.cells.borrow_mut() = cells;
+        *self.last_rows.borrow_mut() = s.rows.clone();
+        self.last_cursor.set(s.cursor);
+        *self.last_hint.borrow_mut() = s.hint.clone();
+        self.last_dark.set(Some(s.dark));
+    }
+}

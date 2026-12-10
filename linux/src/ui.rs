@@ -1,0 +1,856 @@
+//! Cửa sổ chính, cùng bố cục với ContentView.swift: hàng trên (quả cầu, trạng thái, sóng âm, phiên),
+//! khung terminal, hàng nút dưới (mic, thư mục, âm lượng, lệnh, trợ lý, ngôn ngữ, cà phê, cài đặt),
+//! huy hiệu phím giữa màn hình và nền cực quang chuyển động.
+
+use crate::dialogs;
+use crate::speech::{self, Speech};
+use crate::terminal::{Input, Terminal};
+use crate::visuals::{self, Tint};
+use adw::prelude::*;
+use gtk::{gdk, gio, glib};
+use jarvis_backend::engine::FlashView;
+use jarvis_backend::{Engine, HostAction, Phase, Snapshot};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+pub struct Ui {
+    pub engine: RefCell<Engine>,
+    pub window: adw::ApplicationWindow,
+    tint: Rc<RefCell<Tint>>,
+    status: gtk::Label,
+    heard: gtk::Label,
+    session_dot: gtk::Box,
+    session_label: gtk::Label,
+    pub term: Rc<Terminal>,
+    cmd_entry: gtk::Entry,
+    quit_btn: gtk::Button,
+    keys_box: gtk::Box,
+    alpha_scale: gtk::Scale,
+    panel_css: gtk::CssProvider,
+    folder_label: gtk::Label,
+    folder_btn: gtk::Button,
+    volume_btn: gtk::MenuButton,
+    volume_scale: gtk::Scale,
+    volume_pct: gtk::Label,
+    help_box: gtk::Box,
+    help_title: gtk::Label,
+    agents_box: gtk::Box,
+    vi_btn: gtk::ToggleButton,
+    en_btn: gtk::ToggleButton,
+    coffee_btn: gtk::MenuButton,
+    pub speech: RefCell<Speech>,
+    flashes: Rc<RefCell<Vec<(FlashView, Instant)>>>,
+    badges: gtk::DrawingArea,
+    updating: Cell<bool>,
+    last: RefCell<Option<Snapshot>>,
+    agents_sig: RefCell<String>,
+    help_sig: RefCell<String>,
+    theme: RefCell<String>,
+    panel_sig: RefCell<String>,
+}
+
+fn icon_button(icon: &str, tip: &str) -> gtk::Button {
+    let b = gtk::Button::from_icon_name(icon);
+    b.add_css_class("glass");
+    b.set_tooltip_text(Some(tip));
+    b.set_valign(gtk::Align::Center);
+    b
+}
+
+fn menu_button(icon: &str, tip: &str, popover: &gtk::Popover) -> gtk::MenuButton {
+    let b = gtk::MenuButton::builder().icon_name(icon).tooltip_text(tip).popover(popover).valign(gtk::Align::Center).build();
+    b.add_css_class("glass");
+    b
+}
+
+fn popover(child: &impl IsA<gtk::Widget>) -> gtk::Popover {
+    let p = gtk::Popover::builder().child(child).has_arrow(true).build();
+    p.set_position(gtk::PositionType::Top);
+    p
+}
+
+fn animated(area: &gtk::DrawingArea) {
+    area.add_tick_callback(|w, _| {
+        w.queue_draw();
+        glib::ControlFlow::Continue
+    });
+}
+
+impl Ui {
+    pub fn tr(&self, vi: &str, en: &str) -> String {
+        let vi_lang = self.last.borrow().as_ref().map_or(true, |s| s.settings.lang == "vi");
+        if vi_lang { vi } else { en }.to_string()
+    }
+
+    pub fn build(app: &adw::Application) -> Rc<Ui> {
+        let engine = Engine::new();
+        let tint = Rc::new(RefCell::new(Tint::new()));
+
+        let window = adw::ApplicationWindow::builder().application(app).title("JarvisTerminal").default_width(1000).default_height(800).build();
+        window.set_size_request(520, 640);
+        window.add_css_class("jarvis");
+
+        // ---------- Nền cực quang ----------
+        let aurora = gtk::DrawingArea::builder().hexpand(true).vexpand(true).build();
+        {
+            let tint = tint.clone();
+            aurora.set_draw_func(move |a, cr, w, h| {
+                let (t, colors) = tint.borrow_mut().step();
+                let dark = adw::StyleManager::default().is_dark();
+                let _ = a;
+                visuals::draw_aurora(cr, w as f64, h as f64, dark, colors, t);
+            });
+        }
+        animated(&aurora);
+
+        // ---------- Hàng trên ----------
+        let orb = gtk::DrawingArea::builder().content_width(96).content_height(96).build();
+        orb.set_cursor_from_name(Some("pointer"));
+        let bars = gtk::DrawingArea::builder().content_width(166).content_height(14).halign(gtk::Align::Start).build();
+        let status = gtk::Label::builder().xalign(0.0).css_classes(["status-title"]).build();
+        let heard = gtk::Label::builder().xalign(0.0).css_classes(["heard"]).ellipsize(gtk::pango::EllipsizeMode::End).lines(2).wrap(true).max_width_chars(70).build();
+        let ear = gtk::Image::from_icon_name("jarvis-ear-symbolic");
+        ear.add_css_class("dim-label");
+        let heard_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        heard_row.append(&ear);
+        heard_row.append(&heard);
+        let status_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).valign(gtk::Align::Center).build();
+        status_col.append(&status);
+        status_col.append(&heard_row);
+        status_col.append(&bars);
+        let session_dot = gtk::Box::builder().css_classes(["dot"]).valign(gtk::Align::Center).build();
+        let session_label = gtk::Label::new(None);
+        let session_pill = gtk::Box::builder().spacing(7).css_classes(["session-pill"]).valign(gtk::Align::Center).build();
+        session_pill.append(&session_dot);
+        session_pill.append(&session_label);
+
+        let header = adw::HeaderBar::builder().show_title(false).build();
+        let top_left = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        top_left.append(&orb);
+        top_left.append(&status_col);
+        header.pack_start(&top_left);
+        header.pack_end(&session_pill);
+        let edition = gtk::Box::builder().spacing(6).css_classes(["edition"]).valign(gtk::Align::Center).build();
+        edition.append(&gtk::Image::from_icon_name("jarvis-os-linux-symbolic"));
+        edition.append(&gtk::Label::new(Some("Linux Edition")));
+        header.pack_end(&edition);
+
+        // ---------- Terminal ----------
+        let ui_cell: Rc<RefCell<Option<std::rc::Weak<Ui>>>> = Rc::new(RefCell::new(None));
+        let term = {
+            let ui_cell = ui_cell.clone();
+            Terminal::new(move |input| {
+                let Some(ui) = ui_cell.borrow().as_ref().and_then(|w| w.upgrade()) else { return false };
+                let handled = {
+                    let mut e = ui.engine.borrow_mut();
+                    match &input {
+                        Input::Named(k, shift) => e.key_named(*k, *shift),
+                        Input::Text(t, ctrl, alt) => e.key_text(t, *ctrl, *alt),
+                        Input::Paste(t) => {
+                            e.paste(t);
+                            true
+                        }
+                        Input::Click(r, c) => {
+                            e.terminal_click(*r, *c);
+                            true
+                        }
+                    }
+                };
+                // Chưa có phiên: chữ gõ trong khung terminal chuyển sang ô lệnh.
+                let handled = match input {
+                    Input::Text(t, false, false) if !handled => {
+                        ui.cmd_entry.grab_focus();
+                        let mut pos = ui.cmd_entry.text_length() as i32;
+                        ui.cmd_entry.insert_text(&t, &mut pos);
+                        ui.cmd_entry.set_position(pos);
+                        true
+                    }
+                    _ => handled,
+                };
+                ui.refresh();
+                handled
+            })
+        };
+        let prompt = gtk::Label::builder().label("›").css_classes(["prompt"]).build();
+        let cmd_entry = gtk::Entry::builder().hexpand(true).css_classes(["cmd-entry"]).build();
+        let alpha_icon = gtk::Image::from_icon_name("jarvis-contrast-symbolic");
+        alpha_icon.add_css_class("dim-label");
+        let alpha_scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.1, 1.0, 0.05);
+        alpha_scale.set_width_request(76);
+        alpha_scale.set_draw_value(false);
+        let keys_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let quit_btn = gtk::Button::with_label("✕");
+        quit_btn.add_css_class("quit-btn");
+        let bottom = gtk::Box::builder().spacing(8).margin_start(14).margin_end(14).margin_top(9).margin_bottom(9).build();
+        bottom.append(&prompt);
+        bottom.append(&cmd_entry);
+        bottom.append(&alpha_icon);
+        bottom.append(&alpha_scale);
+        bottom.append(&keys_box);
+        bottom.append(&quit_btn);
+        let panel = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["term-panel"]).vexpand(true).build();
+        panel.set_overflow(gtk::Overflow::Hidden);
+        panel.append(&term.scroller);
+        let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
+        sep.add_css_class("faint");
+        panel.append(&sep);
+        panel.append(&bottom);
+        let panel_css = gtk::CssProvider::new();
+        gtk::style_context_add_provider_for_display(&gdk::Display::default().unwrap(), &panel_css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+
+        // ---------- Hàng nút dưới ----------
+        let mic_btn = icon_button("jarvis-mic-slash-symbolic", "");
+        mic_btn.set_sensitive(false);
+        let folder_label = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(22).build();
+        let folder_inner = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        folder_inner.append(&gtk::Image::from_icon_name("jarvis-folder-symbolic"));
+        folder_inner.append(&folder_label);
+        let folder_btn = gtk::Button::builder().child(&folder_inner).css_classes(["glass", "pill"]).valign(gtk::Align::Center).build();
+
+        let volume_pct = gtk::Label::builder().css_classes(["numeric", "caption-heading"]).build();
+        let volume_scale = gtk::Scale::with_range(gtk::Orientation::Vertical, 0.0, 1.0, 0.05);
+        volume_scale.set_inverted(true);
+        volume_scale.set_height_request(150);
+        volume_scale.set_draw_value(false);
+        let mute_btn = gtk::Button::from_icon_name("jarvis-speaker-slash-symbolic");
+        mute_btn.add_css_class("circular");
+        let vol_note = gtk::Label::builder().css_classes(["caption", "dim-label"]).build();
+        let vol_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).margin_top(8).margin_bottom(8).margin_start(8).margin_end(8).build();
+        vol_box.append(&volume_pct);
+        vol_box.append(&volume_scale);
+        vol_box.append(&mute_btn);
+        vol_box.append(&vol_note);
+        let volume_btn = menu_button("jarvis-speaker-3-symbolic", "", &popover(&vol_box));
+
+        let help_title = gtk::Label::builder().xalign(0.0).css_classes(["heading"]).build();
+        let help_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let help_scroll = gtk::ScrolledWindow::builder().child(&help_box).min_content_height(380).max_content_height(380).min_content_width(380).hscrollbar_policy(gtk::PolicyType::Never).build();
+        let help_outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).margin_top(8).margin_bottom(8).margin_start(8).margin_end(8).build();
+        help_outer.append(&help_title);
+        help_outer.append(&help_scroll);
+        let help_pop = popover(&help_outer);
+        let help_btn = menu_button("jarvis-commands-symbolic", "", &help_pop);
+
+        let agents_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).width_request(240).margin_top(4).margin_bottom(4).build();
+        let agents_pop = popover(&agents_box);
+        let agents_btn = menu_button("jarvis-wand-symbolic", "", &agents_pop);
+
+        let vi_btn = gtk::ToggleButton::with_label("VI");
+        let en_btn = gtk::ToggleButton::with_label("EN");
+        en_btn.set_group(Some(&vi_btn));
+        let lang_box = gtk::Box::builder().css_classes(["linked", "lang-seg"]).valign(gtk::Align::Center).build();
+        lang_box.append(&vi_btn);
+        lang_box.append(&en_btn);
+
+        let coffee_btn = gtk::MenuButton::builder().valign(gtk::Align::Center).css_classes(["glass", "pill"]).build();
+        let settings_btn = icon_button("jarvis-gear-symbolic", "");
+
+        let controls = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        controls.append(&mic_btn);
+        controls.append(&folder_btn);
+        controls.append(&volume_btn);
+        controls.append(&help_btn);
+        controls.append(&agents_btn);
+        controls.append(&gtk::Box::builder().hexpand(true).build());
+        controls.append(&lang_box);
+        controls.append(&coffee_btn);
+        controls.append(&settings_btn);
+
+        let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_start(16).margin_end(16).margin_bottom(14).margin_top(4).build();
+        content.append(&panel);
+        content.append(&controls);
+
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&header);
+        toolbar.set_content(Some(&content));
+
+        // Huy hiệu phím: lớp vẽ trên cùng, không nhận chuột.
+        let badges = gtk::DrawingArea::builder().can_target(false).hexpand(true).vexpand(true).build();
+        let flashes: Rc<RefCell<Vec<(FlashView, Instant)>>> = Rc::new(RefCell::new(vec![]));
+        {
+            let flashes = flashes.clone();
+            badges.set_draw_func(move |a, cr, w, h| {
+                let list = flashes.borrow();
+                if list.is_empty() {
+                    return;
+                }
+                let dark = adw::StyleManager::default().is_dark();
+                let layout = a.create_pango_layout(None);
+                for (f, born) in list.iter() {
+                    visuals::draw_badge(cr, w as f64, h as f64, &f.label, f.wide, born.elapsed().as_secs_f64(), dark, &layout);
+                }
+            });
+        }
+        animated(&badges);
+
+        let root = gtk::Overlay::new();
+        root.set_child(Some(&aurora));
+        root.add_overlay(&toolbar);
+        root.set_measure_overlay(&toolbar, true);
+        root.add_overlay(&badges);
+        window.set_content(Some(&root));
+
+        {
+            let tint = tint.clone();
+            orb.set_draw_func(move |_, cr, w, h| {
+                let t = tint.borrow();
+                let time = t.start.elapsed().as_secs_f64();
+                visuals::draw_orb(cr, w as f64, h as f64, 64.0, t.phase, t.colors(), time);
+            });
+        }
+        animated(&orb);
+        {
+            let tint = tint.clone();
+            bars.set_draw_func(move |_, cr, w, h| {
+                let t = tint.borrow();
+                let time = t.start.elapsed().as_secs_f64();
+                visuals::draw_bars(cr, w as f64, h as f64, t.phase, t.colors(), time);
+            });
+        }
+        animated(&bars);
+
+        let ui = Rc::new(Ui {
+            engine: RefCell::new(engine),
+            window,
+            tint,
+            status,
+            heard,
+            session_dot,
+            session_label,
+            term,
+            cmd_entry,
+            quit_btn,
+            keys_box,
+            alpha_scale,
+            panel_css,
+            folder_label,
+            folder_btn,
+            volume_btn,
+            volume_scale,
+            volume_pct,
+            help_box,
+            help_title,
+            agents_box,
+            vi_btn,
+            en_btn,
+            coffee_btn,
+            speech: RefCell::new(Speech::new()),
+            flashes,
+            badges,
+            updating: Cell::new(false),
+            last: RefCell::new(None),
+            agents_sig: RefCell::new(String::new()),
+            help_sig: RefCell::new(String::new()),
+            theme: RefCell::new(String::new()),
+            panel_sig: RefCell::new(String::new()),
+        });
+        *ui_cell.borrow_mut() = Some(Rc::downgrade(&ui));
+
+        // ---------- Nối dây ----------
+        let click = gtk::GestureClick::new();
+        let w = Rc::downgrade(&ui);
+        click.connect_released(move |_, _, _, _| {
+            if let Some(ui) = w.upgrade() {
+                ui.engine.borrow_mut().orb_tapped();
+                ui.refresh();
+            }
+        });
+        orb.add_controller(click);
+
+        let w = Rc::downgrade(&ui);
+        ui.cmd_entry.connect_activate(move |e| {
+            let Some(ui) = w.upgrade() else { return };
+            let t = e.text().to_string();
+            e.set_text("");
+            ui.engine.borrow_mut().submit(&t);
+            ui.refresh();
+        });
+
+        let w = Rc::downgrade(&ui);
+        ui.quit_btn.connect_clicked(move |_| {
+            if let Some(ui) = w.upgrade() {
+                ui.engine.borrow_mut().close();
+                ui.refresh();
+            }
+        });
+
+        for (label, id) in [("↑", "up"), ("↓", "down"), ("⏎", "enter"), ("Esc", "esc"), ("y", "yes"), ("n", "no"), ("^C", "ctrl-c")] {
+            let b = gtk::Button::with_label(label);
+            b.add_css_class("key-btn");
+            b.set_focusable(false);
+            let w = Rc::downgrade(&ui);
+            b.connect_clicked(move |_| {
+                if let Some(ui) = w.upgrade() {
+                    ui.engine.borrow_mut().press_key(id);
+                    ui.refresh();
+                }
+            });
+            ui.keys_box.append(&b);
+        }
+
+        let w = Rc::downgrade(&ui);
+        ui.alpha_scale.connect_value_changed(move |s| {
+            let Some(ui) = w.upgrade() else { return };
+            if !ui.updating.get() {
+                ui.engine.borrow_mut().set_term_alpha(s.value() as f32);
+                ui.refresh();
+            }
+        });
+
+        let w = Rc::downgrade(&ui);
+        ui.folder_btn.connect_clicked(move |_| {
+            if let Some(ui) = w.upgrade() {
+                ui.engine.borrow_mut().request_pick_folder();
+                ui.refresh();
+            }
+        });
+
+        let w = Rc::downgrade(&ui);
+        ui.volume_scale.connect_value_changed(move |s| {
+            let Some(ui) = w.upgrade() else { return };
+            if ui.updating.get() {
+                return;
+            }
+            {
+                let mut e = ui.engine.borrow_mut();
+                let v = s.value() as f32;
+                e.set_volume(v);
+                // Kéo thanh trượt lên lại là tự bật tiếng.
+                e.set_muted(v <= 0.001);
+            }
+            ui.refresh();
+        });
+        let w = Rc::downgrade(&ui);
+        mute_btn.connect_clicked(move |_| {
+            if let Some(ui) = w.upgrade() {
+                ui.engine.borrow_mut().set_muted(true);
+                ui.refresh();
+            }
+        });
+        let w = Rc::downgrade(&ui);
+        let note = vol_note.clone();
+        let mute_btn2 = mute_btn.clone();
+        ui.volume_btn.popover().unwrap().connect_show(move |_| {
+            if let Some(ui) = w.upgrade() {
+                note.set_text(&ui.tr("Chỉ giọng đọc của app", "App voice only"));
+                mute_btn2.set_tooltip_text(Some(&ui.tr("Tắt tiếng", "Mute")));
+            }
+        });
+
+        for (btn, lang) in [(ui.vi_btn.clone(), "vi"), (ui.en_btn.clone(), "en")] {
+            let w = Rc::downgrade(&ui);
+            btn.connect_toggled(move |b| {
+                let Some(ui) = w.upgrade() else { return };
+                if b.is_active() && !ui.updating.get() {
+                    ui.engine.borrow_mut().set_lang(lang);
+                    ui.refresh();
+                }
+            });
+        }
+
+        dialogs::build_coffee(&ui, &ui.coffee_btn);
+
+        // Menu ứng dụng / phím tắt: Ctrl+, (⌘, khi chạy trên Mac) mở cài đặt như bản macOS.
+        if let Some(app) = ui.window.application() {
+            let pref = gio::SimpleAction::new("preferences", None);
+            let (w, sb) = (Rc::downgrade(&ui), settings_btn.clone());
+            pref.connect_activate(move |_, _| {
+                if let Some(ui) = w.upgrade() {
+                    ui.window.present();
+                    dialogs::show_settings(&ui, &sb);
+                }
+            });
+            app.add_action(&pref);
+            app.set_accels_for_action("app.preferences", &["<Primary>comma"]);
+            let about = gio::SimpleAction::new("about", None);
+            let w = Rc::downgrade(&ui);
+            about.connect_activate(move |_, _| {
+                if let Some(ui) = w.upgrade() {
+                    dialogs::show_about(&ui);
+                }
+            });
+            app.add_action(&about);
+            let quit = gio::SimpleAction::new("quit", None);
+            let a = app.clone();
+            quit.connect_activate(move |_, _| a.quit());
+            app.add_action(&quit);
+            app.set_accels_for_action("app.quit", &["<Primary>q"]);
+        }
+
+        let w = Rc::downgrade(&ui);
+        settings_btn.connect_clicked(move |b| {
+            if let Some(ui) = w.upgrade() {
+                dialogs::show_settings(&ui, b);
+            }
+        });
+
+        // Tooltip theo ngôn ngữ.
+        let w = Rc::downgrade(&ui);
+        let (mb, hb, ab, sb) = (mic_btn.clone(), help_btn.clone(), agents_btn.clone(), settings_btn.clone());
+        ui.vi_btn.connect_notify_local(Some("active"), move |_, _| {
+            if let Some(ui) = w.upgrade() {
+                mb.set_tooltip_text(Some(&ui.tr("Nhận dạng giọng nói trên Linux: đang phát triển. Hiện gõ lệnh ở ô bên trên.", "Voice input on Linux: in progress. Type commands in the box above for now.")));
+                hb.set_tooltip_text(Some(&ui.tr("Các lệnh", "Commands")));
+                ab.set_tooltip_text(Some(&ui.tr("Trợ lý AI", "AI agents")));
+                sb.set_tooltip_text(Some(&ui.tr("Cài đặt", "Settings")));
+            }
+        });
+
+        // Theme hệ thống.
+        let sm = adw::StyleManager::default();
+        ui.engine.borrow_mut().set_system_dark(sm.is_dark());
+        let w = Rc::downgrade(&ui);
+        sm.connect_dark_notify(move |sm| {
+            if let Some(ui) = w.upgrade() {
+                ui.engine.borrow_mut().set_system_dark(sm.is_dark());
+                ui.refresh();
+            }
+        });
+
+        // Vòng lặp ~30 lần/giây.
+        let w = Rc::downgrade(&ui);
+        glib::timeout_add_local(Duration::from_millis(33), move || match w.upgrade() {
+            Some(ui) => {
+                ui.refresh();
+                glib::ControlFlow::Continue
+            }
+            None => glib::ControlFlow::Break,
+        });
+
+        let w = Rc::downgrade(&ui);
+        ui.window.connect_close_request(move |_| {
+            if let Some(ui) = w.upgrade() {
+                ui.speech.borrow_mut().stop();
+                ui.engine.borrow_mut().close();
+            }
+            glib::Propagation::Proceed
+        });
+
+        // Chỉ để kiểm thử: JARVIS_RUN="open shell;;echo hi;;@settings" chạy lần lượt các lệnh cách nhau 1,5 giây
+        // ("@settings" mở bảng cài đặt).
+        if let Ok(list) = std::env::var("JARVIS_RUN") {
+            for (i, c) in list.split(";;").map(str::to_string).enumerate() {
+                let w = Rc::downgrade(&ui);
+                let sb = settings_btn.clone();
+                glib::timeout_add_local_once(Duration::from_millis(1500 * (i as u64 + 1)), move || {
+                    if let Some(ui) = w.upgrade() {
+                        if c == "@settings" {
+                            dialogs::show_settings(&ui, &sb);
+                            return;
+                        }
+                        ui.engine.borrow_mut().submit(&c);
+                        ui.refresh();
+                    }
+                });
+            }
+        }
+
+        ui.refresh_force();
+        ui.vi_btn.notify("active");
+        ui.window.present();
+        ui.term.view.grab_focus();
+        ui
+    }
+
+    /// Chạy một nhịp của động cơ: việc cần làm hộ, rồi vẽ lại nếu có gì đổi.
+    pub fn refresh(self: &Rc<Self>) {
+        if self.speech.borrow_mut().poll_ended() {
+            self.engine.borrow_mut().speech_ended();
+        }
+        let changed = self.engine.borrow_mut().tick();
+        let actions = self.engine.borrow_mut().take_actions();
+        for a in actions {
+            self.handle(a);
+        }
+        if changed {
+            self.update();
+        }
+    }
+
+    pub fn refresh_force(self: &Rc<Self>) {
+        self.engine.borrow_mut().tick();
+        self.update();
+    }
+
+    fn handle(self: &Rc<Self>, a: HostAction) {
+        match a {
+            HostAction::Speak { text, lang, rate, volume } => {
+                if !self.speech.borrow_mut().speak(&text, &lang, rate, volume) {
+                    self.engine.borrow_mut().speech_ended();
+                }
+            }
+            HostAction::StopSpeaking => self.speech.borrow_mut().stop(),
+            HostAction::Minimize { on } => {
+                if on {
+                    self.window.minimize();
+                } else {
+                    self.window.present();
+                }
+            }
+            HostAction::Fullscreen { on } => {
+                if on {
+                    self.window.fullscreen()
+                } else {
+                    self.window.unfullscreen()
+                }
+            }
+            HostAction::PickFolder { initial } => {
+                let d = gtk::FileDialog::builder().title(self.tr("Chọn thư mục làm việc", "Choose working folder")).modal(true).build();
+                d.set_initial_folder(Some(&gio::File::for_path(&initial)));
+                let w = Rc::downgrade(self);
+                d.select_folder(Some(&self.window), None::<&gio::Cancellable>, move |r| {
+                    if let (Some(ui), Ok(f)) = (w.upgrade(), r) {
+                        if let Some(p) = f.path() {
+                            ui.engine.borrow_mut().set_work_dir(&p.to_string_lossy());
+                            ui.refresh();
+                        }
+                    }
+                });
+            }
+            HostAction::Sound { name } => speech::play_sound(&name, &WidgetExt::display(&self.window)),
+        }
+    }
+
+    fn update(self: &Rc<Self>) {
+        let s = self.engine.borrow().snapshot();
+        let first = self.last.borrow().is_none();
+        let prev_focus = self.last.borrow().as_ref().map(|p| p.focus_tick);
+        let prev_lang = self.last.borrow().as_ref().map(|p| p.settings.lang.clone());
+        *self.last.borrow_mut() = Some(s.clone());
+        self.updating.set(true);
+
+        self.tint.borrow_mut().phase = s.phase;
+        self.status.set_text(&s.status);
+        self.heard.set_text(&s.heard);
+
+        // Phiên
+        if s.session_running {
+            self.session_dot.add_css_class("on");
+            self.session_label.set_text(&s.agent_title);
+        } else {
+            self.session_dot.remove_css_class("on");
+            self.session_label.set_text(&self.tr("Chưa có phiên", "No session"));
+        }
+
+        let accent = visuals::phase_colors(if s.phase == Phase::Off { Phase::Ready } else { s.phase })[0];
+        self.term.update(&s, (accent.0, accent.1, accent.2));
+
+        self.cmd_entry.set_placeholder_text(Some(&if s.session_running {
+            self.tr("Lệnh cho Jarvis: dừng, làm đi, trạng thái, gõ …, xuống 2 lần…", "Jarvis command: stop, do it, status, type …, down 2 times…")
+        } else {
+            self.tr("Gõ “open claude” hoặc “open kiro” rồi Enter…", "Type “open claude” or “open kiro”, then Enter…")
+        }));
+        self.quit_btn.set_visible(s.session_running);
+        self.keys_box.set_visible(s.session_running);
+        self.quit_btn.set_label(&self.tr("✕ Thoát", "✕ Quit"));
+        self.quit_btn.set_tooltip_text(Some(&self.tr(&format!("Đóng phiên {} và xoá terminal", s.agent_title), &format!("Close the {} session and clear the terminal", s.agent_title))));
+
+        // Độ trong suốt + màu nền của khung terminal.
+        self.alpha_scale.set_value(s.settings.term_alpha as f64);
+        self.alpha_scale.set_tooltip_text(Some(&self.tr("Độ trong suốt của terminal", "Terminal opacity")));
+        let base = if s.dark { "0,0,0" } else { "255,255,255" };
+        let panel = format!(".term-panel {{ background-color: rgba({base},{:.2}); }}", s.settings.term_alpha);
+        if *self.panel_sig.borrow() != panel {
+            self.panel_css.load_from_string(&panel);
+            *self.panel_sig.borrow_mut() = panel;
+        }
+
+        self.folder_label.set_text(&s.work_dir_label);
+        self.folder_btn.set_tooltip_text(Some(&format!("{}\n{}", s.settings.work_dir, self.tr("Chọn thư mục làm việc", "Choose working folder"))));
+
+        let vol = if s.settings.muted { 0.0 } else { s.settings.volume };
+        self.volume_scale.set_value(vol as f64);
+        self.volume_pct.set_text(&format!("{}%", (vol * 100.0).round() as i32));
+        self.volume_btn.set_icon_name(match vol {
+            v if v <= 0.001 => "jarvis-speaker-slash-symbolic",
+            v if v < 0.34 => "jarvis-speaker-1-symbolic",
+            v if v < 0.67 => "jarvis-speaker-2-symbolic",
+            _ => "jarvis-speaker-3-symbolic",
+        });
+        self.volume_btn.set_tooltip_text(Some(&self.tr("Bấm: chỉnh âm lượng", "Click: volume")));
+
+        self.vi_btn.set_active(s.settings.lang == "vi");
+        self.en_btn.set_active(s.settings.lang == "en");
+        if prev_lang.as_deref() != Some(s.settings.lang.as_str()) {
+            self.vi_btn.notify("active");
+            dialogs::build_coffee(self, &self.coffee_btn);
+        }
+
+        // Theme
+        if *self.theme.borrow() != s.settings.theme {
+            let sm = adw::StyleManager::default();
+            sm.set_color_scheme(match s.settings.theme.as_str() {
+                "dark" => adw::ColorScheme::ForceDark,
+                "light" => adw::ColorScheme::ForceLight,
+                _ => adw::ColorScheme::Default,
+            });
+            *self.theme.borrow_mut() = s.settings.theme.clone();
+        }
+
+        // Huy hiệu phím
+        {
+            let mut list = self.flashes.borrow_mut();
+            let now = Instant::now();
+            let mut births: HashMap<i32, Instant> = list.iter().map(|(f, b)| (f.id, *b)).collect();
+            list.clear();
+            for f in &s.flashes {
+                let b = *births.entry(f.id).or_insert(now);
+                list.push((f.clone(), b));
+            }
+            // Chỉ vẽ huy hiệu mới nhất cho dễ đọc khi phím đến liên tục (như ZStack của macOS, cái sau đè cái trước).
+            if list.len() > 1 {
+                let last = list.pop().unwrap();
+                list.retain(|(_, b)| b.elapsed().as_secs_f64() > 0.3);
+                list.push(last);
+            }
+        }
+        self.badges.queue_draw();
+
+        self.rebuild_agents(&s);
+        self.rebuild_help(&s);
+
+        self.updating.set(false);
+        if first || prev_focus != Some(s.focus_tick) {
+            self.term.view.grab_focus();
+        }
+    }
+
+    fn rebuild_agents(self: &Rc<Self>, s: &Snapshot) {
+        let sig = format!("{}|{}|{:?}", s.settings.lang, s.session_running, s.agents.iter().map(|a| (&a.id, &a.title, a.running)).collect::<Vec<_>>());
+        if *self.agents_sig.borrow() == sig {
+            return;
+        }
+        *self.agents_sig.borrow_mut() = sig;
+        while let Some(c) = self.agents_box.first_child() {
+            self.agents_box.remove(&c);
+        }
+        let pop = self.agents_box.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>();
+        let row = |icon: &str, title: &str| {
+            let b = gtk::Button::new();
+            let bx = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            bx.append(&gtk::Image::from_icon_name(icon));
+            let l = gtk::Label::builder().label(title).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build();
+            bx.append(&l);
+            b.set_child(Some(&bx));
+            b.add_css_class("flat");
+            b.add_css_class("menu-row");
+            b.set_hexpand(true);
+            b
+        };
+        for a in &s.agents {
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            let title = if a.running { format!("{} ●", self.tr(&format!("Mở {}", a.title), &format!("Open {}", a.title))) } else { self.tr(&format!("Mở {}", a.title), &format!("Open {}", a.title)) };
+            let b = row("jarvis-terminal-symbolic", &title);
+            b.set_tooltip_text(Some(&a.command));
+            let (w, id, p) = (Rc::downgrade(self), a.id.clone(), pop.clone());
+            b.connect_clicked(move |_| {
+                if let Some(p) = &p {
+                    p.popdown();
+                }
+                if let Some(ui) = w.upgrade() {
+                    ui.engine.borrow_mut().open_agent(&id);
+                    ui.refresh();
+                }
+            });
+            line.append(&b);
+            if !a.builtin {
+                let edit = gtk::Button::from_icon_name("jarvis-pencil-symbolic");
+                edit.add_css_class("flat");
+                let (w, a2, p) = (Rc::downgrade(self), a.clone(), pop.clone());
+                edit.connect_clicked(move |_| {
+                    if let Some(p) = &p {
+                        p.popdown();
+                    }
+                    if let Some(ui) = w.upgrade() {
+                        dialogs::edit_agent(&ui, Some(&a2));
+                    }
+                });
+                let del = gtk::Button::from_icon_name("jarvis-trash-symbolic");
+                del.add_css_class("flat");
+                let (w, id) = (Rc::downgrade(self), a.id.clone());
+                del.connect_clicked(move |_| {
+                    if let Some(ui) = w.upgrade() {
+                        ui.engine.borrow_mut().delete_agent(&id);
+                        ui.refresh();
+                    }
+                });
+                line.append(&edit);
+                line.append(&del);
+            }
+            self.agents_box.append(&line);
+        }
+        self.agents_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        let add = row("jarvis-plus-circle-symbolic", &self.tr("Tạo lệnh mở mới…", "New launcher…"));
+        let (w, p) = (Rc::downgrade(self), pop.clone());
+        add.connect_clicked(move |_| {
+            if let Some(p) = &p {
+                p.popdown();
+            }
+            if let Some(ui) = w.upgrade() {
+                dialogs::edit_agent(&ui, None);
+            }
+        });
+        self.agents_box.append(&add);
+        if s.session_running {
+            let close = row("jarvis-xmark-circle-symbolic", &self.tr("Đóng phiên", "Close session"));
+            let (w, p) = (Rc::downgrade(self), pop);
+            close.connect_clicked(move |_| {
+                if let Some(p) = &p {
+                    p.popdown();
+                }
+                if let Some(ui) = w.upgrade() {
+                    ui.engine.borrow_mut().close();
+                    ui.refresh();
+                }
+            });
+            self.agents_box.append(&close);
+        }
+    }
+
+    fn rebuild_help(self: &Rc<Self>, s: &Snapshot) {
+        let sig = s.settings.lang.clone();
+        if *self.help_sig.borrow() == sig {
+            return;
+        }
+        *self.help_sig.borrow_mut() = sig;
+        self.help_title.set_text(&self.tr("Lệnh (gõ ở ô dưới terminal)", "Commands (type in the box under the terminal)"));
+        while let Some(c) = self.help_box.first_child() {
+            self.help_box.remove(&c);
+        }
+        let note = gtk::Label::builder()
+            .label(self.tr(
+                "Gõ như khi nói với Jarvis. Câu không phải lệnh sẽ được dán vào CLI và Enter. Bấm một lệnh để điền vào ô.",
+                "Type as you'd talk to Jarvis. Anything that isn't a command is pasted into the CLI with Enter. Click a command to fill the box.",
+            ))
+            .wrap(true)
+            .xalign(0.0)
+            .max_width_chars(48)
+            .css_classes(["caption", "dim-label"])
+            .build();
+        self.help_box.append(&note);
+        for c in &s.commands {
+            let b = gtk::Button::new();
+            b.add_css_class("flat");
+            b.add_css_class("menu-row");
+            let col = gtk::Box::new(gtk::Orientation::Vertical, 1);
+            col.append(&gtk::Label::builder().label(&c.say).xalign(0.0).css_classes(["cmd-say"]).wrap(true).build());
+            col.append(&gtk::Label::builder().label(&c.what).xalign(0.0).wrap(true).max_width_chars(48).css_classes(["caption", "dim-label"]).build());
+            b.set_child(Some(&col));
+            let say = c.say.split(" / ").next().unwrap_or("").replace(['<', '>'], "").to_string();
+            let (w, box_) = (Rc::downgrade(self), self.help_box.clone());
+            b.connect_clicked(move |_| {
+                if let Some(ui) = w.upgrade() {
+                    if let Some(p) = box_.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
+                        p.popdown();
+                    }
+                    ui.cmd_entry.set_text(&say);
+                    ui.cmd_entry.grab_focus();
+                    ui.cmd_entry.set_position(-1);
+                }
+            });
+            self.help_box.append(&b);
+        }
+    }
+}

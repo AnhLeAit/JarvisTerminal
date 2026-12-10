@@ -24,3 +24,14 @@ venv/
 .vscode/
 .idea/
 *.swp
+
+# Rust workspace (backend + linux)
+/target/
+backend/target/
+linux/target/
+
+# Windows (WinUI 3)
+windows/**/bin/
+windows/**/obj/
+windows/**/*.user
+windows/.vs/

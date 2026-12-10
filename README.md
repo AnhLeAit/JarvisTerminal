@@ -7,6 +7,41 @@ Dùng được khi lái xe: không cần gõ hay nhìn màn hình.
 - `core/`: Rust (portable-pty + vt100). Chạy CLI trong PTY, dựng lại màn hình terminal, lọc khung/spinner, chỉ phát phần chữ mới.
 - `Sources/Jarvis`: SwiftUI. `SFSpeechRecognizer` on-device (wake word + tiếng Anh), PhoWhisper cục bộ (tiếng Việt), `AVSpeechSynthesizer` (đọc).
 
+## Windows và Linux
+Mỗi hệ có app riêng với giao diện native, dùng chung một backend Rust:
+
+| Thư mục | Nội dung |
+|---|---|
+| `core/` | PTY + giả lập terminal (Rust), dùng chung cho cả ba hệ |
+| `backend/` | Hiểu lệnh, trạng thái, cài đặt (cổng từ `Brain.swift`). Linux dùng trực tiếp, Windows gọi qua C API (`backend/src/ffi.rs`) |
+| `linux/` | App Linux: Rust + GTK4 + libadwaita |
+| `windows/` | App Windows: C# + WinUI 3 (Windows App SDK), Win2D, nền Mica |
+
+Cả hai bản có cùng bố cục, hiệu ứng và bộ icon với bản macOS (icon tự vẽ theo hình SF Symbols, sinh bằng `scripts/icon/gen_ui_icons.py`, vì SF Symbols không được phép dùng ngoài nền tảng Apple): quả cầu, sóng âm, nền cực quang đổi màu theo trạng thái, huy hiệu phím, terminal màu (chọn / sao chép, bấm để di con trỏ), các bảng âm lượng / lệnh / trợ lý / cà phê, cài đặt, trợ lý tuỳ chỉnh, lệnh “dừng” (gửi Esc) và “làm đi” (Tab + Enter, đọc lại gợi ý).
+
+Khác bản macOS: **chưa có nhận dạng giọng nói** (nút mic bị tắt). Gõ lệnh như khi nói vào ô dưới terminal (vd `mở kiro`, `dừng`, `làm đi`, `xuống 2 lần`); kết quả vẫn được đọc to bằng giọng của hệ thống.
+
+**Linux** (GTK 4.12+, libadwaita 1.5+; Ubuntu 24.04, Fedora 39 trở lên), script `scripts/linux.sh`:
+```
+./scripts/linux.sh deps       # cài GTK4, libadwaita, speech-dispatcher (apt / dnf / pacman / zypper)
+./scripts/linux.sh            # build (nếu mã nguồn đổi) rồi mở app
+./scripts/linux.sh dev        # bản debug, log in ra terminal
+./scripts/linux.sh install    # cài vào ~/.local, có mục trong menu ứng dụng (gỡ: uninstall)
+./scripts/linux.sh test       # test của core + backend
+```
+Phím: gõ như terminal bình thường; Ctrl+Shift+C / V để sao chép / dán. Giọng đọc: `spd-say`, không có thì `espeak-ng`.
+
+**Windows** (Windows 10 1809+ / 11; cần Rust với Visual Studio Build Tools, và .NET 8 SDK), script `scripts\windows.cmd` (gọi `scripts\windows.ps1`):
+```
+scripts\windows.cmd            # build bản Release rồi mở app
+scripts\windows.cmd dev        # bản Debug, xem lỗi trong cửa sổ dòng lệnh
+scripts\windows.cmd publish    # thư mục chạy được, không cần cài: dist\windows-x64\
+scripts\windows.cmd test       # test của backend
+```
+Thêm `-Arch arm64` cho máy Windows ARM. Script tự build `backend` (Rust) và chép `jarvis_backend.dll` cạnh file .exe. Phím: Ctrl+C sao chép khi đang chọn chữ (không chọn thì gửi ^C), Ctrl+V dán. Giọng đọc tiếng Việt cần cài gói giọng nói tiếng Việt trong Cài đặt Windows.
+
+CI (`.github/workflows/desktop.yml`) build và test cả hai bản trên Ubuntu 24.04 và Windows. Workflow chỉ chạy khi bấm tay: GitHub → Actions → desktop → Run workflow, chọn `both`, `windows` hoặc `linux`. Bản build tải ở mục Artifacts của lần chạy (giữ 7 ngày).
+
 ## Yêu cầu
 macOS 26 trở lên, Xcode, Rust (`~/.cargo/bin`).
 

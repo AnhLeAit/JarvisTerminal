@@ -260,9 +260,22 @@ pub unsafe extern "C" fn jv_start(
     let Ok(pair) = pty.openpty(PtySize { rows: ROWS, cols: COLS, pixel_width: 0, pixel_height: 0 }) else {
         return std::ptr::null_mut();
     };
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    let mut cmd = CommandBuilder::new(shell);
-    cmd.args(["-l", "-i", "-c", &format!("exec {command}")]);
+    #[cfg(unix)]
+    let mut cmd = {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| {
+            if std::path::Path::new("/bin/zsh").exists() { "/bin/zsh".into() } else { "/bin/bash".into() }
+        });
+        let mut cmd = CommandBuilder::new(shell);
+        cmd.args(["-l", "-i", "-c", &format!("exec {command}")]);
+        cmd
+    };
+    // Windows: chạy qua cmd.exe để tìm được lệnh .cmd / .bat (vd claude.cmd do npm cài).
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut cmd = CommandBuilder::new(std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into()));
+        cmd.args(["/D", "/C", &command]);
+        cmd
+    };
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("LANG", "en_US.UTF-8");
@@ -359,6 +372,7 @@ pub unsafe extern "C" fn jv_stop(s: *mut Session) {
     let _ = s.tx.send(Msg::Stop);
     if let Ok(mut c) = s.child.lock() {
         // Child là trưởng phiên (setsid) nên pid cũng là id nhóm: giết cả nhóm, gồm các tiến trình con (MCP server...).
+        #[cfg(unix)]
         if let Some(pid) = c.process_id() {
             let pg = pid as libc::pid_t;
             libc::killpg(pg, libc::SIGHUP);

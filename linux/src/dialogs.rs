@@ -1,0 +1,380 @@
+//! Cài đặt (AdwPreferencesDialog), sửa lệnh mở trợ lý (AdwAlertDialog), mời cà phê và giới thiệu.
+
+use crate::ui::Ui;
+use adw::prelude::*;
+use gtk::{gdk, gio, glib};
+use jarvis_backend::engine::AgentView;
+use std::rc::Rc;
+
+const EMAIL: &str = "anhle.ait@gmail.com";
+const PHONE: &str = "0838059792";
+const NAME: &str = "LÊ NGỌC ANH";
+const WISE_URL: &str = "https://wise.com/pay/me/ngocl293";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn texture(bytes: &'static [u8]) -> Option<gdk::Texture> {
+    gdk::Texture::from_bytes(&glib::Bytes::from_static(bytes)).ok()
+}
+
+fn copy(w: &impl IsA<gtk::Widget>, text: &str) {
+    w.clipboard().set_text(text);
+}
+
+fn open_uri(ui: &Ui, uri: &str) {
+    gtk::UriLauncher::new(uri).launch(Some(&ui.window), None::<&gio::Cancellable>, |_| {});
+}
+
+/// Nút “☕ Coffee” và thẻ mời cà phê (MoMo / VietQR hoặc Wise), dựng lại khi đổi ngôn ngữ.
+pub fn build_coffee(ui: &Rc<Ui>, btn: &gtk::MenuButton) {
+    let label = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    label.append(&gtk::Image::from_icon_name("jarvis-coffee-symbolic"));
+    label.append(&gtk::Label::new(Some("Coffee")));
+    btn.set_child(Some(&label));
+    btn.set_tooltip_text(Some(&ui.tr("Mời mình ly cà phê", "Buy me a coffee")));
+
+    let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).width_request(340).margin_top(8).margin_bottom(8).margin_start(8).margin_end(8).build();
+    outer.append(&gtk::Label::builder().label(format!("☕ {}", ui.tr("Mời mình ly cà phê", "Buy me a coffee"))).xalign(0.0).css_classes(["heading"]).build());
+    outer.append(
+        &gtk::Label::builder()
+            .label(ui.tr(
+                "Mình làm app này để bạn không phải làm nó nữa. Nếu bạn thấy thích những gì mình đang làm, hãy mời mình một ly cà phê nhé. Cảm ơn bạn rất nhiều!",
+                "I built this so you don’t have to. If you like what I’m doing, feel free to buy me a coffee. Thank you so much!",
+            ))
+            .wrap(true)
+            .xalign(0.0)
+            .max_width_chars(44)
+            .build(),
+    );
+
+    let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).vhomogeneous(false).build();
+    let switcher = gtk::StackSwitcher::builder().stack(&stack).halign(gtk::Align::Center).build();
+    outer.append(&switcher);
+
+    // MoMo / VietQR
+    let momo = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    if let Some(t) = texture(include_bytes!("../../Resources/MomoQR.png")) {
+        let pic = gtk::Picture::for_paintable(&t);
+        pic.set_size_request(230, 243);
+        pic.set_halign(gtk::Align::Center);
+        pic.add_css_class("qr");
+        momo.append(&pic);
+    }
+    momo.append(&gtk::Label::builder().label(ui.tr("Quét bằng MoMo hoặc app ngân hàng (VietQR)", "Scan with MoMo or any banking app (VietQR)")).css_classes(["caption", "dim-label"]).build());
+    let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).css_classes(["card", "pad"]).build();
+    card.append(&gtk::Label::builder().label("MoMo").xalign(0.0).css_classes(["caption", "dim-label"]).build());
+    card.append(&gtk::Label::builder().label(PHONE).xalign(0.0).selectable(true).css_classes(["title-2", "monospace"]).build());
+    card.append(&gtk::Label::builder().label(NAME).xalign(0.0).css_classes(["heading"]).build());
+    momo.append(&card);
+    let copy_phone = gtk::Button::with_label(&ui.tr("Sao chép số MoMo", "Copy MoMo number"));
+    let done = ui.tr("Đã sao chép ✓", "Copied ✓");
+    let d = done.clone();
+    copy_phone.connect_clicked(move |b| {
+        copy(b, PHONE);
+        b.set_label(&d);
+    });
+    momo.append(&copy_phone);
+    stack.add_titled(&momo, Some("momo"), "MoMo");
+
+    // Wise
+    let wise = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    if let Some(t) = texture(include_bytes!("../../Resources/WiseQR.png")) {
+        let pic = gtk::Picture::for_paintable(&t);
+        pic.set_size_request(200, 263);
+        pic.set_halign(gtk::Align::Center);
+        pic.add_css_class("qr");
+        wise.append(&pic);
+    }
+    wise.append(&gtk::Label::builder().label(ui.tr("Quét bằng điện thoại, hoặc trả từ tài khoản Wise", "Scan with your phone, or pay from your Wise account")).css_classes(["caption", "dim-label"]).build());
+    let row = gtk::Box::builder().spacing(8).halign(gtk::Align::Center).build();
+    let open = gtk::Button::with_label(&ui.tr("Mở Wise", "Open Wise"));
+    open.add_css_class("suggested-action");
+    let w = Rc::downgrade(ui);
+    open.connect_clicked(move |_| {
+        if let Some(ui) = w.upgrade() {
+            open_uri(&ui, WISE_URL);
+        }
+    });
+    let copy_link = gtk::Button::with_label(&ui.tr("Sao chép link", "Copy link"));
+    let d = done.clone();
+    copy_link.connect_clicked(move |b| {
+        copy(b, WISE_URL);
+        b.set_label(&d);
+    });
+    row.append(&open);
+    row.append(&copy_link);
+    wise.append(&row);
+    stack.add_titled(&wise, Some("wise"), "Wise");
+    outer.append(&stack);
+
+    outer.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    outer.append(&gtk::Label::builder().label(ui.tr("Góp ý / phản hồi", "Feedback / contact")).xalign(0.0).css_classes(["caption", "dim-label"]).build());
+    outer.append(&gtk::Label::builder().label(EMAIL).xalign(0.0).selectable(true).css_classes(["monospace"]).build());
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let copy_mail = gtk::Button::with_label(&ui.tr("Sao chép email", "Copy email"));
+    copy_mail.connect_clicked(move |b| {
+        copy(b, EMAIL);
+        b.set_label(&done);
+    });
+    let send = gtk::Button::with_label(&ui.tr("Gửi email", "Send email"));
+    let w = Rc::downgrade(ui);
+    send.connect_clicked(move |_| {
+        if let Some(ui) = w.upgrade() {
+            open_uri(&ui, &format!("mailto:{EMAIL}?subject=JarvisTerminal%20feedback"));
+        }
+    });
+    row.append(&copy_mail);
+    row.append(&send);
+    outer.append(&row);
+
+    let pop = gtk::Popover::builder().child(&outer).build();
+    pop.set_position(gtk::PositionType::Top);
+    btn.set_popover(Some(&pop));
+}
+
+fn scale_row(title: &str, icon: &str, min: f64, max: f64, value: f64, on: impl Fn(f64) + 'static) -> adw::ActionRow {
+    let row = adw::ActionRow::builder().title(title).build();
+    row.add_prefix(&gtk::Image::from_icon_name(icon));
+    let s = gtk::Scale::with_range(gtk::Orientation::Horizontal, min, max, 0.05);
+    s.set_value(value);
+    s.set_width_request(180);
+    s.set_draw_value(false);
+    s.set_valign(gtk::Align::Center);
+    s.connect_value_changed(move |s| on(s.value()));
+    row.add_suffix(&s);
+    row
+}
+
+fn combo_row(title: &str, icon: &str, items: &[String], selected: usize, on: impl Fn(u32) + 'static) -> adw::ComboRow {
+    let model = gtk::StringList::new(&items.iter().map(|s| s.as_str()).collect::<Vec<_>>());
+    let row = adw::ComboRow::builder().title(title).model(&model).selected(selected as u32).build();
+    row.add_prefix(&gtk::Image::from_icon_name(icon));
+    row.connect_selected_notify(move |r| on(r.selected()));
+    row
+}
+
+/// Bảng cài đặt dạng popover có mũi tên chỉ vào nút ⚙ (như SettingsView của bản macOS, 360×560).
+pub fn show_settings(ui: &Rc<Ui>, anchor: &impl IsA<gtk::Widget>) {
+    let s = ui.engine.borrow().snapshot();
+    let set = s.settings.clone();
+    let dlg = gtk::Popover::builder().has_arrow(true).position(gtk::PositionType::Top).css_classes(["settings-pop"]).build();
+    let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_start(16).margin_end(16).margin_bottom(16).build();
+    let head = gtk::Box::builder().margin_start(22).margin_end(14).margin_top(14).margin_bottom(8).build();
+    head.append(&gtk::Label::builder().label(ui.tr("Cài đặt", "Settings")).xalign(0.0).hexpand(true).css_classes(["title-3"]).build());
+    let info = gtk::Button::builder().icon_name("jarvis-info-symbolic").css_classes(["flat", "circular"]).tooltip_text(ui.tr(&format!("Giới thiệu JarvisTerminal {VERSION}"), &format!("About JarvisTerminal {VERSION}"))).build();
+    let (w, d) = (Rc::downgrade(ui), dlg.clone());
+    info.connect_clicked(move |_| {
+        if let Some(ui) = w.upgrade() {
+            d.popdown();
+            show_about(&ui);
+        }
+    });
+    head.append(&info);
+    let scroll = gtk::ScrolledWindow::builder().child(&page).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build();
+    let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).width_request(360).height_request(560).build();
+    col.append(&head);
+    col.append(&scroll);
+    dlg.set_child(Some(&col));
+
+    macro_rules! with_engine {
+        ($ui:expr, |$e:ident| $body:expr) => {{
+            let w = Rc::downgrade($ui);
+            move |v| {
+                if let Some(ui) = w.upgrade() {
+                    {
+                        let mut $e = ui.engine.borrow_mut();
+                        #[allow(clippy::redundant_closure_call)]
+                        ($body)(v);
+                    }
+                    ui.refresh();
+                }
+            }
+        }};
+    }
+
+    // Chung
+    let general = adw::PreferencesGroup::new();
+    general.add(&combo_row(&ui.tr("Ngôn ngữ", "Language"), "jarvis-globe-symbolic", &["Tiếng Việt".into(), "English".into()], if set.lang == "en" { 1 } else { 0 }, with_engine!(ui, |e| |i: u32| e.set_lang(if i == 1 { "en" } else { "vi" }))));
+    let agents: Vec<(String, String)> = s.agents.iter().map(|a| (a.id.clone(), a.title.clone())).collect();
+    let sel = agents.iter().position(|a| a.0 == set.default_agent).unwrap_or(0);
+    let ids: Vec<String> = agents.iter().map(|a| a.0.clone()).collect();
+    general.add(&combo_row(&ui.tr("Trợ lý mặc định", "Default agent"), "jarvis-wand-symbolic", &agents.iter().map(|a| a.1.clone()).collect::<Vec<_>>(), sel, with_engine!(ui, |e| |i: u32| {
+        if let Some(id) = ids.get(i as usize) {
+            e.set_default_agent(id)
+        }
+    })));
+    let themes = ["system", "dark", "light"];
+    general.add(&combo_row(
+        &ui.tr("Giao diện", "Appearance"),
+        "jarvis-contrast-symbolic",
+        &[ui.tr("Theo hệ thống", "System"), ui.tr("Tối", "Dark"), ui.tr("Sáng", "Light")],
+        themes.iter().position(|t| *t == set.theme).unwrap_or(0),
+        with_engine!(ui, |e| |i: u32| e.set_theme(themes[(i as usize).min(2)])),
+    ));
+    page.append(&general);
+
+    // Giọng đọc
+    let voice = adw::PreferencesGroup::builder().title(ui.tr("Giọng đọc", "Voice")).build();
+    let engine_label = ui.speech.borrow().engine.label();
+    voice.set_description(Some(&if engine_label.is_empty() {
+        ui.tr("Chưa có giọng đọc: cài speech-dispatcher (vd: sudo apt install speech-dispatcher) hoặc espeak-ng.", "No voice found: install speech-dispatcher (e.g. sudo apt install speech-dispatcher) or espeak-ng.")
+    } else {
+        ui.tr(&format!("Đang dùng: {engine_label}"), &format!("Using: {engine_label}"))
+    }));
+    let mute = adw::SwitchRow::builder().title(ui.tr("Tắt tiếng", "Mute")).active(set.muted).build();
+    mute.add_prefix(&gtk::Image::from_icon_name("jarvis-speaker-slash-symbolic"));
+    mute.connect_active_notify(with_engine!(ui, |e| |r: &adw::SwitchRow| e.set_muted(r.is_active())));
+    voice.add(&mute);
+    voice.add(&scale_row(&ui.tr("Âm lượng", "Volume"), "jarvis-speaker-3-symbolic", 0.0, 1.0, set.volume as f64, with_engine!(ui, |e| |v: f64| e.set_volume(v as f32))));
+    voice.add(&scale_row(&ui.tr("Tốc độ đọc", "Speech rate"), "jarvis-gauge-symbolic", 0.2, 0.9, set.rate as f64, with_engine!(ui, |e| |v: f64| e.set_rate(v as f32))));
+    let test = adw::ActionRow::builder().title(ui.tr("Thử giọng", "Test voice")).activatable(true).build();
+    test.add_prefix(&gtk::Image::from_icon_name("jarvis-play-symbolic"));
+    let w = Rc::downgrade(ui);
+    test.connect_activated(move |_| {
+        if let Some(ui) = w.upgrade() {
+            let (lang, rate, vol) = {
+                let s = ui.engine.borrow().snapshot();
+                (s.settings.lang, s.settings.rate, s.settings.volume)
+            };
+            let t = if lang == "vi" { "Xin chào, tôi là JarvisTerminal." } else { "Hello, I am JarvisTerminal." };
+            ui.speech.borrow_mut().speak(t, &lang, rate, vol);
+        }
+    });
+    voice.add(&test);
+    page.append(&voice);
+
+    // Hành vi
+    let behavior = adw::PreferencesGroup::builder().title(ui.tr("Hành vi", "Behavior")).build();
+    let alert = adw::SwitchRow::builder()
+        .title(ui.tr("Tự báo khi CLI hỏi / xong việc", "Announce prompts and completion"))
+        .subtitle(ui.tr("Đọc câu hỏi xin quyền và báo khi trợ lý làm xong", "Read permission prompts aloud and say when the agent is done"))
+        .active(set.alert_prompts)
+        .build();
+    alert.add_prefix(&gtk::Image::from_icon_name("jarvis-bell-symbolic"));
+    alert.connect_active_notify(with_engine!(ui, |e| |r: &adw::SwitchRow| e.set_alert_prompts(r.is_active())));
+    behavior.add(&alert);
+    behavior.add(&scale_row(&ui.tr("Độ trong suốt terminal", "Terminal opacity"), "jarvis-contrast-symbolic", 0.1, 1.0, set.term_alpha as f64, with_engine!(ui, |e| |v: f64| e.set_term_alpha(v as f32))));
+    page.append(&behavior);
+
+    // Thư mục
+    let folder = adw::PreferencesGroup::builder().title(ui.tr("Thư mục làm việc", "Working folder")).build();
+    let frow = adw::ActionRow::builder().title(s.work_dir_label.clone()).subtitle(set.work_dir.clone()).subtitle_selectable(true).build();
+    frow.add_prefix(&gtk::Image::from_icon_name("jarvis-folder-symbolic"));
+    let choose = gtk::Button::builder().label(ui.tr("Chọn…", "Choose…")).valign(gtk::Align::Center).build();
+    let (w, d) = (Rc::downgrade(ui), dlg.clone());
+    choose.connect_clicked(move |_| {
+        if let Some(ui) = w.upgrade() {
+            d.popdown();
+            ui.engine.borrow_mut().request_pick_folder();
+            ui.refresh();
+        }
+    });
+    frow.add_suffix(&choose);
+    folder.add(&frow);
+    page.append(&folder);
+
+    // Giới thiệu
+    let about = adw::PreferencesGroup::new();
+    let arow = adw::ActionRow::builder().title(ui.tr("Giới thiệu JarvisTerminal", "About JarvisTerminal")).subtitle(VERSION).activatable(true).build();
+    arow.add_prefix(&gtk::Image::from_icon_name("jarvis-info-symbolic"));
+    let w = Rc::downgrade(ui);
+    let d = dlg.clone();
+    arow.connect_activated(move |_| {
+        if let Some(ui) = w.upgrade() {
+            d.popdown();
+            show_about(&ui);
+        }
+    });
+    about.add(&arow);
+    page.append(&about);
+
+    dlg.set_parent(anchor);
+    // Giữ bảng trong cửa sổ: dời sang trái nếu nút nằm sát mép phải (mũi tên vẫn chỉ vào nút).
+    let half = 360.0 / 2.0 + 2.0;
+    if let Some(p) = anchor.compute_point(&ui.window, &gtk::graphene::Point::new(anchor.width() as f32 / 2.0, 0.0)) {
+        let right = ui.window.width() as f32 - 12.0;
+        let over = p.x() + half - right;
+        if over > 0.0 {
+            dlg.set_offset(-(over.round() as i32), 0);
+        }
+    }
+    // Dựng lại mỗi lần mở để luôn đúng giá trị hiện tại; đóng thì gỡ ra.
+    dlg.connect_closed(|p| {
+        let p = p.clone();
+        glib::idle_add_local_once(move || p.unparent());
+    });
+    dlg.popup();
+}
+
+pub fn show_about(ui: &Rc<Ui>) {
+    let a = adw::AboutDialog::builder()
+        .application_name("JarvisTerminal")
+        .application_icon("dev.jarvis.JarvisTerminal")
+        .version(VERSION)
+        .developer_name(NAME)
+        .support_url(format!("mailto:{EMAIL}"))
+        .comments(ui.tr(
+            "Bọc kiro-cli / claude trong một terminal điều khiển bằng lời: gõ hoặc nói lệnh, nghe đọc kết quả.",
+            "Wraps kiro-cli / claude in a terminal you drive with words: type or say commands, hear the results.",
+        ))
+        .build();
+    a.present(Some(&ui.window));
+}
+
+/// Thêm (agent = None) hoặc sửa một lệnh mở trợ lý AI.
+pub fn edit_agent(ui: &Rc<Ui>, agent: Option<&AgentView>) {
+    let dlg = adw::AlertDialog::builder().heading(ui.tr("Lệnh mở trợ lý AI", "AI assistant launcher")).build();
+    let group = adw::PreferencesGroup::new();
+    let title = adw::EntryRow::builder().title(ui.tr("Tên (vd: Claude)", "Name (e.g. Claude)")).build();
+    let voice = adw::EntryRow::builder().title(ui.tr("Câu gọi (vd: Open Claude)", "Phrase (e.g. Open Claude)")).build();
+    let command = adw::EntryRow::builder().title(ui.tr("Lệnh (vd: claude)", "Command (e.g. claude)")).build();
+    command.add_css_class("monospace");
+    if let Some(a) = agent {
+        title.set_text(&a.title);
+        voice.set_text(&a.voice);
+        command.set_text(&a.command);
+    }
+    group.add(&title);
+    group.add(&voice);
+    group.add(&command);
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    col.append(&group);
+    col.append(
+        &gtk::Label::builder()
+            .label(ui.tr("Gõ câu gọi vào ô lệnh hoặc chọn trong menu ✦ để chạy lệnh này trong terminal.", "Type the phrase in the command box or pick it from the ✦ menu to run this command in the terminal."))
+            .wrap(true)
+            .xalign(0.0)
+            .css_classes(["caption", "dim-label"])
+            .build(),
+    );
+    dlg.set_extra_child(Some(&col));
+    dlg.add_response("cancel", &ui.tr("Huỷ", "Cancel"));
+    if agent.is_some() {
+        dlg.add_response("delete", &ui.tr("Xoá", "Delete"));
+        dlg.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+    }
+    dlg.add_response("save", &ui.tr("Lưu", "Save"));
+    dlg.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+    dlg.set_default_response(Some("save"));
+    dlg.set_close_response("cancel");
+    let valid = {
+        let (t, c, d) = (title.clone(), command.clone(), dlg.clone());
+        move || d.set_response_enabled("save", !t.text().trim().is_empty() && !c.text().trim().is_empty())
+    };
+    valid();
+    let v = valid.clone();
+    title.connect_changed(move |_| v());
+    command.connect_changed(move |_| valid());
+
+    let id = agent.map(|a| a.id.clone()).unwrap_or_default();
+    let w = Rc::downgrade(ui);
+    dlg.connect_response(None, move |_, r| {
+        let Some(ui) = w.upgrade() else { return };
+        match r {
+            "save" => ui.engine.borrow_mut().save_agent(&id, &title.text(), &command.text(), &voice.text()),
+            "delete" => ui.engine.borrow_mut().delete_agent(&id),
+            _ => return,
+        }
+        ui.refresh();
+    });
+    dlg.present(Some(&ui.window));
+}

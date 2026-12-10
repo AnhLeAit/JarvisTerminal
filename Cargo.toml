@@ -1,0 +1,11 @@
+# Workspace cho bản Windows / Linux. `core/` đứng riêng (build.sh của macOS build nó trực tiếp),
+# các crate ở đây dùng nó qua đường dẫn. Mọi bản build chung một thư mục `target/` ở gốc repo.
+[workspace]
+resolver = "2"
+members = ["backend", "linux"]
+exclude = ["core"]
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

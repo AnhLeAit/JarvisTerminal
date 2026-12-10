@@ -1,0 +1,320 @@
+using System.Numerics;
+using System.Text;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Text;
+using Microsoft.Graphics.Canvas.UI.Xaml;
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.System;
+using Windows.UI;
+
+namespace JarvisTerminal;
+
+/// <summary>
+/// Khung terminal tự vẽ theo lưới ô bằng Win2D (như Windows Terminal): màu, chữ đậm / nghiêng / gạch chân,
+/// con trỏ, cuộn, kéo chọn chữ và sao chép. Bấm một lần = đưa con trỏ soạn thảo tới đó (như bản macOS).
+/// Phím: Ctrl+C sao chép khi đang chọn chữ (không chọn thì gửi ^C), Ctrl+V dán.
+/// </summary>
+public sealed class TerminalCanvas : Grid
+{
+    public readonly CanvasControl Canvas = new();
+    public Func<int, bool, bool>? OnNamedKey;          // mã phím (xem Native.jb_key_named), shift
+    public Func<string, bool, bool, bool>? OnText;      // chữ, ctrl, alt
+    public Action<string>? OnPaste;
+    public Action<int, int>? OnClick;                   // dòng, cột ô
+    public Color Accent = Visuals.Hex(0x64d2ff);
+
+    Snapshot? _s;
+    float _font = 13, _cellW = 8, _cellH = 17;
+    int _scroll;                 // số dòng đã cuộn lên khỏi đáy
+    (int row, int col)? _selA, _selB;
+    Vector2 _pressAt;
+    bool _pressed;
+    char _highSurrogate;
+    string _fontFamily = "Consolas";
+    const float Pad = 14;
+
+    public TerminalCanvas()
+    {
+        IsTabStop = true;
+        AllowFocusOnInteraction = true;
+        UseSystemFocusVisuals = false;
+        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        Children.Add(Canvas);
+        Canvas.ClearColor = Microsoft.UI.Colors.Transparent;
+        Canvas.Draw += (_, e) => Draw(e.DrawingSession);
+        foreach (var f in new[] { "Cascadia Mono", "Cascadia Code", "Consolas" })
+            if (CanvasTextFormat.GetSystemFontFamilies().Contains(f)) { _fontFamily = f; break; }
+
+        PreviewKeyDown += OnKeyDown;
+        CharacterReceived += OnCharacter;
+        PointerPressed += (_, e) =>
+        {
+            Focus(FocusState.Pointer);
+            var pt = e.GetCurrentPoint(this);
+            if (!pt.Properties.IsLeftButtonPressed) return;
+            _pressed = true;
+            _pressAt = pt.Position.ToVector2();
+            _selA = _selB = CellAt(_pressAt);
+            CapturePointer(e.Pointer);
+            Canvas.Invalidate();
+        };
+        PointerMoved += (_, e) =>
+        {
+            if (!_pressed) return;
+            _selB = CellAt(e.GetCurrentPoint(this).Position.ToVector2());
+            Canvas.Invalidate();
+        };
+        PointerReleased += (_, e) =>
+        {
+            if (!_pressed) return;
+            _pressed = false;
+            ReleasePointerCapture(e.Pointer);
+            var at = e.GetCurrentPoint(this).Position.ToVector2();
+            bool moved = Vector2.Distance(at, _pressAt) > 4;
+            var mods = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) | InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control);
+            if (!moved)
+            {
+                _selA = _selB = null;
+                if (!mods.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down) && CellAt(at) is { } cell) OnClick?.Invoke(cell.row, cell.col);
+            }
+            Canvas.Invalidate();
+        };
+        PointerWheelChanged += (_, e) =>
+        {
+            int d = e.GetCurrentPoint(this).Properties.MouseWheelDelta;
+            int rows = _s?.Rows.Count ?? 0;
+            _scroll = Math.Clamp(_scroll + (d > 0 ? 3 : -3), 0, Math.Max(0, rows - VisibleRows));
+            Canvas.Invalidate();
+            e.Handled = true;
+        };
+        RightTapped += (_, e) =>
+        {
+            var menu = new MenuFlyout();
+            var copy = new MenuFlyoutItem { Text = Lang == "vi" ? "Sao chép" : "Copy", IsEnabled = SelectedText().Length > 0 };
+            copy.Click += (_, _) => CopySelection();
+            var paste = new MenuFlyoutItem { Text = Lang == "vi" ? "Dán" : "Paste" };
+            paste.Click += async (_, _) => await PasteClipboard();
+            menu.Items.Add(copy);
+            menu.Items.Add(paste);
+            menu.ShowAt(this, e.GetPosition(this));
+        };
+        SizeChanged += (_, _) => { Fit(); Canvas.Invalidate(); };
+    }
+
+    string Lang => _s?.Settings.Lang ?? "vi";
+
+    int VisibleRows => Math.Max(1, (int)((ActualHeight - Pad * 2) / _cellH));
+
+    int FirstRow => Math.Max(0, (_s?.Rows.Count ?? 0) - VisibleRows - _scroll);
+
+    /// <summary>Co chữ để vừa 110 cột, trong khoảng 8–15 px (như bản macOS).</summary>
+    void Fit()
+    {
+        float w = (float)ActualWidth;
+        if (w <= 0) return;
+        _font = Math.Clamp((w - 28) / (110 * 0.602f), 8, 15);
+        using var fmt = Format(false, false);
+        using var layout = new CanvasTextLayout(CanvasDevice.GetSharedDevice(), "MMMMMMMMMM", fmt, 1000, 100);
+        _cellW = (float)layout.LayoutBounds.Width / 10;
+        _cellH = (float)Math.Ceiling(_font * 1.3);
+    }
+
+    CanvasTextFormat Format(bool bold, bool italic) => new()
+    {
+        FontFamily = _fontFamily,
+        FontSize = _font,
+        FontWeight = bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
+        FontStyle = italic ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal,
+        WordWrapping = CanvasWordWrapping.NoWrap,
+        VerticalAlignment = CanvasVerticalAlignment.Top,
+    };
+
+    (int row, int col)? CellAt(Vector2 p)
+    {
+        if (_s == null || _s.Rows.Count == 0) return null;
+        int row = FirstRow + (int)((p.Y - Pad) / _cellH);
+        if (row < 0 || row >= _s.Rows.Count) return null;
+        int col = Math.Max(0, (int)Math.Round((p.X - Pad) / _cellW - 0.3));
+        return (row, col);
+    }
+
+    public void Update(Snapshot s)
+    {
+        bool grew = _s != null && s.Rows.Count != _s.Rows.Count;
+        _s = s;
+        if (grew && _scroll > 0) _scroll = Math.Min(_scroll, Math.Max(0, s.Rows.Count - VisibleRows));
+        if (_font <= 0 || _cellW <= 0) Fit();
+        Canvas.Invalidate();
+    }
+
+    // ---------- Vẽ ----------
+    static bool IsWide(int cp) =>
+        cp >= 0x1100 && (cp <= 0x115f || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0xf900 && cp <= 0xfaff)
+            || (cp >= 0xfe30 && cp <= 0xfe4f) || (cp >= 0xff00 && cp <= 0xff60) || (cp >= 0xffe0 && cp <= 0xffe6) || cp >= 0x1f300);
+
+    /// <summary>Từng ký tự của một đoạn kèm cột ô của nó.</summary>
+    static IEnumerable<(string ch, int col)> Cells(RunView r)
+    {
+        int col = r.Col;
+        var e = System.Globalization.StringInfo.GetTextElementEnumerator(r.Text);
+        while (e.MoveNext())
+        {
+            string ch = e.GetTextElement();
+            yield return (ch, col);
+            col += IsWide(char.ConvertToUtf32(ch, 0)) ? 2 : 1;
+        }
+    }
+
+    void Draw(CanvasDrawingSession ds)
+    {
+        var s = _s;
+        if (s == null) return;
+        var defFg = s.Dark ? Color.FromArgb(255, 235, 235, 235) : Color.FromArgb(255, 20, 20, 20);
+        if (s.Rows.Count == 0)
+        {
+            using var hint = Format(false, false);
+            hint.WordWrapping = CanvasWordWrapping.Wrap;
+            ds.DrawText(s.Hint, new Windows.Foundation.Rect(Pad, Pad, Math.Max(10, ActualWidth - Pad * 2), Math.Max(10, ActualHeight - Pad * 2)), Color.FromArgb(115, defFg.R, defFg.G, defFg.B), hint);
+            return;
+        }
+        int first = FirstRow, last = Math.Min(s.Rows.Count, first + VisibleRows + 1);
+        using var regular = Format(false, false);
+        using var bold = Format(true, false);
+        using var italic = Format(false, true);
+        using var boldItalic = Format(true, true);
+        var sel = SelectionRange();
+
+        for (int ri = first; ri < last; ri++)
+        {
+            float y = Pad + (ri - first) * _cellH;
+            var row = s.Rows[ri];
+            // Nền
+            foreach (var r in row)
+                if (r.Bg is uint bg)
+                    ds.FillRectangle(Pad + r.Col * _cellW, y, r.Cols * _cellW, _cellH, Visuals.Hex(bg));
+            // Vùng chọn
+            if (sel is { } range && ri >= range.Item1.Item1 && ri <= range.Item2.Item1)
+            {
+                var ((ar, ac), (br, bc)) = range;
+                int from = ri == ar ? ac : 0, to = ri == br ? bc : 400;
+                ds.FillRectangle(Pad + from * _cellW, y, Math.Max(1, to - from + 1) * _cellW, _cellH, Color.FromArgb(90, Accent.R, Accent.G, Accent.B));
+            }
+            // Con trỏ
+            if (s.Cursor is { } cur && cur.Row == ri && FocusState != FocusState.Unfocused)
+                ds.FillRectangle(Pad + cur.Col * _cellW, y, _cellW, _cellH, Color.FromArgb(220, Accent.R, Accent.G, Accent.B));
+            // Chữ
+            foreach (var r in row)
+            {
+                var fmt = r.Bold ? (r.Italic ? boldItalic : bold) : r.Italic ? italic : regular;
+                var fg = Visuals.Hex(r.Fg);
+                bool grid = r.Cols == new System.Globalization.StringInfo(r.Text).LengthInTextElements;
+                if (grid && r.Text.All(ch => ch < 0x2500 || ch > 0x259f))
+                    ds.DrawText(r.Text, Pad + r.Col * _cellW, y, fg, fmt);
+                else
+                    // Ký tự rộng / ký tự vẽ khung: đặt từng ký tự đúng ô để lưới không lệch.
+                    foreach (var (ch, col) in Cells(r))
+                        if (ch != " ") ds.DrawText(ch, Pad + col * _cellW, y, fg, fmt);
+                if (r.Underline)
+                    ds.DrawLine(Pad + r.Col * _cellW, y + _cellH - 2, Pad + (r.Col + r.Cols) * _cellW, y + _cellH - 2, fg, 1);
+            }
+        }
+    }
+
+    // ---------- Chọn / sao chép ----------
+    ((int, int), (int, int))? SelectionRange()
+    {
+        if (_selA is not { } a || _selB is not { } b || a == b) return null;
+        return (a.row < b.row || (a.row == b.row && a.col <= b.col)) ? (a, b) : (b, a);
+    }
+
+    string SelectedText()
+    {
+        if (_s == null || SelectionRange() is not { } range) return "";
+        var ((ar, ac), (br, bc)) = range;
+        var sb = new StringBuilder();
+        for (int ri = ar; ri <= br && ri < _s.Rows.Count; ri++)
+        {
+            var line = new SortedDictionary<int, string>();
+            foreach (var r in _s.Rows[ri])
+                foreach (var (ch, col) in Cells(r)) line[col] = ch;
+            int from = ri == ar ? ac : 0, to = ri == br ? bc : int.MaxValue;
+            var text = new StringBuilder();
+            int w = from;
+            foreach (var (col, ch) in line)
+            {
+                if (col < from || col > to) continue;
+                while (w < col) { text.Append(' '); w++; }
+                text.Append(ch);
+                w = col + 1;
+            }
+            sb.Append(text.ToString().TrimEnd());
+            if (ri < br) sb.Append("\r\n");
+        }
+        return sb.ToString();
+    }
+
+    void CopySelection()
+    {
+        var t = SelectedText();
+        if (t.Length == 0) return;
+        var dp = new DataPackage();
+        dp.SetText(t);
+        Clipboard.SetContent(dp);
+        _selA = _selB = null;
+        Canvas.Invalidate();
+    }
+
+    async Task PasteClipboard()
+    {
+        var c = Clipboard.GetContent();
+        if (c.Contains(StandardDataFormats.Text)) OnPaste?.Invoke(await c.GetTextAsync());
+    }
+
+    // ---------- Phím ----------
+    void OnKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        bool Down(VirtualKey k) => InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        bool ctrl = Down(VirtualKey.Control), shift = Down(VirtualKey.Shift), alt = Down(VirtualKey.Menu);
+        int code = e.Key switch
+        {
+            VirtualKey.Up => 1, VirtualKey.Down => 2, VirtualKey.Left => 3, VirtualKey.Right => 4,
+            VirtualKey.Home => 5, VirtualKey.End => 6, VirtualKey.PageUp => 7, VirtualKey.PageDown => 8,
+            VirtualKey.Delete => 9, VirtualKey.Escape => 10, VirtualKey.Back => 11, VirtualKey.Enter => 12,
+            VirtualKey.Tab => shift ? 14 : 13,
+            _ => 0,
+        };
+        if (code != 0)
+        {
+            if (OnNamedKey?.Invoke(code, shift) == true) { e.Handled = true; _scroll = 0; }
+            return;
+        }
+        if (ctrl && e.Key == VirtualKey.C && (shift || SelectedText().Length > 0)) { CopySelection(); e.Handled = true; return; }
+        if (ctrl && e.Key == VirtualKey.V) { _ = PasteClipboard(); e.Handled = true; return; }
+        if (ctrl && e.Key >= VirtualKey.A && e.Key <= VirtualKey.Z)
+        {
+            string letter = ((char)('a' + (e.Key - VirtualKey.A))).ToString();
+            if (OnText?.Invoke(letter, true, false) == true) { e.Handled = true; _scroll = 0; }
+            return;
+        }
+        if (alt && e.Key >= VirtualKey.A && e.Key <= VirtualKey.Z)
+        {
+            string letter = ((char)('a' + (e.Key - VirtualKey.A))).ToString();
+            if (OnText?.Invoke(letter, false, true) == true) e.Handled = true;
+        }
+    }
+
+    /// <summary>Chữ đã qua bàn phím / bộ gõ (gồm tiếng Việt Telex / VNI của Windows và Unikey).</summary>
+    void OnCharacter(UIElement sender, CharacterReceivedRoutedEventArgs e)
+    {
+        char c = e.Character;
+        if (char.IsHighSurrogate(c)) { _highSurrogate = c; e.Handled = true; return; }
+        string text = char.IsLowSurrogate(c) && _highSurrogate != 0 ? new string([_highSurrogate, c]) : c.ToString();
+        _highSurrogate = '\0';
+        if (char.IsControl(c)) return; // phím điều khiển đã xử lý ở KeyDown
+        if (OnText?.Invoke(text, false, false) == true) { e.Handled = true; _scroll = 0; }
+    }
+}

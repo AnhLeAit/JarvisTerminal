@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=JarvisTerminal
+Comment=Drive kiro-cli / claude with words: type or say commands, hear the results
+Comment[vi]=Điều khiển kiro-cli / claude bằng lời: gõ hoặc nói lệnh, nghe đọc kết quả
+Exec=jarvis-terminal
+Icon=dev.jarvis.JarvisTerminal
+Terminal=false
+Categories=Development;Utility;TerminalEmulator;
+StartupWMClass=dev.jarvis.JarvisTerminal

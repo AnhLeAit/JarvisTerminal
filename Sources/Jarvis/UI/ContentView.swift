@@ -46,6 +46,12 @@ struct ContentView: View {
                 Button(brain.tr("Thử lại", "Retry")) { brain.startListening() }
                     .buttonStyle(.glass)
             }
+            Label("Mac Edition", systemImage: "apple.logo")
+                .labelStyle(.titleAndIcon)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .glassEffect(.regular, in: .capsule)
             HStack(spacing: 7) {
                 Circle().fill(brain.sessionRunning ? .green : .gray).frame(width: 8, height: 8)
                 Text(brain.sessionRunning ? brain.agent.title : brain.tr("Chưa có phiên", "No session"))

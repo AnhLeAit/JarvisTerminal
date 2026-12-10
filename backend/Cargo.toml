@@ -1,0 +1,19 @@
+[package]
+name = "jarvis-backend"
+version = "0.1.0"
+edition = "2021"
+description = "Phần dùng chung của JarvisTerminal cho Windows và Linux: PTY, hiểu lệnh, trạng thái, cài đặt."
+
+# rlib: app Linux (Rust + GTK4) dùng trực tiếp.
+# cdylib: C API (src/ffi.rs) cho app Windows (C# + WinUI 3) gọi qua P/Invoke.
+[lib]
+name = "jarvis_backend"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+jarvis_core = { path = "../core" }
+directories = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-normalization = "0.1"
+unicode-width = "0.2"

@@ -1,0 +1,74 @@
+//! Bọc an toàn quanh lõi Rust (C ABI của `core/`) để chạy CLI trong PTY.
+
+use jarvis_core as core;
+use std::ffi::{c_char, c_void, CStr, CString};
+use std::sync::mpsc::Sender;
+
+#[derive(Debug)]
+pub enum Event {
+    Screen(String),
+    Styled(String),
+    /// Dòng trong `Styled`, cột UTF-16, hiện / ẩn.
+    Cursor { line: usize, col: usize, visible: bool },
+    Speak(String),
+    Exit,
+}
+
+pub struct Pty {
+    handle: *mut core::Session,
+}
+
+// Session của lõi tự khoá bên trong (Mutex) nên dùng được từ nhiều luồng.
+unsafe impl Send for Pty {}
+unsafe impl Sync for Pty {}
+
+extern "C" fn callback(user: *mut c_void, kind: i32, text: *const c_char) {
+    // SAFETY: `user` là Box<Sender<Event>> cố ý để sống đến hết chương trình (luồng của lõi có thể gọi muộn).
+    let tx = unsafe { &*(user as *const Sender<Event>) };
+    let s = if text.is_null() { String::new() } else { unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned() };
+    let ev = match kind {
+        core::EV_SCREEN => Event::Screen(s),
+        core::EV_STYLED => Event::Styled(s),
+        core::EV_SPEAK => Event::Speak(s),
+        core::EV_CURSOR => {
+            let p: Vec<usize> = s.split(' ').filter_map(|x| x.parse().ok()).collect();
+            if p.len() != 3 {
+                return;
+            }
+            Event::Cursor { line: p[0], col: p[1], visible: p[2] != 0 }
+        }
+        _ => Event::Exit,
+    };
+    let _ = tx.send(ev);
+}
+
+impl Pty {
+    pub fn start(command: &str, cwd: &str, tx: Sender<Event>) -> Option<Pty> {
+        let c = CString::new(command).ok()?;
+        let d = CString::new(cwd).ok()?;
+        let user = Box::into_raw(Box::new(tx)) as *mut c_void;
+        let h = unsafe { core::jv_start(c.as_ptr(), d.as_ptr(), callback, user) };
+        if h.is_null() {
+            drop(unsafe { Box::from_raw(user as *mut Sender<Event>) });
+            return None;
+        }
+        Some(Pty { handle: h })
+    }
+
+    /// Dán chữ rồi (tuỳ chọn) nhấn Enter. Có Enter thì chặn ~80 ms: gọi từ luồng nền.
+    pub fn send(&self, text: &str, enter: bool) {
+        if let Ok(c) = CString::new(text.replace('\0', "")) {
+            unsafe { core::jv_send(self.handle, c.as_ptr(), enter as i32) };
+        }
+    }
+
+    pub fn send_raw(&self, bytes: &[u8]) {
+        unsafe { core::jv_send_raw(self.handle, bytes.as_ptr(), bytes.len()) };
+    }
+}
+
+impl Drop for Pty {
+    fn drop(&mut self) {
+        unsafe { core::jv_stop(self.handle) };
+    }
+}

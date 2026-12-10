@@ -1,0 +1,65 @@
+# Build và kiểm thử bản Windows (WinUI 3) và Linux (GTK4) trên máy thật của từng hệ.
+# Chỉ chạy khi bấm tay (để kiểm soát chi phí phút chạy của repo private):
+#   github.com -> repo -> Actions -> desktop -> Run workflow -> chọn nhánh và hệ cần build.
+name: desktop
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Hệ cần build"
+        type: choice
+        options: [both, windows, linux]
+        default: both
+
+# Bấm chạy lại khi lần trước chưa xong: huỷ lần cũ, không tốn phút chạy hai lần.
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    if: inputs.platform != 'windows'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: GTK4 + libadwaita
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libadwaita-1-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test core + backend
+        run: ./scripts/linux.sh test
+      - name: Build Linux app
+        run: ./scripts/linux.sh build
+      - uses: actions/upload-artifact@v4
+        with:
+          retention-days: 7
+          name: jarvis-terminal-linux-x64
+          path: |
+            target/release/jarvis-terminal
+            linux/data/
+            scripts/linux.sh
+
+  windows:
+    if: inputs.platform != 'linux'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Test backend
+        run: .\scripts\windows.cmd test
+      - name: Build WinUI 3 app
+        run: .\scripts\windows.cmd publish -Arch x64
+      - uses: actions/upload-artifact@v4
+        with:
+          retention-days: 7
+          name: JarvisTerminal-windows-x64
+          path: dist/windows-x64/

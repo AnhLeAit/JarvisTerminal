@@ -1,0 +1,188 @@
+/* JarvisTerminal (Linux). Nền cực quang vẽ bằng Cairo nằm dưới cùng; các lớp phía trên trong suốt. */
+
+window.jarvis,
+window.jarvis toolbarview,
+window.jarvis headerbar {
+  background: transparent;
+  box-shadow: none;
+}
+
+window.jarvis headerbar {
+  min-height: 96px;
+  padding: 0 10px 0 4px;
+}
+
+.status-title {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.heard {
+  font-size: 12px;
+}
+
+.session-pill {
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  background: alpha(currentColor, 0.08);
+  border: 1px solid alpha(currentColor, 0.12);
+}
+
+/* Nhãn phiên bản ở góc trên bên phải. */
+.edition {
+  padding: 5px 10px;
+  margin-right: 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.75;
+  background: alpha(currentColor, 0.06);
+  border: 1px solid alpha(currentColor, 0.12);
+}
+
+.dot {
+  min-width: 8px;
+  min-height: 8px;
+  border-radius: 4px;
+  background: #8e8e93;
+  transition: background 300ms ease;
+}
+
+.dot.on {
+  background: #30d158;
+}
+
+/* Khung terminal: nền đặt động theo độ trong suốt (ui.rs). */
+.term-panel {
+  border-radius: 22px;
+  border: 1px solid alpha(currentColor, 0.12);
+}
+
+.term-panel scrolledwindow,
+textview.jarvis-term,
+textview.jarvis-term text {
+  background: transparent;
+}
+
+textview.jarvis-term {
+  font-family: "JetBrains Mono", "DejaVu Sans Mono", "Liberation Mono", monospace;
+}
+
+separator.faint {
+  opacity: 0.3;
+}
+
+.prompt {
+  font-family: monospace;
+  font-size: 14px;
+  opacity: 0.5;
+}
+
+entry.cmd-entry {
+  font-family: monospace;
+  font-size: 12.5px;
+  background: transparent;
+  box-shadow: none;
+  border: none;
+  outline: none;
+  min-height: 24px;
+  padding: 0;
+}
+
+button.key-btn {
+  font-family: monospace;
+  font-size: 11px;
+  font-weight: 500;
+  min-height: 0;
+  min-width: 0;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: alpha(currentColor, 0.12);
+}
+
+button.quit-btn {
+  font-size: 11px;
+  font-weight: 600;
+  min-height: 0;
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: #ff453a;
+  background: alpha(#ff453a, 0.18);
+}
+
+/* Nút kính: tròn 44 px như GlassButton của bản macOS. */
+button.glass,
+menubutton.glass > button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 22px;
+  background: alpha(currentColor, 0.08);
+  border: 1px solid alpha(currentColor, 0.14);
+  box-shadow: inset 0 1px alpha(white, 0.16);
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+button.glass:hover,
+menubutton.glass > button:hover {
+  background: alpha(currentColor, 0.15);
+}
+
+button.glass:active,
+menubutton.glass > button:checked,
+menubutton.glass > button:active {
+  background: alpha(currentColor, 0.22);
+}
+
+button.glass.pill,
+menubutton.glass.pill > button {
+  padding: 0 14px;
+}
+
+.lang-seg button {
+  min-width: 40px;
+  min-height: 28px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+button.menu-row {
+  padding: 7px 10px;
+  border-radius: 8px;
+}
+
+.cmd-say {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.card.pad {
+  padding: 12px;
+  border-radius: 14px;
+}
+
+picture.qr {
+  border-radius: 16px;
+}
+
+/* Bảng cài đặt: nền đậm, trong mờ, bo 18 px, mũi tên cùng màu (GTK không làm mờ được phía sau cửa sổ,
+   nên dùng nền gần đặc + viền sáng + bóng để giống kính mờ của bản macOS). */
+popover.settings-pop > contents,
+popover.settings-pop > arrow {
+  background-color: alpha(@window_bg_color, 0.985);
+  background-image: linear-gradient(180deg, alpha(white, 0.06), alpha(white, 0.0) 40%);
+  border: 1px solid alpha(white, 0.14);
+}
+
+popover.settings-pop > contents {
+  padding: 0;
+  border-radius: 18px;
+  box-shadow: 0 18px 48px alpha(black, 0.45), inset 0 1px alpha(white, 0.12);
+}
+
+popover.settings-pop preferencesgroup > box > box > .boxed-list,
+popover.settings-pop list.boxed-list {
+  background-color: alpha(currentColor, 0.06);
+}
