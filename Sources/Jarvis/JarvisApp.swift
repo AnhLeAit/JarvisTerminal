@@ -122,19 +122,11 @@ enum AppInfo {
 struct AboutView: View {
     let brain: Brain
     @State private var copied = false
-    private var picture: NSImage? {
-        Bundle.main.url(forResource: "AboutPicture", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let picture {
-                Image(nsImage: picture)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
+            // Hình minh hoạ tự vẽ (không dùng ảnh có bản quyền).
+            HandsFreeIllustration(vi: brain.lang == .vi)
             HStack(spacing: 12) {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable().frame(width: 56, height: 56)
