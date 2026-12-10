@@ -1022,6 +1022,11 @@ final class Brain {
             typeIntoTerminal(t); return
         }
 
+        // "Jarvis đâu rồi, mau ra đây": câu dài hơn 5 từ nên xét riêng, trước mọi luật khác (tránh bị gửi cho CLI).
+        if words.count <= 10, any(["dau roi mau ra", "mau ra day", "ra day mau", "ra day di", "jarvis dau roi", "where are you", "get over here", "come out here"]) {
+            perform("front"); return
+        }
+
         // Hỏi trạng thái ("đọc trạng thái", "Kiro sao rồi"…): đọc mấy dòng cuối, kể cả khi câu có tên trợ lý,
         // không bao giờ hiểu thành lệnh mở (mở lại = tắt phiên đang chạy).
         let asksStatus = words.count <= 10 && any(["ket qua", "trang thai", "tinh hinh", "tinh trang", "dong cuoi", "doc status", "last lines", "the nao roi", "sao roi", "ra sao roi", "xong chua", "toi dau roi",
