@@ -1,6 +1,24 @@
 import AVFoundation
+import AppKit
 import Speech
 import Foundation
+
+/// Nhật ký chẩn đoán mic (~/Library/Logs/JarvisTerminal/listener.log): mức âm, lúc ghi / chốt lệnh, kết quả nhận dạng.
+enum ListenLog {
+    private static let q = DispatchQueue(label: "listener.log")
+    static let url: URL = {
+        let d = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/JarvisTerminal")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d.appendingPathComponent("listener.log")
+    }()
+    static func write(_ s: String) {
+        let line = "\(Date().formatted(.iso8601.time(includingFractionalSeconds: true))) \(s)\n"
+        q.async {
+            if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+            else { try? Data(line.utf8).write(to: url) }
+        }
+    }
+}
 
 /// Nghe liên tục: chờ wake word "Jarvis/Javis", sau đó thu lệnh đến khi im lặng.
 /// Không gắn với MainActor; mọi trạng thái chỉ chạm trên main queue (trừ `request`).
@@ -47,6 +65,7 @@ final class SpeechListener {
     private var running = false
     private(set) var capturing = false
     private var lastCmd = ""
+    private var lastLogged = ""
     private var manual = false
     private var hold = false      // nhấn-giữ-để-nói: không tự chốt khi im lặng
     private var holdPrefix = ""   // giữ Space: phần lệnh của các lượt nhận dạng trước (bộ nhận dạng tự kết thúc lượt khi ngừng nói)
@@ -57,6 +76,11 @@ final class SpeechListener {
     private var errorStreak = 0          // số lỗi liên tiếp chưa có kết quả nào xen giữa
     private var lastActivity = Date()    // lần cuối bộ nhận dạng trả về gì đó (main queue)
     private var loudAt = Date.distantPast   // lần cuối mic nghe thấy tiếng đủ lớn (ghi từ audio thread, có lock)
+    /// Mức tiếng ồn nền (chỉ đọc / ghi trên audio thread). Ngưỡng "có tiếng nói" đặt cao hơn mức này: phòng có quạt,
+    /// điều hoà, màn hình rè… thì lượt ghi lệnh vẫn biết lúc người dùng đã nói xong (trước đây ngưỡng cố định 0,2
+    /// khiến tiếng ồn bị coi là đang nói, lượt ghi kéo tới 20 giây và lệnh không chạy).
+    private var noiseFloor: Float = 0.05
+    private var statMax: Float = 0, statSum: Float = 0, statN = 0, statAt = Date()   // thống kê mức âm mỗi giây (audio thread)
     private var watchdog: Timer?
     /// false khi đang lỗi liên tục hoặc có tiếng nói mà bộ nhận dạng im lặng quá lâu (treo).
     var healthy: Bool { errorStreak == 0 && !stalled }
@@ -109,6 +133,7 @@ final class SpeechListener {
             onError?("Không tìm thấy micro / No input device")
             return
         }
+        ListenLog.write("start mic=\(device?.name ?? "default") \(Int(format.sampleRate))Hz ch=\(format.channelCount) locale=\(locale.identifier) phowhisper=\(transcribe != nil)")
         onInfo?([device.map { "\($0.name) · \($0.kindLabel(true))" }, "\(Int(format.sampleRate)) Hz", locale.identifier]
                     .compactMap { $0 }.joined(separator: " · "))
         configObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
@@ -138,7 +163,16 @@ final class SpeechListener {
                 for i in 0..<n { sum += ch[i] * ch[i] }
                 let rms = n > 0 ? (sum / Float(n)).squareRoot() : 0
                 let lvl = min(1, rms * 9)
-                if lvl > 0.2 { self.lock.lock(); self.loudAt = Date(); self.lock.unlock() }
+                // Nền ồn: hạ nhanh theo khoảng lặng giữa các từ, tăng rất chậm (~10 giây) khi ồn kéo dài.
+                let floor = self.noiseFloor
+                self.noiseFloor = lvl < floor ? floor * 0.8 + lvl * 0.2 : floor * 0.998 + lvl * 0.002
+                let gate = max(0.2, min(0.6, floor * 1.8 + 0.06))
+                if lvl > gate { self.lock.lock(); self.loudAt = Date(); self.lock.unlock() }
+                self.statMax = max(self.statMax, lvl); self.statSum += lvl; self.statN += 1
+                if Date().timeIntervalSince(self.statAt) >= 1 {
+                    ListenLog.write(String(format: "level max %.2f avg %.2f floor %.2f gate %.2f", self.statMax, self.statSum / Float(max(1, self.statN)), self.noiseFloor, gate))
+                    self.statMax = 0; self.statSum = 0; self.statN = 0; self.statAt = Date()
+                }
                 DispatchQueue.main.async { self.onLevel?(lvl) }
             }
         }
@@ -289,6 +323,8 @@ final class SpeechListener {
         if let text {
             if !text.isEmpty { onHeard?(text) }
             let (foundWake, wakeCmd) = WakeWord.split(text)
+            if !capturing, text != lastLogged { lastLogged = text; ListenLog.write("apple hears: \(text.suffix(80))") }
+            if final || foundWake { ListenLog.write("apple\(final ? " final" : "") wake=\(foundWake) capturing=\(capturing): \(text)") }
             if !capturing, !foundWake, !manual, let cmd = directCommand?(text) {
                 capturing = true
                 lastCmd = cmd
@@ -367,6 +403,7 @@ final class SpeechListener {
         holdPrefix = ""
         let cmd = lastCmd
         lastCmd = ""
+        ListenLog.write("command (apple): \(cmd)")
         beginRecognition()      // phiên mới, xoá sạch transcript cũ
         onCommand?(cmd)
     }
@@ -402,7 +439,8 @@ final class SpeechListener {
         lock.lock(); request?.endAudio(); request = nil
         if keepRecent {
             let ringStart = totalSamples - ring.count
-            let cut = wakeEnd.map { requestStart + Int($0 * 16000) } ?? (totalSamples - 8000)
+            // Không có mốc: lấy 0,25 giây trước lúc nghe ra "Jarvis" (0,5 giây thì lọt đuôi chữ, PhoWhisper nghe thành "hãy nói").
+            let cut = wakeEnd.map { requestStart + Int($0 * 16000) } ?? (totalSamples - 4000)
             let from = min(ring.count, max(0, cut - ringStart))
             recording = Array(ring[from...])
         } else {
@@ -414,19 +452,37 @@ final class SpeechListener {
         capturing = true
         lastCmd = ""
         recordStart = Date()
+        ListenLog.write("record start keepRecent=\(keepRecent) hold=\(hold) wakeEnd=\(wakeEnd.map { String($0) } ?? "nil")")
         onWake?()
         onPartial?("…")
         // Chốt khi đã nói rồi im ~1,2 giây; chưa nói gì sau 6 giây thì thôi; tối đa 20 giây. Giữ phím thì chờ thả phím.
         recordTimer?.invalidate()
+        var released: Date?
         recordTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             guard let self, self.capturing else { return }
-            if self.hold { return }
+            if self.hold {
+                // Giữ ⌘ để nói: nếu sự kiện thả phím bị lỡ (cửa sổ mất focus đúng lúc thả), tự chốt khi ⌘ đã thả thật.
+                if NSEvent.modifierFlags.contains(.command) { released = nil; if Date().timeIntervalSince(self.recordStart) < 60 { return } }
+                else if released == nil { released = Date(); return }
+                else if Date().timeIntervalSince(released!) < 0.6 { return }
+                self.hold = false
+                self.finishRecording(spoke: true)
+                return
+            }
             self.lock.lock(); let loud = self.loudAt; self.lock.unlock()
             let now = Date()
-            let spoke = loud > self.recordStart.addingTimeInterval(keepRecent ? -1.5 : 0)
             let elapsed = now.timeIntervalSince(self.recordStart)
-            if (spoke && now.timeIntervalSince(loud) > 1.2 && elapsed > 0.8) || (!spoke && elapsed > 6) || elapsed > 20 {
-                self.finishRecording(spoke: spoke)
+            // Bỏ qua 0,7 giây đầu: tiếng "ting" báo bắt đầu nghe và đuôi chữ "Jarvis" không phải là lệnh (trước đây chúng
+            // bị coi là đã nói, nên nói "Jarvis", ngừng một nhịp rồi mới nói lệnh thì app đã chốt, gửi PhoWhisper đoạn trống).
+            let started = loud > self.recordStart.addingTimeInterval(0.7)
+            if started {
+                // Phòng có tiếng nền liên tục (video, nhạc, người nói chuyện) thì không biết lúc nào nói xong: tối đa 12 giây (giữ ⌘ để nói dài hơn).
+                if (now.timeIntervalSince(loud) > 1.2 && elapsed > 0.8) || elapsed > 12 { self.finishRecording(spoke: true) }
+            } else if keepRecent {
+                // Không nói thêm sau "Jarvis": lệnh ngắn nói liền một hơi đã nằm trọn trong phần đã ghi ("Jarvis dừng").
+                if elapsed > 2 { self.finishRecording(spoke: loud > self.recordStart.addingTimeInterval(-1.5)) }
+            } else if elapsed > 6 {
+                self.finishRecording(spoke: false)
             }
         }
     }
@@ -434,6 +490,7 @@ final class SpeechListener {
     private func finishRecording(spoke: Bool = true) {
         recordTimer?.invalidate()
         lock.lock(); let samples = recording ?? []; recording = nil; lock.unlock()
+        ListenLog.write(String(format: "record end spoke=%@ after %.1fs, %.1fs audio", spoke ? "yes" : "no", Date().timeIntervalSince(recordStart), Double(samples.count) / 16000))
         capturing = false
         manual = false
         hold = false
@@ -445,6 +502,7 @@ final class SpeechListener {
         let data = samples.withUnsafeBufferPointer { Data(buffer: $0) }
         Task { [weak self] in
             let text = await transcribe(data)
+            ListenLog.write("phowhisper: \(text ?? "<error>")")
             await MainActor.run {
                 guard let self else { return }
                 guard let text else {

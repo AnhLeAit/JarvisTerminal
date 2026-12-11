@@ -104,35 +104,50 @@ Nói "Jarvis" là giọng đọc **tạm dừng ngay** để nghe lệnh trong y
 | bỏ qua, tiếp theo, next, skip | Bỏ dòng đang đọc, đọc dòng kế |
 | lệnh khác | Dừng đọc rồi chạy lệnh đó (vd "Jarvis, xuống", hoặc câu hỏi mới gửi CLI) |
 
-**Lệnh giọng nói** (nói sau "Jarvis"):
+**Lệnh giọng nói** (nói sau "Jarvis").
+
+Câu nói được chia làm hai nhóm: **lệnh Jarvis tự làm**, và **câu chuyển cho trợ lý** (Claude / Kiro). Để không nhầm:
+- **Khi nói, chỉ câu mở đầu bằng "gõ" / "type" mới được chuyển vào terminal cho trợ lý**: "Jarvis, gõ dùng Redis cho phần cache" → gửi "dùng Redis cho phần cache" kèm Enter. Câu nói không có tiền tố này và không khớp lệnh nào thì **không gửi** (Jarvis nhắc: "hãy nói gõ, rồi nội dung"), để tiếng nói chuyện bên cạnh hay câu nghe nhầm không lọt vào trợ lý. Chữ gõ tay ở ô lệnh vẫn gửi thẳng.
+- **Chế độ gõ**: sau một câu "gõ / type …", các câu nói tiếp theo không cần "gõ" nữa mà vẫn được gửi cho trợ lý (lệnh Jarvis và tên phím vẫn được ưu tiên). Tắt bằng "thôi gõ / hết gõ / stop typing", hoặc tự tắt khi mở trợ lý khác, đổi thư mục, đóng phiên, hay 5 phút không gửi gì.
+- Lệnh Jarvis chỉ nhận khi **cả câu** là lệnh (được kèm từ đệm như "đi", "nhé", "giúp tôi", "please"). "Dừng" là lệnh; "dùng Redis đi", "làm nút to hơn", "run git status", "switch to dark mode" thì chuyển nguyên cho trợ lý.
+- So khớp giữ chữ ư / ơ / ô / â / ă / ê / đ, chỉ bỏ dấu thanh: "dừng" ≠ "dùng" ≠ "đúng", "nhỏ" ≠ "nhớ".
+- Việc làm mất phiên thì Jarvis **hỏi trước** ("Nói có hoặc không"): đóng phiên, mở trợ lý khác khi đang có phiên, đổi thư mục khi đang có phiên, Ctrl+C lần hai liền nhau, Ctrl+D. Mic tắt thì hỏi bằng hộp thoại.
+- Trợ lý đang hỏi xác nhận mà bạn nói một câu thường: Jarvis hỏi có huỷ câu hỏi đó (Esc) rồi gửi câu mới không, thay vì gõ vào menu (Enter sẽ chọn "Yes").
+- Chưa có phiên mà nói "gõ <câu>": Jarvis mở trợ lý đang chọn, chờ nó sẵn sàng rồi gửi câu đó.
+- Logic hiểu lệnh nằm ở **`core/src/brain/`** (Rust), dùng chung cho cả macOS, Windows và Linux: `router.rs` (phân loại câu), `keys.rs` (phím, gõ chữ), `screen.rs` (đọc hiểu màn hình trợ lý: đang bận, đang hỏi, trả lời có / không), `text.rs` (chuẩn hoá chữ, wake word), `catalog.rs` (bảng lệnh). Sửa ở đây là cả ba bản cùng đổi. Kiểm tra: `cd core && cargo test`.
 
 | Nói | Tác dụng |
 |---|---|
 | open / mở + claude / kiro | Mở terminal và chạy CLI |
+| lại đây, come here, nổi lên, on top, đâu rồi | Đưa cửa sổ app sang màn hình (desktop / Space) bạn đang dùng và nổi lên trên mọi cửa sổ |
+| phóng to, toàn màn hình, full screen | Phóng cửa sổ app lên toàn màn hình ("thu nhỏ lại" / "thoát toàn màn hình" để thoát) |
 | up / lên, down / xuống, left / trái, right / phải | Phím mũi tên |
 | gõ / nhấn / bấm + enter (hoặc ok, xác nhận, đồng ý) | Enter. Phải có "gõ / nhấn / bấm" phía trước để tránh nghe lộn; "gõ enter enter" = 2 lần |
+| có / đồng ý / yes, không / từ chối / no (khi trợ lý đang hỏi) | Chọn mục "Yes…" / "No…" trên menu, hoặc gõ y / n + Enter với hỏi kiểu `[y/n]`. Khi trợ lý không hỏi gì thì câu được gửi nguyên cho trợ lý |
+| chọn (khi trợ lý đang hỏi) | Enter: chọn mục đang sáng |
 | escape, huỷ | Esc |
 | tab | Tab |
-| stop, dừng, im lặng | Dừng đọc |
+| dừng, dừng lại, ngừng, stop | Dừng đọc; trợ lý đang chạy thì gửi Esc để nó dừng |
+| im lặng, thôi, được rồi, be quiet, enough | Chỉ dừng đọc |
 | repeat, đọc lại | Đọc lại kết quả gần nhất |
 | tiếng Việt, English | Đổi ngôn ngữ |
-| đóng phiên, close session | Đóng terminal |
-| gõ / nhập / type + <chữ> | Gõ chữ vào terminal, **không** nhấn Enter (nói "gõ enter" để gửi; "gõ abc enter" = gõ rồi nhấn Enter). Chưa có phiên thì điền vào ô gõ |
+| đóng phiên, close session | Đóng terminal (hỏi trước) |
+| gõ / type + <câu> | Gửi câu cho trợ lý kèm Enter ("gõ enter", "gõ xuống" vẫn là phím) |
 
-Sau khi gửi một câu lệnh vào CLI, Jarvis báo "Tôi đã chuyển <lệnh> của bạn cho <Claude/Kiro>." (mở/đóng phiên, gõ chữ thì đáp một câu xác nhận ngắn).
-"Đọc trạng thái" (không cần "Jarvis") hoặc "Jarvis, trạng thái / tình hình / sao rồi": đọc 5 dòng cuối của terminal.
-"Jarvis, move to <tên> / chuyển đến thư mục <tên>": tìm thư mục (Spotlight) trong thư mục nhà, đọc tối đa 5 kết quả rồi hỏi "Bạn chọn cái thứ mấy?" — trả lời "một", "hai", "số 3"… (không cần "Jarvis"), "huỷ" để thôi. Chỉ 1 kết quả thì chuyển luôn. App đổi thư mục làm việc; đang có phiên thì mở lại Claude / Kiro ở thư mục mới.
+Sau khi gửi một câu lệnh vào CLI, Jarvis báo ngắn "Đã gửi cho <Claude/Kiro>."
+"Đọc trạng thái" / "mở Claude" (không cần "Jarvis", nhưng cả đoạn nghe được phải chỉ là câu đó) hoặc "Jarvis, trạng thái / tình hình / sao rồi / Claude xong chưa": đọc 5 dòng cuối của terminal.
+"Jarvis, chuyển đến thư mục <tên> / vào thư mục <tên> / go to folder <tên> / cd <tên>" (phải có chữ "thư mục / folder", trừ "cd"): tìm thư mục (Spotlight) trong thư mục nhà, đọc tối đa 5 kết quả rồi hỏi "Bạn chọn cái thứ mấy?" — trả lời "một", "hai", "số 3"… (không cần "Jarvis"), "huỷ" để thôi. Chỉ 1 kết quả thì chuyển luôn. App đổi thư mục làm việc; đang có phiên thì hỏi trước rồi mở lại Claude / Kiro ở thư mục mới.
 Đang đọc mà nói "OK rồi" hoặc "Được rồi" (không cần "Jarvis"): dừng đọc.
 Khi Jarvis đang nghe lệnh hoặc đang đọc, terminal tạm bỏ focus; gõ phím bất kỳ thì focus trở lại.
 
 Tên trợ lý và từ "Jarvis" được nhận cả khi nghe lệch một chút: "kilo" → Kiro, "cloud" → Claude, "javit"/"jervis" → Jarvis.
-Để tránh mở nhầm, tên trợ lý phải cùng chữ cái đầu ("open folder" không mở Claude), và wake word chỉ được lệch 1 ký tự ("David", "đã vì" không đánh thức).
+Để tránh mở nhầm, tên nghe lệch chỉ nhận khi câu là động từ mở + tên ("mở cloud" mở Claude, "chạy cloud function" thì gửi cho trợ lý), tên phải cùng chữ cái đầu, và wake word chỉ được lệch 1 ký tự ("David", "đã vì" không đánh thức).
 
 ### Dạy cách gọi riêng
 Mở bảng **Lệnh giọng nói** (nút danh sách lệnh ở thanh dưới, cạnh nút loa), bấm vào một lệnh rồi nói cách bạn muốn gọi nó (không cần "Jarvis"; bấm lần nữa để lưu ngay).
-Từ đó nói "Jarvis, <cách gọi riêng>" là chạy lệnh đó. Cách gọi riêng được ưu tiên trước các luật có sẵn.
+Từ đó nói "Jarvis, <cách gọi riêng>" là chạy lệnh đó. Cách gọi riêng được ưu tiên trước các luật có sẵn, nhưng chỉ khi cả câu là cách gọi đó ("triển khai" chạy lệnh đã dạy, "triển khai lên staging" thì gửi cho trợ lý).
 - Mỗi lệnh nhớ tối đa 5 cách gọi; một câu chỉ thuộc về một lệnh. Bấm ✕ trên thẻ để xoá.
-- Câu bắt đầu bằng "gõ / nhập / type" không dùng được (dành cho lệnh gõ chữ). Đóng bảng khi đang dạy thì câu đang nghe bị bỏ.
+- Câu bắt đầu bằng "gõ / type" không dùng được (dành cho lệnh gõ chữ). Đóng bảng khi đang dạy thì câu đang nghe bị bỏ.
 
 Ví dụ chọn "Yes, I trust this folder": "Jarvis, xuống" rồi "Jarvis, gõ enter".
 

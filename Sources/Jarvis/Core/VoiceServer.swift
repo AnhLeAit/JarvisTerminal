@@ -138,6 +138,21 @@ final class VoiceServer {
 
     /// Tổng hợp giọng nói -> dữ liệu WAV.
     static func synthesize(_ text: String) async -> Data? {
+        // Máy chủ đang nạp mô hình (vừa mở app) hoặc lỗi tạm: chờ nó sẵn sàng rồi thử lại, thay vì đọc bằng giọng nữ Linh.
+        for attempt in 0..<2 {
+            if let d = await synthesizeOnce(text) { return d }
+            if attempt == 0 {
+                for _ in 0..<40 {
+                    if Task.isCancelled { return nil }
+                    if await healthy() { break }
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func synthesizeOnce(_ text: String) async -> Data? {
         var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/tts")!)
         req.httpMethod = "POST"
         req.timeoutInterval = 60

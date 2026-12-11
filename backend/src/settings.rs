@@ -1,7 +1,7 @@
 //! Cài đặt, lưu JSON trong thư mục cấu hình của hệ điều hành
 //! (Linux: ~/.config/JarvisTerminal, Windows: %APPDATA%\jarvis\JarvisTerminal\config).
 
-use crate::brain::command::Agent;
+use crate::agent::Agent;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;

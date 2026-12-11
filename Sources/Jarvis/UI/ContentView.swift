@@ -161,6 +161,11 @@ private struct LiveHeard: View {
                     .foregroundStyle(brain.partial.isEmpty ? .secondary : .primary)
                     .lineLimit(2)
             }
+            if brain.typingMode {
+                Label(brain.tr("Chế độ gõ: câu nói được gửi cho trợ lý · “thôi gõ” để tắt", "Typing mode: speech goes to the agent · “stop typing” to end"),
+                      systemImage: "keyboard")
+                    .font(.system(size: 11)).foregroundStyle(Color.accentColor).lineLimit(1)
+            }
             if let e = brain.errorText {
                 Text(e).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(2)
             }
@@ -602,13 +607,9 @@ struct VoiceHelpView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(brain.tr("🗣 Jarvis, <câu lệnh>", "🗣 Jarvis, <your request>")).font(.system(size: 12.5, weight: .medium))
-                        Text(brain.tr("Dán vào CLI và Enter", "Paste into the CLI and press Enter")).font(.caption).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 8).padding(.vertical, 5)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(brain.tr("🗣 Jarvis, gõ / nhập <chữ>", "🗣 Jarvis, type <text>")).font(.system(size: 12.5, weight: .medium))
-                        Text(brain.tr("Gõ chữ vào terminal, không nhấn Enter (nói “enter” để gửi)", "Type into the terminal without Enter (say “enter” to send)"))
+                        Text(brain.tr("🗣 Jarvis, gõ <câu lệnh>", "🗣 Jarvis, type <your request>")).font(.system(size: 12.5, weight: .medium))
+                        Text(brain.tr("Gửi câu cho trợ lý (dán vào CLI và Enter). Câu nói phải mở đầu bằng “gõ / type”; sau đó bật chế độ gõ: các câu tiếp theo không cần “gõ” nữa, nói “thôi gõ” để tắt.",
+                                      "Send it to the agent (paste into the CLI and press Enter). Start with “type / gõ”; typing mode then stays on so the next sentences need no “type”. Say “stop typing” to end it."))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, 8).padding(.vertical, 5)

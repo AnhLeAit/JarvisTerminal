@@ -42,6 +42,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     var currentText: String? { current?.text }
 
     func speak(_ text: String) {
+        ListenLog.write("speak: \(text.prefix(80).replacingOccurrences(of: "\n", with: " ⏎ "))")
         for chunk in Self.chunks(text) {
             let u = AVSpeechUtterance(string: chunk)
             u.voice = Self.voice(for: Lang.detect(chunk, fallback: fallback), male: preferMale)
@@ -74,6 +75,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         Task { @MainActor [weak self] in
             let data = await item.fetch?.value
             guard let self, self.current === item else { return }
+            ListenLog.write("speaker play \(data != nil ? "vieneu" : "SYSTEM (Linh)"): \(item.text.prefix(50))")
             if let data, let p = try? AVAudioPlayer(data: data) {
                 p.delegate = self
                 p.volume = self.volume
@@ -97,6 +99,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
     /// Huỷ toàn bộ.
     func stop() {
+        ListenLog.write("speaker stop (current=\(current != nil), queued=\(queue.count))")
         queue.forEach { $0.fetch?.cancel() }
         queue.removeAll()
         current?.fetch?.cancel()
@@ -117,6 +120,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
     func pause() {
         guard current != nil, !isPaused else { return }
+        ListenLog.write("speaker pause player=\(player != nil)")
         isPaused = true
         if let p = player { p.pause() } else { synth.pauseSpeaking(at: .immediate) }
     }

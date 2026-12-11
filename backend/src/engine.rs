@@ -1,4 +1,5 @@
 //! Động cơ của ứng dụng (cổng từ Brain.swift), không phụ thuộc giao diện.
+//! Hiểu lệnh và đọc hiểu màn hình dùng chung với bản macOS ở `jarvis_core::brain`; ở đây chỉ thực thi.
 //!
 //! Mỗi app native (GTK4 trên Linux, WinUI 3 trên Windows) chỉ cần:
 //! 1. gọi các hàm lệnh (`submit`, `open_agent`, `key_named`…) khi người dùng thao tác;
@@ -8,10 +9,11 @@
 //! Mọi hàm chạy trên một luồng (luồng giao diện). Luồng nền chỉ dùng để gửi chữ vào PTY và tìm thư mục.
 
 use crate::ansi::{self, char_width, Run};
-use crate::brain::command::{self, Agent, Command, Ctx};
-use crate::brain::keys;
+use crate::agent::Agent;
+use crate::brain::router::{self, Ctx, Route, RouteAgent};
+use crate::brain::screen::{self, Answer};
 use crate::brain::text::fold;
-use crate::catalog;
+use crate::brain::{catalog, keys};
 use crate::pty::{Event, Pty};
 use crate::settings::Settings;
 use serde::Serialize;
@@ -156,7 +158,23 @@ enum Async {
     Folders(Vec<String>, String),
 }
 
+/// Việc chờ người dùng trả lời "có / không" trước khi làm (vì khó quay lại).
+#[derive(Clone, Debug)]
+enum Confirm {
+    /// Đóng trợ lý đang chạy và mở trợ lý khác.
+    Open(usize),
+    Close,
+    /// Ctrl+D, hoặc Ctrl+C lần hai: có thể thoát hẳn trợ lý.
+    Keys(Vec<String>),
+    /// Đổi thư mục khi đang có phiên: trợ lý được mở lại ở đó.
+    SwitchDir(String),
+    /// Trợ lý đang hỏi xác nhận: Esc huỷ câu hỏi đó rồi gửi câu mới.
+    DismissAndSend(String),
+}
+
 enum Pending {
+    /// Gửi câu cho trợ lý (sau khi Esc huỷ hộp hỏi).
+    SendText(String),
     /// "Làm đi": Enter sau Tab.
     EnterAfterTab,
     /// Bấm chuột sang dòng khác: chờ CLI vẽ lại rồi chỉnh cột.
@@ -193,6 +211,10 @@ pub struct Engine {
     system_dark: bool,
     dirty: bool,
     focus_tick: i32,
+    confirm: Option<Confirm>,
+    last_ctrl_c: Option<Instant>,
+    /// Câu nói lúc chưa có phiên: mở trợ lý rồi gửi khi nó sẵn sàng (câu, lúc bắt đầu chờ).
+    queued: Option<(String, Instant)>,
 }
 
 const FLASH_MS: u64 = 1150;
@@ -241,6 +263,9 @@ impl Engine {
             system_dark: true,
             dirty: true,
             focus_tick: 0,
+            confirm: None,
+            last_ctrl_c: None,
+            queued: None,
         };
         e.reload_agents();
         e
@@ -430,24 +455,54 @@ impl Engine {
         }
         self.heard = format!("“{t}”");
         self.dirty = true;
-        // Đang chờ chọn thư mục ("cái thứ mấy?"): số 1–5 thì chuyển, "huỷ" thì thôi, câu khác chạy như lệnh thường.
-        if !self.dir_choices.is_empty() {
-            let choices = std::mem::take(&mut self.dir_choices);
-            let words: Vec<String> = fold(t).split(' ').map(String::from).collect();
-            if let Some(i) = command::choice_number(&words).filter(|i| *i <= choices.len()) {
-                self.switch_dir(choices[i - 1].clone());
-                return;
-            }
-            if words.len() <= 5 && ["huy", "thoi", "khong", "cancel", "never"].iter().any(|w| words.iter().any(|x| x == w)) {
+        let ctx = Ctx {
+            // Lệnh gõ tay ở ô lệnh: câu không khớp lệnh nào thì gửi thẳng cho trợ lý (khi nói mới cần "gõ / type").
+            spoken: false,
+            typing: false,
+            has_session: self.running(),
+            agent_asking: self.running() && self.cli_question().is_some(),
+            confirm_pending: self.confirm.is_some(),
+            dir_choices: self.dir_choices.len(),
+            agents: self.agents.iter().map(|a| RouteAgent { id: a.id.clone(), title: a.title.clone(), voice: a.voice.clone() }).collect(),
+            personal: self.cfg.personal.clone(),
+        };
+        let route = router::route(t, &ctx);
+        if let Route::Confirm { yes } = route {
+            self.resolve_confirm(yes);
+            return;
+        }
+        // Đang chờ "có / không" mà gõ câu khác: bỏ câu hỏi đó, chạy câu mới như bình thường.
+        if self.confirm.take().is_some() {
+            let m = self.tr("Đã bỏ qua câu hỏi xác nhận.", "Confirmation dismissed.");
+            self.flash(&m, true);
+        }
+        let choices = std::mem::take(&mut self.dir_choices);
+        match route {
+            Route::None | Route::Confirm { .. } => {}
+            Route::ChooseDir { index } => self.request_switch_dir(choices[index - 1].clone()),
+            Route::CancelDir => {
                 let m = self.tr("Vâng, giữ nguyên thư mục.", "Okay, staying in this folder.");
                 self.say(&m);
-                return;
+            }
+            Route::Personal { id } | Route::Command { id } => self.exec(&id),
+            Route::Keys { ids } => self.send_keys(ids),
+            Route::MoveDir { name } => self.find_folders(&name),
+            Route::Answer { yes } => self.answer_question(yes),
+            Route::Open { id } => self.request_open(&id),
+            Route::EnterMisheard => {
+                let m = self.tr("Nói “gõ enter”", "Say “press enter”");
+                self.flash(&m, true);
+                self.actions.push(HostAction::Sound { name: "error".into() });
+            }
+            Route::Send { text } => self.send_command(&text),
+            // Câu NÓI không có "gõ / type" (khi app có nhận dạng giọng nói): không gửi, nhắc cách nói.
+            Route::Unknown { .. } => {
+                let t = self.agent().title.clone();
+                let m = self.tr(&format!("Muốn gửi cho {t}, hãy nói gõ, rồi nội dung."), &format!("To send it to {t}, say type, then your message."));
+                self.actions.push(HostAction::Sound { name: "error".into() });
+                self.say(&m);
             }
         }
-        let personal = std::mem::take(&mut self.cfg.personal);
-        let cmd = command::parse(t, &Ctx { agents: &self.agents, has_session: self.running(), personal: &personal });
-        self.cfg.personal = personal;
-        self.perform(cmd);
     }
 
     /// Phím đặc biệt khi terminal đang có focus. true nếu đã xử lý.
@@ -538,7 +593,7 @@ impl Engine {
                 return;
             }
             let (a, b) = (row.min(cl), row.max(cl));
-            if (a..=b).any(|i| is_border(&ansi::plain(&self.lines[i]))) {
+            if (a..=b).any(|i| screen::is_border(&ansi::plain(&self.lines[i]))) {
                 return;
             }
             let up = row < cl;
@@ -632,10 +687,17 @@ impl Engine {
                 default_agent: self.cfg.default_agent.clone(),
             },
             work_dir_label,
-            commands: catalog::COMMANDS
-                .iter()
-                .map(|c| CmdView { say: if vi { c.vi } else { c.en }.into(), what: if vi { c.what_vi } else { c.what_en }.into() })
-                .collect(),
+            commands: [CmdView {
+                say: self.tr("gõ <câu> (hoặc gõ thẳng câu vào ô lệnh)", "type <text> (or just type it in the box)"),
+                what: self.tr("Gửi câu cho trợ lý kèm Enter. Khi nói, câu không có “gõ” sẽ không được gửi.", "Send it to the agent with Enter. When speaking, sentences without “type” are not sent."),
+            }]
+            .into_iter()
+            .chain(std::iter::once(CmdView {
+                say: self.agents.iter().map(|a| format!("{} {}", if vi { "mở" } else { "open" }, a.title)).collect::<Vec<_>>().join(" / "),
+                what: self.tr("Mở terminal và chạy trợ lý", "Open a terminal and run the agent"),
+            }))
+            .chain(catalog::COMMANDS.iter().map(|c| CmdView { say: if vi { c.vi } else { c.en }.into(), what: if vi { c.what_vi } else { c.what_en }.into() }))
+            .collect(),
             focus_tick: self.focus_tick,
         }
     }
@@ -667,6 +729,25 @@ impl Engine {
                 self.read_reply();
             }
         }
+        // Câu nói lúc chưa có phiên: gửi khi trợ lý đã mở xong (màn hình đứng yên, không bận, không hỏi gì).
+        if let Some((text, since)) = self.queued.clone() {
+            if !self.running() {
+                self.queued = None;
+            } else if now.duration_since(since) > Duration::from_secs(4)
+                && now.duration_since(self.last_change) > Duration::from_millis(1500)
+                && !self.screen.is_empty()
+                && !self.cli_busy()
+                && self.cli_question().is_none()
+            {
+                self.queued = None;
+                self.send_to_cli(&text);
+            } else if now.duration_since(since) > Duration::from_secs(90) {
+                self.queued = None;
+                let title = self.agent().title.clone();
+                let m = self.tr(&format!("{title} chưa sẵn sàng, chưa gửi được: {text}"), &format!("{title} isn't ready, not sent: {text}"));
+                self.say(&m);
+            }
+        }
         if self.watch_due.is_some_and(|d| now >= d) {
             self.watch_due = None;
             self.check_attention();
@@ -688,6 +769,11 @@ impl Engine {
         for i in due.into_iter().rev() {
             let (_, p) = self.pending.remove(i);
             match p {
+                Pending::SendText(t) => {
+                    if self.running() {
+                        self.send_to_cli(&t);
+                    }
+                }
                 Pending::EnterAfterTab => {
                     if self.running() {
                         self.raw(&[13]);
@@ -884,6 +970,7 @@ impl Engine {
         self.reply = None;
         self.watch_due = None;
         self.pending.clear();
+        self.queued = None;
         self.typed = 0;
         if had {
             self.lines.clear();
@@ -940,37 +1027,27 @@ impl Engine {
         self.dirty = true;
     }
 
-    fn perform(&mut self, cmd: Command) {
-        match cmd {
-            Command::Empty => {}
-            Command::IgnoredEnter => {
-                let m = self.tr("Nói “gõ enter”", "Say “press enter”");
-                self.flash(&m, true);
-                self.actions.push(HostAction::Sound { name: "error".into() });
+    /// Lệnh theo id: phím, "open:<trợ lý>", hoặc lệnh Jarvis ("stop", "fullscreen"…). Xem `catalog`.
+    fn exec(&mut self, id: &str) {
+        if keys::is_key(id) {
+            if (id == "yes" || id == "no") && self.running() && self.cli_question().is_some() {
+                self.answer_question(id == "yes");
+            } else {
+                self.send_keys(vec![id.to_string()]);
             }
-            Command::Key(id, times) => {
-                if !self.running() {
-                    let m = self.tr("Chưa có phiên nào đang chạy.", "No session is running.");
-                    self.say(&m);
-                    return;
-                }
-                for _ in 0..times {
-                    self.press(&id);
-                }
-            }
-            Command::KeySeq(ids) => {
-                if self.running() {
-                    for id in ids {
-                        self.press(&id);
-                    }
-                }
-            }
-            Command::Type { text, enter } => self.type_into(&text, enter),
-            Command::Open(id) => self.open_agent(&id),
-            Command::Stop { interrupt } => self.stop(interrupt),
-            Command::DoIt => self.follow_suggestion(),
-            Command::Status => self.read_status(),
-            Command::ReadAll => {
+            return;
+        }
+        if let Some(a) = id.strip_prefix("open:") {
+            let a = a.to_string();
+            self.request_open(&a);
+            return;
+        }
+        match id {
+            "stop" => self.stop(true),
+            "silence" => self.stop(false),
+            "do-it" => self.follow_suggestion(),
+            "status" => self.read_status(),
+            "read-all" => {
                 self.stop_speaking();
                 let t = if !self.last_reply_all.is_empty() {
                     self.last_reply_all.join("\n")
@@ -982,15 +1059,15 @@ impl Engine {
                 };
                 self.say(&t);
             }
-            Command::Repeat => {
+            "repeat" => {
                 if !self.last_agent_text.is_empty() {
                     self.stop_speaking();
                     let t = self.last_agent_text.clone();
                     self.say(&t);
                 }
             }
-            Command::Faster | Command::Slower => {
-                let up = cmd == Command::Faster;
+            "faster" | "slower" => {
+                let up = id == "faster";
                 self.cfg.rate = (self.cfg.rate + if up { 0.05 } else { -0.05 }).clamp(0.2, 0.9);
                 self.save();
                 self.stop_speaking();
@@ -1005,8 +1082,8 @@ impl Engine {
                 };
                 self.say(&m);
             }
-            Command::Mute => self.set_muted(true),
-            Command::Unmute => {
+            "mute" => self.set_muted(true),
+            "unmute" => {
                 self.set_muted(false);
                 if self.cfg.volume < 0.1 {
                     self.cfg.volume = 0.6;
@@ -1015,8 +1092,8 @@ impl Engine {
                 let m = self.tr("Đã bật tiếng.", "Sound is back on.");
                 self.say(&m);
             }
-            Command::Louder | Command::Quieter => {
-                let up = cmd == Command::Louder;
+            "louder" | "quieter" => {
+                let up = id == "louder";
                 self.cfg.volume = (self.cfg.volume + if up { 0.15 } else { -0.15 }).clamp(0.1, 1.0);
                 self.save();
                 self.stop_speaking();
@@ -1031,13 +1108,14 @@ impl Engine {
                 };
                 self.say(&m);
             }
-            Command::Lang(l) => {
+            "lang:vi" | "lang:en" => {
+                let l = &id[5..];
                 self.set_lang(l);
                 let m = if l == "vi" { "Đã chuyển sang tiếng Việt." } else { "Switched to English." };
                 self.say(m);
             }
-            Command::Close => self.close_session(true),
-            Command::ClearLine => {
+            "close" => self.request_close(),
+            "clear-line" => {
                 if self.running() {
                     if self.typed > 0 {
                         let n = self.typed;
@@ -1049,25 +1127,172 @@ impl Engine {
                     self.typed = 0;
                 }
             }
-            Command::Hide => {
+            "ping" => {
+                let m = self.tr("Xếp cần gì, tôi sẵn sàng.", "I'm listening, sir. Do you need my help?");
+                self.say(&m);
+            }
+            "hide" => {
                 let m = self.tr("Vâng, tôi ẩn đi đây.", "Hiding now.");
                 self.say(&m);
                 self.actions.push(HostAction::Minimize { on: true });
             }
-            Command::Front => {
+            "front" => {
+                // App đưa cửa sổ lên trên cùng, ở màn hình (workspace) người dùng đang dùng.
                 self.actions.push(HostAction::Minimize { on: false });
                 let m = self.tr("Tôi đây, xếp cần gì?", "I'm here, sir.");
                 self.say(&m);
             }
-            Command::Fullscreen | Command::Unfullscreen => {
-                let on = cmd == Command::Fullscreen;
+            "fullscreen" | "unfullscreen" => {
+                let on = id == "fullscreen";
                 self.actions.push(HostAction::Fullscreen { on });
                 let m = if on { self.tr("Vâng, đã phóng to toàn màn hình.", "Going full screen.") } else { self.tr("Vâng, đã thu nhỏ lại.", "Exiting full screen.") };
                 self.say(&m);
             }
-            Command::MoveTo(name) => self.find_folders(&name),
-            Command::Send(t) => self.send_to_cli(&t),
+            _ => {}
         }
+    }
+
+    // ---------- Hỏi xác nhận ----------
+    /// Hỏi "có / không" trước khi làm việc khó quay lại. Người dùng trả lời bằng cách gõ / nói "có" hoặc "không".
+    fn ask_confirm(&mut self, question: String, action: Confirm) {
+        self.confirm = Some(action);
+        self.stop_speaking();
+        let m = format!("{question} {}", self.tr("Nói có hoặc không.", "Say yes or no."));
+        self.heard = m.clone();
+        let label = self.tr("Có / Không?", "Yes / No?");
+        self.flash(&label, true);
+        self.say(&m);
+    }
+
+    fn resolve_confirm(&mut self, yes: bool) {
+        let Some(action) = self.confirm.take() else { return };
+        if !yes {
+            let m = self.tr("Vâng, tôi huỷ.", "Okay, cancelled.");
+            self.say(&m);
+            return;
+        }
+        match action {
+            Confirm::Open(idx) => self.launch(idx),
+            Confirm::Close => self.close_session(true),
+            Confirm::Keys(ids) => self.press_all(&ids),
+            Confirm::SwitchDir(path) => self.switch_dir(path),
+            Confirm::DismissAndSend(text) => {
+                if self.running() {
+                    self.press("esc");
+                    self.pending.push((Instant::now() + Duration::from_millis(500), Pending::SendText(text)));
+                }
+            }
+        }
+    }
+
+    /// Mở trợ lý. Đang chạy đúng trợ lý đó: đọc tình hình. Đang chạy trợ lý khác: hỏi trước khi đóng nó.
+    fn request_open(&mut self, id: &str) {
+        let Some(i) = self.agents.iter().position(|a| a.id == id) else { return };
+        if self.running() && self.agent == i {
+            self.read_status();
+        } else if self.running() {
+            let (cur, next) = (self.agent().title.clone(), self.agents[i].title.clone());
+            let q = self.tr(&format!("Đang chạy {cur}. Đóng {cur} và mở {next}?"), &format!("{cur} is running. Close it and open {next}?"));
+            self.ask_confirm(q, Confirm::Open(i));
+        } else {
+            self.launch(i);
+        }
+    }
+
+    fn request_close(&mut self) {
+        if !self.running() {
+            let m = self.tr("Chưa có phiên nào.", "No session is running.");
+            self.say(&m);
+            return;
+        }
+        let t = self.agent().title.clone();
+        let q = self.tr(&format!("Đóng phiên {t}?"), &format!("Close the {t} session?"));
+        self.ask_confirm(q, Confirm::Close);
+    }
+
+    /// Đổi thư mục; đang có phiên thì hỏi trước, vì trợ lý sẽ được mở lại (mất cuộc hội thoại đang dở).
+    fn request_switch_dir(&mut self, path: String) {
+        if !self.running() {
+            self.switch_dir(path);
+            return;
+        }
+        let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
+        let t = self.agent().title.clone();
+        let q = self.tr(
+            &format!("Chuyển sang thư mục {name}? {t} sẽ được mở lại ở đó, phiên hiện tại sẽ đóng."),
+            &format!("Switch to {name}? {t} will reopen there and the current session will close."),
+        );
+        self.ask_confirm(q, Confirm::SwitchDir(path));
+    }
+
+    /// Gửi phím. Ctrl+D, hoặc Ctrl+C lần hai liền nhau, có thể thoát hẳn trợ lý: hỏi trước.
+    fn send_keys(&mut self, ids: Vec<String>) {
+        if !self.running() {
+            let m = self.tr("Chưa có phiên nào đang chạy.", "No session is running.");
+            self.say(&m);
+            return;
+        }
+        let ctrl_c = ids.iter().filter(|i| *i == "ctrl-c").count();
+        let recent = self.last_ctrl_c.is_some_and(|t| t.elapsed() < Duration::from_secs(5));
+        if ids.iter().any(|i| i == "ctrl-d") || ctrl_c >= 2 || (ctrl_c == 1 && recent) {
+            let t = self.agent().title.clone();
+            let q = self.tr(&format!("Lệnh này có thể thoát {t}. Bạn chắc chứ?"), &format!("This may quit {t}. Are you sure?"));
+            self.ask_confirm(q, Confirm::Keys(ids));
+        } else {
+            self.press_all(&ids);
+        }
+    }
+
+    fn press_all(&mut self, ids: &[String]) {
+        for id in ids {
+            self.press(id);
+        }
+    }
+
+    /// Trả lời hộp hỏi của trợ lý: [y/n] thì gõ y / n rồi Enter; menu thì chọn đúng mục "Yes…" / "No…".
+    fn answer_question(&mut self, yes: bool) {
+        let Some(q) = self.cli_question().filter(|_| self.running()) else {
+            self.send_keys(vec![if yes { "yes" } else { "no" }.into()]);
+            return;
+        };
+        match screen::answer(&q, yes) {
+            Answer::Text { text } => {
+                if let Some(p) = self.pty.clone() {
+                    let t = text.clone();
+                    std::thread::spawn(move || p.send(&t, true));
+                    self.flash(&format!("{text} ⏎"), true);
+                    self.typed = 0;
+                    self.arm_reply("");
+                }
+            }
+            Answer::Key { id } => self.press(&id),
+        }
+    }
+
+    /// Câu chuyển cho trợ lý. Chưa có phiên: mở trợ lý rồi gửi. Trợ lý đang hỏi xác nhận: hỏi trước
+    /// (nếu cứ gõ câu + Enter vào menu thì Enter sẽ chọn mục đang sáng, thường là "Yes").
+    fn send_command(&mut self, text: &str) {
+        if !self.running() {
+            let idx = self.agents.iter().position(|a| a.id == self.cfg.default_agent).unwrap_or(self.agent);
+            self.launch(idx);
+            if self.running() {
+                let t = self.agent().title.clone();
+                let m = self.tr(&format!("Chưa có phiên. Tôi mở {t} rồi gửi lệnh của bạn."), &format!("No session yet. Opening {t}, then I'll send your command."));
+                self.say(&m);
+                self.queued = Some((text.to_string(), Instant::now()));
+            }
+            return;
+        }
+        if self.cli_question().is_some() {
+            let t = self.agent().title.clone();
+            let q = self.tr(
+                &format!("{t} đang chờ bạn trả lời một câu hỏi. Huỷ câu hỏi đó và gửi lệnh mới?"),
+                &format!("{t} is waiting for an answer. Dismiss its question and send your new command?"),
+            );
+            self.ask_confirm(q, Confirm::DismissAndSend(text.to_string()));
+            return;
+        }
+        self.send_to_cli(text);
     }
 
     fn press(&mut self, id: &str) {
@@ -1076,34 +1301,15 @@ impl Engine {
         if ["esc", "enter", "ctrl-c"].contains(&id) {
             self.typed = 0;
         }
+        if id == "ctrl-c" {
+            self.last_ctrl_c = Some(Instant::now());
+        }
         // Chọn / xác nhận trên menu của CLI: cũng đọc phản hồi. Esc / Ctrl+C: thôi chờ.
         if id == "enter" || id.starts_with("digit:") || id == "yes" || id == "no" {
             self.arm_reply("");
         }
         if id == "esc" || id == "ctrl-c" {
             self.reply = None;
-        }
-    }
-
-    fn type_into(&mut self, t: &str, enter: bool) {
-        let Some(p) = self.pty.clone() else {
-            let m = self.tr("Chưa có phiên. Hãy mở một trợ lý trước.", "No session yet. Open an agent first.");
-            self.say(&m);
-            return;
-        };
-        if !t.is_empty() {
-            // Gõ tiếp vào dòng đang dở thì chèn một dấu cách.
-            let chunk = format!("{}{}", if self.typed > 0 { " " } else { "" }, t);
-            p.send(&chunk, false);
-            self.typed += chunk.chars().count();
-            self.flash(&format!("⌨ {t}"), true);
-        }
-        self.focus_tick += 1;
-        if enter {
-            self.press("enter");
-        } else {
-            let m = self.tr("Đã gõ.", "Typed.");
-            self.say(&m);
         }
     }
 
@@ -1119,7 +1325,7 @@ impl Engine {
         std::thread::spawn(move || p.send(&t, true));
         self.flash("⏎", false);
         let title = self.agent().title.clone();
-        let m = self.tr(&format!("Tôi đã chuyển {text} của bạn cho {title}."), &format!("I've passed your command {text} to {title}."));
+        let m = self.tr(&format!("Đã gửi cho {title}."), &format!("Sent to {title}."));
         self.say(&m);
     }
 
@@ -1181,86 +1387,21 @@ impl Engine {
         self.dirty = true;
     }
 
-    /// CLI còn đang xử lý: Claude / Kiro hiện "esc to interrupt" hoặc "esc to cancel" khi đang chạy.
+    // Đọc hiểu màn hình: dùng chung với bản macOS (core/src/brain/screen.rs).
     fn cli_busy(&self) -> bool {
-        let low = self.screen.to_lowercase();
-        low.contains("esc to interrupt") || low.contains("esc to cancel") || low.contains("esc to stop")
+        screen::cli_busy(&self.screen)
     }
-
-    fn is_auto_allowed(l: &str) -> bool {
-        l.to_lowercase().contains("allowed by auto mode")
-    }
-
-    /// Các dòng có nội dung (bỏ khung, gợi ý phím tắt); dòng đang chọn (❯) được đánh dấu.
     fn clean_lines(&self, text: &str, keep_auto: bool) -> Vec<String> {
-        let deco = |c: char| "─━│┃╭╮╰╯┌┐└┘❯›>●⏺•·*|⎿".contains(c) || c.is_whitespace();
-        let selected_label = self.tr("Đang chọn:", "Selected:");
-        let mut out = vec![];
-        for raw in text.split('\n') {
-            let l = raw.trim();
-            if !l.chars().any(|c| c.is_alphanumeric()) {
-                continue;
-            }
-            let low = l.to_lowercase();
-            if low.contains("esc to interrupt") || low.contains("ctrl+") {
-                continue;
-            }
-            if !keep_auto && Self::is_auto_allowed(l) {
-                continue;
-            }
-            let body = l.trim_matches(deco);
-            let selected = l.starts_with('❯') || l.starts_with('›') || (l.starts_with("> ") && !l.starts_with("> /"));
-            out.push(if selected { format!("{selected_label} {body}") } else { body.to_string() });
-        }
-        out
+        screen::clean_lines(text, keep_auto, self.vi())
     }
-
     fn screen_tail(&self, n: usize) -> String {
-        let l = self.clean_lines(&self.screen, false);
-        l[l.len().saturating_sub(n)..].join("\n")
+        screen::screen_tail(&self.screen, n, self.vi())
     }
-
-    /// Có dòng "⎿ Allowed by auto mode" (Claude) thì đọc các dòng ngay sau dòng gần nhất; không thì n dòng cuối.
     fn status_tail(&self, n: usize) -> String {
-        let lines = self.clean_lines(&self.screen, true);
-        if let Some(i) = lines.iter().rposition(|l| Self::is_auto_allowed(l)) {
-            let after: Vec<&String> = lines[i + 1..].iter().filter(|l| !Self::is_auto_allowed(l)).collect();
-            if !after.is_empty() {
-                return after.into_iter().take(n).cloned().collect::<Vec<_>>().join("\n");
-            }
-        }
-        let f: Vec<&String> = lines.iter().filter(|l| !Self::is_auto_allowed(l)).collect();
-        f[f.len().saturating_sub(n)..].iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n")
+        screen::status_tail(&self.screen, n, self.vi())
     }
-
-    /// Câu hỏi CLI đang chờ trả lời (quyền chạy công cụ, y/n…): câu hỏi + các lựa chọn.
     fn cli_question(&self) -> Option<String> {
-        let all = self.clean_lines(&self.screen, false);
-        let lines = &all[all.len().saturating_sub(12)..];
-        let inline = ["allow this action", "[y/n", "(y/n", "y/n/t", "[yes/no", "(yes/no"];
-        let menu = ["do you want", "would you like", "trust this", "proceed?"];
-        let selected = self.tr("Đang chọn:", "Selected:");
-        let i = lines.iter().rposition(|l| {
-            let low = l.to_lowercase();
-            inline.iter().any(|p| low.contains(p)) || menu.iter().any(|p| low.contains(p))
-        })?;
-        let is_inline = inline.iter().any(|p| lines[i].to_lowercase().contains(p));
-        let has_options = lines[i + 1..].iter().any(|l| {
-            let mut c = l.chars();
-            l.starts_with(&selected) || (c.next().is_some_and(|d| d.is_ascii_digit()) && c.as_str().starts_with(". "))
-        });
-        if !(is_inline || has_options) {
-            return None;
-        }
-        let tail: Vec<&String> = lines[i..]
-            .iter()
-            .take(6)
-            .filter(|l| {
-                let low = l.to_lowercase();
-                !(low.contains("esc to") || low.contains("tab to") || low.contains("enter to") || low.contains("to navigate"))
-            })
-            .collect();
-        Some(tail.into_iter().cloned().collect::<Vec<_>>().join("\n"))
+        screen::cli_question(&self.screen, self.vi())
     }
 
     fn read_reply(&mut self) {
@@ -1385,7 +1526,7 @@ impl Engine {
                 let m = self.tr(&format!("Tôi không tìm thấy thư mục nào tên {name}."), &format!("I couldn't find a folder named {name}."));
                 self.say(&m);
             }
-            1 => self.switch_dir(found[0].clone()),
+            1 => self.request_switch_dir(found[0].clone()),
             _ => {
                 let parent = |p: &str| {
                     std::path::Path::new(p).parent().and_then(|x| x.file_name()).map(|x| x.to_string_lossy().into_owned()).unwrap_or_default()
@@ -1401,12 +1542,6 @@ impl Engine {
             }
         }
     }
-}
-
-/// Dòng viền của ô nhập ("╭────╮", "────────").
-fn is_border(l: &str) -> bool {
-    let t = l.trim();
-    t.contains('─') && t.chars().all(|c| "─━╭╮╰╯┌┐└┘".contains(c))
 }
 
 /// Tìm thư mục có tên giống `name` trong thư mục nhà (sâu tối đa 4 cấp), tối đa 5 kết quả: khớp hẳn trước, gần đúng sau.
@@ -1481,13 +1616,53 @@ mod tests {
     fn speak_and_stop_actions() {
         let mut e = engine();
         e.submit("đọc lại xyz"); // không có câu trước: không đọc gì
-        e.submit("mở cái gì đó không tồn tại nhé bạn ơi"); // không có phiên: báo chưa có phiên
+        e.submit("trạng thái"); // không có phiên: báo chưa có phiên
         let a = e.take_actions();
         assert!(a.iter().any(|x| matches!(x, HostAction::Speak { .. })));
         e.submit("dừng");
         let a = e.take_actions();
         assert!(a.contains(&HostAction::StopSpeaking));
         assert_eq!(e.snapshot().phase, Phase::Ready);
+    }
+
+    #[test]
+    fn window_commands() {
+        let mut e = engine();
+        for t in ["phóng to", "full screen", "toàn màn hình"] {
+            e.submit(t);
+            assert!(e.take_actions().contains(&HostAction::Fullscreen { on: true }), "{t}");
+        }
+        for t in ["lại đây", "come here", "nổi lên", "on top"] {
+            e.submit(t);
+            assert!(e.take_actions().contains(&HostAction::Minimize { on: false }), "{t}");
+        }
+        // Câu dặn trợ lý có chữ "toàn màn hình": không đụng tới cửa sổ.
+        e.submit("làm modal toàn màn hình");
+        assert!(!e.take_actions().iter().any(|a| matches!(a, HostAction::Fullscreen { .. })));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn confirm_before_closing_and_switching_agent() {
+        let mut e = engine();
+        e.cfg.custom_agents.push(Agent { id: "cat".into(), title: "Cat".into(), voice: "Open Cat".into(), command: "cat".into(), builtin: false });
+        e.reload_agents();
+        e.open_agent("cat");
+        assert!(e.running());
+        // "dùng" không phải "dừng": chuyển cho trợ lý, không dừng.
+        e.submit("dùng Redis đi");
+        assert!(e.reply.is_some(), "câu phải được gửi cho trợ lý");
+        e.submit("đóng phiên");
+        assert!(e.running() && e.confirm.is_some(), "phải hỏi trước khi đóng");
+        e.submit("không");
+        assert!(e.running() && e.confirm.is_none());
+        e.submit("mở Kiro");
+        assert!(matches!(e.confirm, Some(Confirm::Open(_))), "đang chạy Cat: hỏi trước khi mở Kiro");
+        e.submit("thôi");
+        assert!(e.running() && e.agent().id == "cat");
+        e.submit("đóng phiên");
+        e.submit("có");
+        assert!(!e.running());
     }
 
     #[test]

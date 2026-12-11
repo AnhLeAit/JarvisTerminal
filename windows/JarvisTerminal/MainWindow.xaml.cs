@@ -147,10 +147,16 @@ public sealed partial class MainWindow : Window
                 Speech.Stop();
                 break;
             case "minimize":
-                if (AppWindow.Presenter is OverlappedPresenter p)
+                if (a.On)
                 {
-                    if (a.On) p.Minimize();
-                    else { p.Restore(); Activate(); Native.SetForegroundWindow(Hwnd); }
+                    if (AppWindow.Presenter is OverlappedPresenter p) p.Minimize();
+                }
+                else
+                {
+                    // "Lại đây / on top": mang cửa sổ sang desktop đang dùng rồi đưa lên trên cùng (kể cả khi đang toàn màn hình).
+                    if (AppWindow.Presenter is OverlappedPresenter p && p.State == OverlappedPresenterState.Minimized) p.Restore();
+                    Native.BringToCurrentDesktop(Hwnd);
+                    Activate();
                 }
                 break;
             case "fullscreen":

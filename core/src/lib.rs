@@ -1,6 +1,8 @@
 //! Jarvis core: bọc một CLI (kiro-cli / claude) trong PTY, dựng lại màn hình
 //! bằng một bộ giả lập terminal và phát ra văn bản "đáng đọc" cho UI.
 
+pub mod brain;
+mod brain_ffi;
 mod text;
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};

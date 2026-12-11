@@ -45,7 +45,42 @@ internal static class Native
 
     [DllImport("user32.dll")] public static extern bool MessageBeep(uint type);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    /// <summary>
+    /// "Jarvis, lại đây / on top": đưa cửa sổ sang virtual desktop người dùng đang đứng (không nhảy sang desktop cũ
+    /// đang chứa cửa sổ), rồi đưa lên trên cùng. Desktop hiện tại = desktop của cửa sổ đang được dùng.
+    /// </summary>
+    public static void BringToCurrentDesktop(IntPtr hwnd)
+    {
+        try
+        {
+            var vdm = (IVirtualDesktopManager)new VirtualDesktopManagerClass();
+            if (vdm.IsWindowOnCurrentVirtualDesktop(hwnd, out var onCurrent) == 0 && onCurrent == 0)
+            {
+                var fg = GetForegroundWindow();
+                if (fg != IntPtr.Zero && fg != hwnd && vdm.GetWindowDesktopId(fg, out var current) == 0 && current != Guid.Empty)
+                    vdm.MoveWindowToDesktop(hwnd, ref current);
+            }
+        }
+        catch (Exception)
+        {
+            // Máy không có virtual desktop (Windows Server, chính sách nhóm…): chỉ đưa lên trên cùng.
+        }
+        SetForegroundWindow(hwnd);
+    }
+
+    [ComImport, Guid("a5cd92ff-29be-454c-8d04-d82879fb3f1b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IVirtualDesktopManager
+    {
+        [PreserveSig] int IsWindowOnCurrentVirtualDesktop(IntPtr topLevelWindow, out int onCurrentDesktop);
+        [PreserveSig] int GetWindowDesktopId(IntPtr topLevelWindow, out Guid desktopId);
+        [PreserveSig] int MoveWindowToDesktop(IntPtr topLevelWindow, ref Guid desktopId);
+    }
+
+    [ComImport, Guid("aa509086-5ca9-4c25-8f95-589d3c07b48a")]
+    private class VirtualDesktopManagerClass { }
 
     /// <summary>Lấy chuỗi JSON do Rust cấp rồi trả bộ nhớ lại cho Rust.</summary>
     public static string TakeString(IntPtr p)

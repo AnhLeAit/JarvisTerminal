@@ -601,6 +601,11 @@ impl Ui {
                 if on {
                     self.window.minimize();
                 } else {
+                    // "Lại đây / on top": cửa sổ đang ở workspace khác (hoặc thu nhỏ) thì ẩn rồi hiện lại, để nó xuất hiện
+                    // ở workspace người dùng đang đứng thay vì kéo người dùng sang workspace cũ. Toàn màn hình thì giữ nguyên.
+                    if !self.window.is_active() && !self.window.is_fullscreen() {
+                        self.window.set_visible(false);
+                    }
                     self.window.present();
                 }
             }
