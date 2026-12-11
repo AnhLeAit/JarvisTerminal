@@ -26,6 +26,8 @@ const COLS: u16 = 110;
 const SCROLLBACK: usize = 3000;
 const QUIET_MS: u128 = 1300; // im lặng bao lâu thì coi là đã trả lời xong
 const SCREEN_MS: u128 = 150;
+const TYPING_SCREEN_MS: u128 = 12; // ngay sau khi người dùng bấm phím: vẽ lại gần như tức thì
+const TYPING_WINDOW_MS: u128 = 400;
 const SCREEN_MAX_LINES: usize = 400;
 
 pub type Callback = extern "C" fn(user: *mut c_void, kind: i32, text: *const c_char);
@@ -33,6 +35,8 @@ pub type Callback = extern "C" fn(user: *mut c_void, kind: i32, text: *const c_c
 enum Msg {
     Data(Vec<u8>),
     Mark,
+    /// Phím điều hướng (mũi tên…): không có chữ mới, chỉ báo để màn hình được cập nhật nhanh.
+    Input,
     Eof,
     Stop,
 }
@@ -162,6 +166,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cur
     let mut speak_dirty = false;
     let mut last_data = Instant::now();
     let mut last_screen = Instant::now();
+    let mut last_input = Instant::now() - Duration::from_secs(60);
 
     let flush_speak = |parser: &mut vt100::Parser, seen: &mut HashSet<String>| {
         let mut fresh: Vec<String> = Vec::new();
@@ -177,7 +182,8 @@ fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cur
         }
     };
     let flush_screen = |parser: &mut vt100::Parser| {
-        let mut lines = all_lines(parser);
+        // Chỉ cần ~SCREEN_MAX_LINES dòng cuối (kèm chỗ cho các dòng trống cuối màn hình), không quét cả lịch sử cuộn.
+        let mut lines = collect_rows(parser, SCREEN_MAX_LINES + ROWS as usize, false);
         while lines.last().map_or(false, |l| l.trim().is_empty()) {
             lines.pop();
         }
@@ -199,7 +205,14 @@ fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cur
     };
 
     loop {
-        match rx.recv_timeout(Duration::from_millis(100)) {
+        // Đang chờ vẽ lại thì chỉ ngủ đến hạn vẽ, không đợi hết 100 ms (nếu không con trỏ nhảy từng nấc khi giữ phím).
+        let throttle = if last_input.elapsed().as_millis() < TYPING_WINDOW_MS { TYPING_SCREEN_MS } else { SCREEN_MS };
+        let wait = if screen_dirty {
+            Duration::from_millis(throttle.saturating_sub(last_screen.elapsed().as_millis()).clamp(1, 100) as u64)
+        } else {
+            Duration::from_millis(100)
+        };
+        match rx.recv_timeout(wait) {
             Ok(Msg::Data(d)) => {
                 parser.process(&d);
                 app_cursor.store(parser.screen().application_cursor(), Ordering::Relaxed);
@@ -207,7 +220,9 @@ fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cur
                 speak_dirty = true;
                 last_data = Instant::now();
             }
+            Ok(Msg::Input) => last_input = Instant::now(),
             Ok(Msg::Mark) => {
+                last_input = Instant::now();
                 // Mọi thứ đang hiện trên màn hình coi như đã biết, không đọc lại.
                 for l in all_lines(&mut parser) {
                     if let Some(c) = text::clean_line(&l) {
@@ -225,7 +240,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cur
             Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {}
         }
-        if screen_dirty && last_screen.elapsed().as_millis() > SCREEN_MS {
+        if screen_dirty && last_screen.elapsed().as_millis() >= throttle {
             flush_screen(&mut parser);
             screen_dirty = false;
             last_screen = Instant::now();
@@ -347,7 +362,6 @@ pub unsafe extern "C" fn jv_send_raw(s: *mut Session, bytes: *const u8, len: usi
     if bytes.is_null() {
         return;
     }
-    let _ = s.tx.send(Msg::Mark);
     let mut data = std::slice::from_raw_parts(bytes, len).to_vec();
     // CLI bật "application cursor keys" (DECCKM) thì mũi tên/Home/End phải là ESC O x, không phải ESC [ x.
     if s.app_cursor.load(Ordering::Relaxed)
@@ -358,6 +372,8 @@ pub unsafe extern "C" fn jv_send_raw(s: *mut Session, bytes: *const u8, len: usi
     {
         data[1] = b'O';
     }
+    // Phím điều hướng (ESC [ ...) không tạo chữ mới: không cần quét lại toàn bộ lịch sử.
+    let _ = s.tx.send(if data.len() > 1 && data[0] == 0x1b { Msg::Input } else { Msg::Mark });
     if let Ok(mut w) = s.writer.lock() {
         let _ = w.write_all(&data);
         let _ = w.flush();

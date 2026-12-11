@@ -41,6 +41,8 @@ pub struct Terminal {
     cells: RefCell<Vec<Vec<usize>>>,
     font_css: gtk::CssProvider,
     font_px: Cell<i32>,
+    /// Ô con trỏ trước đó là ô trống chèn thêm (sau chữ cuối), không phải chữ có sẵn.
+    cursor_padded: Cell<bool>,
 }
 
 impl Terminal {
@@ -81,6 +83,7 @@ impl Terminal {
             cells: RefCell::new(vec![]),
             font_css,
             font_px: Cell::new(0),
+            cursor_padded: Cell::new(false),
         });
         t.attach_input(Rc::new(on_input));
         t
@@ -318,6 +321,32 @@ impl Terminal {
         t
     }
 
+    /// Dời ô con trỏ trong bộ đệm hiện có. false nếu phải dựng lại (con trỏ nằm ngoài chữ, hoặc đang ở ô trống chèn thêm).
+    fn move_cursor(&self, s: &Snapshot) -> bool {
+        if self.cursor_padded.get() {
+            return false;
+        }
+        let target = match s.cursor {
+            Some(c) => {
+                let cells = self.cells.borrow();
+                let Some(line) = cells.get(c.row) else { return false };
+                let Some(off) = line.iter().position(|x| *x == c.col) else { return false };
+                Some((c.row, off))
+            }
+            None => None,
+        };
+        let (start, end) = (self.buffer.start_iter(), self.buffer.end_iter());
+        self.buffer.remove_tag(&self.cursor_tag, &start, &end);
+        if let Some((row, off)) = target {
+            let Some(a) = self.buffer.iter_at_line_offset(row as i32, off as i32) else { return false };
+            let mut b = a;
+            b.forward_char();
+            self.buffer.apply_tag(&self.cursor_tag, &a, &b);
+        }
+        self.last_cursor.set(s.cursor);
+        true
+    }
+
     pub fn update(&self, s: &Snapshot, accent: (f64, f64, f64)) {
         self.fit_font();
         let same = *self.last_rows.borrow() == s.rows
@@ -325,6 +354,10 @@ impl Terminal {
             && *self.last_hint.borrow() == s.hint
             && self.last_dark.get() == Some(s.dark);
         if same {
+            return;
+        }
+        // Chỉ con trỏ đổi chỗ (giữ phím mũi tên): đổi thẻ tô thay vì dựng lại cả bộ đệm chữ.
+        if *self.last_rows.borrow() == s.rows && *self.last_hint.borrow() == s.hint && self.last_dark.get() == Some(s.dark) && self.move_cursor(s) {
             return;
         }
         if self.last_dark.get() != Some(s.dark) {
@@ -345,6 +378,7 @@ impl Terminal {
         self.buffer.set_text("");
         let mut end = self.buffer.end_iter();
         let mut cells = Vec::with_capacity(s.rows.len());
+        let mut padded = false;
         if s.rows.is_empty() && !s.hint.is_empty() {
             self.buffer.insert_with_tags(&mut end, &s.hint, &[&self.hint_tag]);
         }
@@ -371,6 +405,7 @@ impl Terminal {
             // Con trỏ nằm sau chữ cuối: thêm ô trống để vẽ được.
             if let Some(c) = cursor_col {
                 if c >= w {
+                    padded = true;
                     let pad = " ".repeat(c - w);
                     line_cells.extend(w..c);
                     self.buffer.insert(&mut end, &pad);
@@ -406,6 +441,7 @@ impl Terminal {
                 adj.set_value(adj.upper() - adj.page_size());
             });
         }
+        self.cursor_padded.set(padded);
         *self.cells.borrow_mut() = cells;
         *self.last_rows.borrow_mut() = s.rows.clone();
         self.last_cursor.set(s.cursor);

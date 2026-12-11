@@ -172,6 +172,7 @@ impl Ui {
                         }
                     }
                 };
+                let is_key = matches!(input, Input::Named(..) | Input::Text(..));
                 // Chưa có phiên: chữ gõ trong khung terminal chuyển sang ô lệnh.
                 let handled = match input {
                     Input::Text(t, false, false) if !handled => {
@@ -183,7 +184,10 @@ impl Ui {
                     }
                     _ => handled,
                 };
-                ui.refresh();
+                // Phím gõ / mũi tên: để vòng lặp 33 ms vẽ lại (đồng bộ ở đây chỉ tốn thêm khi giữ phím lặp).
+                if !is_key {
+                    ui.refresh();
+                }
                 handled
             })
         };

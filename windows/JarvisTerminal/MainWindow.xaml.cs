@@ -58,7 +58,8 @@ public sealed partial class MainWindow : Window
             if (_flashes.Count > 0) Badges.Invalidate();
         };
 
-        Term.OnNamedKey = (code, shift) => After(Native.jb_key_named(E, code, shift ? 1 : 0) != 0);
+        // Không Refresh ngay: vòng lặp 33 ms sẽ vẽ lại. Refresh đồng bộ mỗi lần lặp phím làm giữ mũi tên bị dựt.
+        Term.OnNamedKey = (code, shift) => Native.jb_key_named(E, code, shift ? 1 : 0) != 0;
         Term.OnText = (text, ctrl, alt) =>
         {
             bool handled = Native.jb_key_text(E, text, ctrl ? 1 : 0, alt ? 1 : 0) != 0;
