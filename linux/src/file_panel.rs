@@ -279,10 +279,10 @@ impl FilePanel {
         icon.set_pixel_size(if it.is_dir { 24 } else { 20 });
         icon.set_halign(gtk::Align::Center);
         icon.set_valign(gtk::Align::Center);
-        let tile = gtk::Box::builder().width_request(26).height_request(26).valign(gtk::Align::Center).css_classes(["fp-icon", if it.is_dir { "dir" } else { "file" }]).build();
-        tile.set_halign(gtk::Align::Center);
+        // Ô icon cố định 28x26, canh trái: icon (24px thư mục, 20px file) nằm giữa ô nên mọi dòng thẳng hàng.
+        let tile = gtk::Box::builder().width_request(28).height_request(26).hexpand(false).halign(gtk::Align::Start).valign(gtk::Align::Center).css_classes(["fp-icon", if it.is_dir { "dir" } else { "file" }]).build();
+        icon.set_hexpand(true);   // chỉ giãn trong ô 28px, không làm ô giãn ra
         tile.append(&icon);
-        icon.set_hexpand(true);
 
         let name = gtk::Label::builder().label(&it.name).xalign(0.0).ellipsize(pango::EllipsizeMode::Middle).css_classes(["fp-name"]).build();
         let sub = if it.is_dir { it.modified_text.clone() } else if it.modified_text.is_empty() { it.size_text.clone() } else { format!("{} · {}", it.size_text, it.modified_text) };

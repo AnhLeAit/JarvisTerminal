@@ -236,7 +236,7 @@ public sealed partial class MainWindow
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         // Icon vẽ tay (thư mục xanh dương, file xám) thay cho thumbnail của shell.
-        var icon = new IconView { Icon = it.IsDir ? "folder" : "doc", Size = 22 };
+        var icon = new IconView { Icon = it.IsDir ? "folder" : "doc", Size = 22, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         icon.Foreground = new SolidColorBrush(it.IsDir ? Visuals.Hex(0x4aa3ff) : Visuals.Hex(0x8e8e93));
         grid.Children.Add(icon);
 
