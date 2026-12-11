@@ -167,7 +167,13 @@ private struct LiveHeard: View {
                     .font(.system(size: 11)).foregroundStyle(Color.accentColor).lineLimit(1)
             }
             if let e = brain.errorText {
-                Text(e).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(2)
+                HStack(spacing: 8) {
+                    Text(e).font(.system(size: 11)).foregroundStyle(.orange).lineLimit(2)
+                    if brain.dictationOff {
+                        Button(brain.tr("Bật Đọc chính tả", "Turn on Dictation")) { brain.openDictationSettings() }
+                            .controlSize(.small).buttonStyle(.glass)
+                    }
+                }
             }
         }
         .animation(.smooth, value: brain.partial)
@@ -530,12 +536,8 @@ struct SettingsView: View {
                            : brain.tr("Tải và cài đặt…", "Download and install…")) { brain.openSetup() }
                         .controlSize(.small)
                     Divider()
-                    Toggle(brain.tr("Giọng nam trầm ấm (giọng macOS)", "Warm deep male voice (macOS voice)"), isOn: $brain.maleVoice)
-                        .toggleStyle(.switch).controlSize(.small)
-                    if brain.maleVoice {
-                        row(brain.tr("Độ trầm", "Depth"), "waveform.path") {
-                            Slider(value: $brain.voicePitch, in: 0.7...1.1).frame(width: 150)
-                        }
+                    row(brain.tr("Độ trầm giọng nam", "Male voice depth"), "waveform.path") {
+                        Slider(value: $brain.voicePitch, in: 0.7...1.1).frame(width: 150)
                     }
                     Divider()
                     Text(brain.tr("Lệnh giọng nói: “dừng”, “đọc lại”, “enter”, “huỷ”, “tiếng Anh”, “đóng phiên”.",

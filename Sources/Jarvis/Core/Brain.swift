@@ -70,6 +70,7 @@ final class Brain {
     var sessionRunning = false
     var errorText: String?
     var offlineLangs: Set<Lang> = [.en]   // ngôn ngữ đã có model nhận dạng offline
+    var dictationOff = false  // Siri & Đọc chính tả của macOS đang tắt (lỗi 201)
     var deniedPane: String?   // Privacy_Microphone / Privacy_SpeechRecognition
     var showTerminal = false
     var manualInput = ""
@@ -133,7 +134,6 @@ final class Brain {
     /// Tự báo (chuông + đọc) khi CLI hỏi xác nhận hoặc xong việc dài, kể cả khi không vừa gửi lệnh.
     var alertPrompts: Bool { didSet { defaults.set(alertPrompts, forKey: "alertPrompts") } }
     var volume: Double { didSet { defaults.set(volume, forKey: "volume"); speaker.volume = Float(volume); if volume > 0 && muted { muted = false } } }
-    var maleVoice: Bool { didSet { defaults.set(maleVoice, forKey: "maleVoice"); speaker.preferMale = maleVoice } }
     var localVoice: String { didSet { defaults.set(localVoice, forKey: "localVoice"); VoiceServer.voice = localVoice } }
     var voicePitch: Double { didSet { defaults.set(voicePitch, forKey: "voicePitch"); speaker.pitch = Float(voicePitch) } }
     var rate: Double { didSet { defaults.set(rate, forKey: "rate"); speaker.rate = Float(rate) } }
@@ -223,7 +223,6 @@ final class Brain {
         bargeIn = defaults.object(forKey: "bargeIn") as? Bool ?? true
         alertPrompts = defaults.object(forKey: "alertPrompts") as? Bool ?? true
         volume = defaults.object(forKey: "volume") as? Double ?? 1.0
-        maleVoice = defaults.object(forKey: "maleVoice") as? Bool ?? true
         voicePitch = defaults.object(forKey: "voicePitch") as? Double ?? 0.86
         let lv = defaults.string(forKey: "localVoice") ?? "Phạm Tuyên"   // giọng nam trầm nhất (Bắc)
         localVoice = lv
@@ -240,7 +239,6 @@ final class Brain {
         sttServer.onStatus = { [weak self] st in Task { @MainActor in self?.sttStatus = st } }
         showSetup = !defaults.bool(forKey: "setupDone")
         applyLang()
-        speaker.preferMale = maleVoice
         speaker.pitch = Float(voicePitch)
         speaker.volume = Float(volume)
         wire()
@@ -262,7 +260,7 @@ final class Brain {
         }
         voiceServer.onStatus = { [weak self] st in Task { @MainActor in self?.voiceStatus = st } }
         // Đã chọn giọng VieNeu (nam trầm): dùng cả lúc máy chủ đang khởi động (đoạn đọc chờ nó sẵn sàng), không
-        // tạm đọc bằng giọng hệ thống, vì macOS chỉ có giọng nữ Linh cho tiếng Việt. Chỉ khi máy chủ hỏng hẳn mới dùng Linh.
+        // tạm đọc bằng giọng hệ thống, Chỉ khi máy chủ hỏng hẳn mới dùng giọng nam của macOS.
         speaker.useLocal = { [weak self] in
             guard let self, self.ttsEngine == .local else { return false }
             return self.voiceStatus == .ready || self.voiceStatus == .starting || self.voiceStatus == .stopped
@@ -405,6 +403,13 @@ final class Brain {
         listener.directCommand = { [weak self] t in self?.directCommand(t) }
         listener.onError = { [weak self] e in if self?.errorText != e { self?.errorText = e } }
         listener.onRecovered = { [weak self] in if self?.deniedPane == nil { self?.errorText = nil } }
+        listener.onDictationOff = { [weak self] off in
+            guard let self, self.dictationOff != off else { return }
+            self.dictationOff = off
+            self.errorText = off ? self.tr("Đọc chính tả của macOS đang tắt nên không nghe được “Jarvis”. Bật: Cài đặt hệ thống → Bàn phím → Đọc chính tả.",
+                                           "macOS Dictation is off, so I can't hear “Jarvis”. Turn it on in System Settings → Keyboard → Dictation.")
+                                 : (self.deniedPane == nil ? nil : self.errorText)
+        }
 
         speaker.onStart = { [weak self] in
             // Gọi ở đầu mỗi dòng: chỉ xử lý lần đầu chuyển sang đọc, và không phá lúc đang nghe lệnh ngắt lời.

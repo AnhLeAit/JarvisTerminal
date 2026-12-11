@@ -312,14 +312,8 @@ private struct SettingsDetail: View {
             }
         }
         Section(brain.tr("Giọng macOS", "macOS Voice")) {
-            SettingRow(symbol: "person.fill", color: .indigo, title: brain.tr("Giọng nam trầm ấm", "Warm Deep Male Voice"),
-                       detail: brain.tr("Ưu tiên giọng nam khi dùng giọng hệ thống.", "Prefer a male voice when using the system voice.")) {
-                Toggle("", isOn: $brain.maleVoice).labelsHidden()
-            }
-            if brain.maleVoice {
-                SettingRow(symbol: "waveform.path", color: .indigo, title: brain.tr("Độ trầm", "Depth")) {
-                    Slider(value: $brain.voicePitch, in: 0.7...1.1).frame(width: 180)
-                }
+            SettingRow(symbol: "waveform.path", color: .indigo, title: brain.tr("Độ trầm giọng nam", "Male Voice Depth")) {
+                Slider(value: $brain.voicePitch, in: 0.7...1.1).frame(width: 180)
             }
         }
     }

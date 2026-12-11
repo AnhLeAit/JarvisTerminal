@@ -138,7 +138,7 @@ final class VoiceServer {
 
     /// Tổng hợp giọng nói -> dữ liệu WAV.
     static func synthesize(_ text: String) async -> Data? {
-        // Máy chủ đang nạp mô hình (vừa mở app) hoặc lỗi tạm: chờ nó sẵn sàng rồi thử lại, thay vì đọc bằng giọng nữ Linh.
+        // Máy chủ đang nạp mô hình (vừa mở app) hoặc lỗi tạm: chờ nó sẵn sàng rồi thử lại, thay vì đọc bằng giọng hệ thống.
         for attempt in 0..<2 {
             if let d = await synthesizeOnce(text) { return d }
             if attempt == 0 {

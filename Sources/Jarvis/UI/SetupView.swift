@@ -36,7 +36,7 @@ struct SetupView: View {
                     detail: englishOK ? brain.tr("Có sẵn trong macOS, nghe liên tục và rất nhẹ.", "Built into macOS, always listening, very light.")
                                       : brain.tr("Thiếu model tiếng Anh của macOS.", "macOS English model is missing."),
                     action: englishOK ? nil : (brain.tr("Mở Dictation", "Open Dictation"), { brain.openDictationSettings() }))
-                row(ok: viOK, icon: "waveform",
+                row(ok: viOK, icon: "waveform", busy: stage == .vi,
                     title: brain.tr("Nhận dạng tiếng Việt: PhoWhisper-medium (VinAI)", "Vietnamese recognition: PhoWhisper-medium (VinAI)"),
                     detail: brain.tr("Miễn phí. Tải ~3 GB lần đầu, sau khi cài chỉ còn ~1 GB.", "Free. ~3 GB download once, ~1 GB on disk after setup."))
                 HStack(alignment: .top, spacing: 10) {
@@ -57,12 +57,9 @@ struct SetupView: View {
             .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 12))
 
             if !brain.setupLine.isEmpty || brain.setupRunning {
-                HStack(spacing: 8) {
-                    if brain.setupRunning { ProgressView().controlSize(.small) }
-                    Text(progressLine)
-                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                        .lineLimit(2).truncationMode(.head)
-                }
+                SetupProgressCard(running: brain.setupRunning, stage: stageTitle, line: progressLine,
+                                  fraction: brain.setupRunning ? Self.percent(in: progressLine) : nil)
+                    .transition(.blurReplace.combined(with: .scale(0.96)))
             }
             if brain.setupRunning {
                 Text(brain.tr("Giữ app mở và có mạng trong lúc tải. Có thể mất 5–15 phút tuỳ tốc độ mạng.",
@@ -92,6 +89,32 @@ struct SetupView: View {
         }
         .padding(22)
         .frame(width: 500)
+        .animation(.spring(duration: 0.45), value: brain.setupRunning)
+        .animation(.spring(duration: 0.45), value: brain.setupLine.isEmpty)
+    }
+
+    /// Đang cài phần nào (để ghi trên thẻ tiến trình và cho dòng tương ứng nhấp nháy).
+    private enum Stage { case perms, vi, voice }
+    private var stage: Stage? {
+        guard brain.setupRunning else { return nil }
+        if case .installing = brain.sttStatus { return .vi }
+        if case .installing = brain.voiceStatus { return .voice }
+        return permsOK ? (viOK ? .voice : .vi) : .perms
+    }
+    private var stageTitle: String {
+        switch stage {
+        case .perms: brain.tr("Xin quyền truy cập", "Requesting access")
+        case .vi: brain.tr("Đang tải PhoWhisper tiếng Việt", "Downloading Vietnamese PhoWhisper")
+        case .voice: brain.tr("Đang tải giọng đọc VieNeu", "Downloading VieNeu voice")
+        case nil: brain.tr("Cài đặt", "Setup")
+        }
+    }
+
+    /// Lấy phần trăm cuối cùng trong dòng log (vd. "… 61.1%"), 0…1.
+    static func percent(in line: String) -> Double? {
+        guard let m = line.matches(of: #/(\d{1,3}(?:[.,]\d+)?)\s*%/#).last,
+              let v = Double(m.output.1.replacingOccurrences(of: ",", with: ".")), v <= 100 else { return nil }
+        return v / 100
     }
 
     private var progressLine: String {
@@ -101,16 +124,109 @@ struct SetupView: View {
     }
 
     @ViewBuilder
-    private func row(ok: Bool, icon: String, title: String, detail: String, action: (String, () -> Void)? = nil) -> some View {
+    private func row(ok: Bool, icon: String, busy: Bool = false, title: String, detail: String, action: (String, () -> Void)? = nil) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: icon).frame(width: 20).foregroundStyle(Color.accentColor)
+                .symbolEffect(.variableColor.iterative, isActive: busy)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.callout.weight(.medium))
                 Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             if let action, !ok { Button(action.0, action: action.1).controlSize(.small) }
-            Image(systemName: ok ? "checkmark.circle.fill" : "circle").foregroundStyle(ok ? .green : .secondary)
+            Group {
+                if busy {
+                    Image(systemName: "arrow.down.circle.dotted").foregroundStyle(Color.accentColor)
+                        .symbolEffect(.pulse, isActive: true)
+                } else {
+                    Image(systemName: ok ? "checkmark.circle.fill" : "circle").foregroundStyle(ok ? .green : .secondary)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+            }
         }
+    }
+}
+
+/// Thẻ tiến trình kính lỏng: thanh tiến trình gradient có vệt sáng chạy, phần trăm lăn số.
+private struct SetupProgressCard: View {
+    let running: Bool
+    let stage: String
+    let line: String
+    let fraction: Double?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Label {
+                    Text(running ? stage : line).font(.callout.weight(.semibold))
+                        .contentTransition(.opacity)
+                } icon: {
+                    Image(systemName: running ? "arrow.down.circle.fill" : "checkmark.seal.fill")
+                        .foregroundStyle(running ? Color.accentColor : .green)
+                        .symbolEffect(.bounce, options: .repeat(.periodic(delay: 1.2)), isActive: running)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                Spacer()
+                if let fraction {
+                    Text(fraction, format: .percent.precision(.fractionLength(1)))
+                        .font(.system(.title3, design: .rounded).weight(.semibold)).monospacedDigit()
+                        .contentTransition(.numericText(value: fraction))
+                }
+            }
+            if running {
+                GlassProgressBar(fraction: fraction)
+                Text(line).font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
+                    .lineLimit(1).truncationMode(.head)
+            }
+        }
+        .padding(14)
+        .glassEffect(.regular.tint(Color.accentColor.opacity(running ? 0.08 : 0.03)), in: .rect(cornerRadius: 16))
+        .animation(.smooth(duration: 0.5), value: fraction)
+        .animation(.smooth, value: running)
+    }
+}
+
+/// Thanh tiến trình: rãnh kính + phần đã tải gradient phát sáng, có vệt sáng quét liên tục.
+/// Không biết phần trăm thì chạy dải sáng qua lại (indeterminate).
+private struct GlassProgressBar: View {
+    let fraction: Double?
+    private let gradient = LinearGradient(colors: [.cyan, .blue, .purple], startPoint: .leading, endPoint: .trailing)
+
+    var body: some View {
+        TimelineView(.animation) { tl in
+            let t = tl.date.timeIntervalSinceReferenceDate
+            GeometryReader { geo in
+                let w = geo.size.width
+                let fill = fraction.map { max(10, w * $0) }
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.primary.opacity(0.08))
+                    if let fill {
+                        Capsule().fill(gradient)
+                            .frame(width: fill)
+                            .overlay(shine(t: t, width: fill).clipShape(Capsule()))
+                            .shadow(color: .blue.opacity(0.45), radius: 6)
+                    } else {
+                        let seg = w * 0.35
+                        let p = (sin(t * 2.2) + 1) / 2
+                        Capsule().fill(gradient)
+                            .frame(width: seg)
+                            .offset(x: (w - seg) * p)
+                            .shadow(color: .blue.opacity(0.45), radius: 6)
+                    }
+                }
+            }
+        }
+        .frame(height: 10)
+        .glassEffect(.clear, in: .capsule)
+    }
+
+    /// Vệt sáng trắng quét từ trái sang phải mỗi ~1,6 giây.
+    private func shine(t: Double, width: CGFloat) -> some View {
+        let p = (t.truncatingRemainder(dividingBy: 1.6)) / 1.6
+        return LinearGradient(colors: [.clear, .white.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing)
+            .frame(width: 60)
+            .offset(x: -60 + (width + 60) * p)
+            .frame(width: width, alignment: .leading)
+            .blendMode(.plusLighter)
     }
 }
