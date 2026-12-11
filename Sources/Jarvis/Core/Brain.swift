@@ -148,7 +148,12 @@ final class Brain {
     private var lastAgentText = ""
     private var ackIndex = 0
     /// Cách gọi riêng của người dùng cho từng lệnh: id lệnh -> các câu đã dạy (giữ nguyên dấu để hiển thị).
-    var personalPhrases: [String: [String]] { didSet { defaults.set(personalPhrases, forKey: "personalPhrases") } }
+    var personalPhrases: [String: [String]] {
+        didSet {
+            defaults.set(personalPhrases, forKey: "personalPhrases")
+            WakeWord.learned = personalPhrases["wake"] ?? []      // tên gọi đã dạy (mục "Jarvis (tên gọi)")
+        }
+    }
     var trainingCommand: String?        // lệnh đang được dạy (đang nghe)
     var lastTrained: (id: String, phrase: String)?
     private var resumeWorking = false   // đọc xong câu xác nhận thì quay lại trạng thái "đang xử lý"
@@ -252,6 +257,15 @@ final class Brain {
             MainActor.assumeIsolated { self?.refreshOfflineLangs() }
         }
         voiceStatus = voiceServer.status
+        WakeWord.learned = personalPhrases["wake"] ?? []      // tên gọi đã dạy
+        // Hai máy chủ cục bộ (PhoWhisper, giọng đọc VieNeu) có thể tắt ngoài ý muốn: kiểm tra mỗi 5 giây, tắt thì chạy lại.
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.lang == .vi, STTServer.installed { self.sttServer.ensureRunning() }
+                if self.ttsEngine == .local { self.voiceServer.ensureRunning() }
+            }
+        }
         // Bộ nhận dạng offline có thể chưa sẵn sàng ngay lúc mở app: thử lại để về đúng ngôn ngữ đã chọn.
         for delay in [1.5, 4.0, 10.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
@@ -377,6 +391,7 @@ final class Brain {
             // Nhỏ tiếng: mic đang ghi lệnh cũng nghe thấy tiếng báo này.
             if let s = NSSound(named: "Glass") { s.volume = 0.25; s.play() }
         }
+        listener.isSpeaking = { [weak self] in self?.speaker.isSpeaking ?? false }
         listener.acceptBargeIn = { [weak self] _ in
             // Dòng đang đọc có chính từ "Jarvis" thì mic nghe thấy "Jarvis" chỉ là tiếng vọng của loa.
             guard let self, let t = self.speaker.currentText else { return true }
@@ -496,7 +511,13 @@ final class Brain {
     private func applyLang() {
         if lang == .vi, STTServer.installed {
             listener.locale = Lang.en.locale
-            listener.transcribe = { await STTServer.transcribe($0) }
+            listener.transcribe = { [weak self] data in
+                if let t = await STTServer.transcribe(data) { return t }
+                // Máy chủ PhoWhisper (cục bộ) đã tắt: chạy lại rồi thử lại đúng câu này, thay vì báo lỗi.
+                await MainActor.run { self?.sttServer.ensureRunning() }
+                guard await STTServer.waitHealthy(40) else { return nil }
+                return await STTServer.transcribe(data)
+            }
             sttServer.refreshInstalled()
             sttServer.start()
         } else {
@@ -1138,7 +1159,7 @@ final class Brain {
                      confirmPending: pendingConfirm != nil,
                      dirChoices: dirChoices.count,
                      agents: agents.map { RouteAgent(id: $0.id, title: $0.title, voice: $0.voice) },
-                     personal: personalPhrases)
+                     personal: personalPhrases.filter { $0.key != "wake" })
     }
 
     /// Một câu lệnh vừa nghe xong. Phân loại ở lõi dùng chung (core/src/brain/router.rs), ở đây chỉ thực thi.

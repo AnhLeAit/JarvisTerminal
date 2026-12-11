@@ -54,6 +54,8 @@ const WAKE_PHRASES: &[&[&str]] = &[
     &["jarvis"], &["javis"], &["jarvi"], &["jervis"], &["jarvus"], &["javi"],
     &["java", "vis"], &["gia", "vit"], &["ja", "vit"], &["da", "vit"],
     &["gia", "vis"], &["giavis"], &["gavit"], &["gar", "vis"], &["gia", "vi", "t"],
+    // Cách PhoWhisper (tiếng Việt) hay nghe "Jarvis" (đo bằng nhiều giọng đọc).
+    &["giavas"], &["javez"], &["gia", "vich"], &["jab", "vit"], &["giac", "vit"], &["gia", "vic"],
 ];
 const WAKE_KEYS: &[&str] = &["jarvis", "javis"];
 
@@ -61,14 +63,41 @@ const WAKE_KEYS: &[&str] = &["jarvis", "javis"];
 /// Ưu tiên các cách nghe quen thuộc; không có thì khớp gần đúng (âm đầu gần "J", chỉ lệch 1 ký tự)
 /// để "visual", "David", "đã vì"… không đánh thức nhầm.
 pub fn wake_split(text: &str) -> (bool, String) {
+    wake_split_with(text, &[])
+}
+
+/// Như `wake_split`, thêm các tên gọi người dùng đã dạy (`extra`: câu bộ nhận dạng nghe ra khi họ nói "Jarvis").
+pub fn wake_split_with(text: &str, extra: &[String]) -> (bool, String) {
     let tokens: Vec<&str> = text.split_whitespace().collect();
     let norm: Vec<String> = tokens.iter().map(|t| fold(t)).collect();
     let rest = |i: usize| tokens[i..].join(" ").trim_matches(|c: char| " ,.!?:;-".contains(c)).to_string();
+    let learned: Vec<Vec<String>> = extra.iter().map(|e| fold_words(e)).filter(|w| !w.is_empty()).collect();
+    for i in 0..tokens.len() {
+        for p in &learned {
+            if i + p.len() <= tokens.len() && norm[i..i + p.len()] == p[..] {
+                return (true, rest(i + p.len()));
+            }
+        }
+    }
     for i in 0..tokens.len() {
         for p in WAKE_PHRASES {
             if i + p.len() <= tokens.len() && norm[i..i + p.len()].iter().zip(p.iter()).all(|(a, b)| a == b) {
                 return (true, rest(i + p.len()));
             }
+        }
+    }
+    // PhoWhisper nghe "Jarvis" thành "giáve", "giávas", "giávviss", "javez", "javi"…: tiếng Việt không có âm tiết nào bắt đầu
+    // bằng "giav" / "jav" / "jarv", nên từ bắt đầu như vậy (không quá dài) là tên gọi.
+    for (i, w) in norm.iter().enumerate() {
+        if w.chars().count() <= 9 && ["giav", "jav", "jarv", "jerv"].iter().any(|p| w.starts_with(p)) {
+            return (true, rest(i + 1));
+        }
+    }
+    // Hai chữ: "giá vớt", "gia vích", "già vít"… (chữ sau bắt đầu bằng v, kết thúc bằng phụ âm). Không bắt "gia vị", "giá vé".
+    for i in 0..norm.len().saturating_sub(1) {
+        let w2 = &norm[i + 1];
+        if norm[i] == "gia" && w2.starts_with('v') && w2.chars().count() <= 5 && ["t", "s", "ch", "c", "z"].iter().any(|e| w2.ends_with(e)) {
+            return (true, rest(i + 2));
         }
     }
     let near = |w: &str| {
@@ -123,5 +152,23 @@ mod tests {
         assert!(wake_split("javit status").0);
         assert!(!wake_split("david said hello").0);
         assert!(!wake_split("visual studio").0);
+    }
+
+    #[test]
+    fn wake_from_phowhisper() {
+        assert_eq!(wake_split("giávas mở Claude."), (true, "mở Claude".into()));
+        assert_eq!(wake_split("gia vích phóng to lên"), (true, "phóng to lên".into()));
+        assert_eq!(wake_split("warren phóng to lên"), (false, String::new()));
+        assert_eq!(wake_split("Giáve."), (true, String::new()));
+        assert_eq!(wake_split("giávviss thoát toàn màn hình"), (true, "thoát toàn màn hình".into()));
+        assert_eq!(wake_split("javez đọc trạng thái"), (true, "đọc trạng thái".into()));
+        assert_eq!(wake_split("gia đình tôi đi chơi"), (false, String::new()));
+        assert_eq!(wake_split("giá vớt."), (true, String::new()));
+        assert_eq!(wake_split("già vít đọc trạng thái"), (true, "đọc trạng thái".into()));
+        assert_eq!(wake_split("thêm gia vị vào"), (false, String::new()));
+        assert_eq!(wake_split("giá vé bao nhiêu"), (false, String::new()));
+        let learned = vec!["warren".to_string(), "o a ruýt".to_string()];
+        assert_eq!(wake_split_with("warren phóng to lên", &learned), (true, "phóng to lên".into()));
+        assert_eq!(wake_split_with("O a ruýt ơi đọc trạng thái", &learned), (true, "ơi đọc trạng thái".into()));
     }
 }

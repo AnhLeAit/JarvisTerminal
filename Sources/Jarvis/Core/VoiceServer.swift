@@ -123,6 +123,33 @@ final class VoiceServer {
         }
     }
 
+    /// Chạy lại nếu máy chủ (tiến trình cục bộ, chỉ nghe 127.0.0.1) đã tắt mà app vẫn tưởng đang chạy. Hay gặp khi mở lại
+    /// app: app mới thấy máy chủ của app cũ còn sống nên không tự chạy máy chủ của mình, rồi app cũ thoát và tắt nó theo.
+    func ensureRunning() {
+        guard VoiceServer.installed else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            switch self.status {
+            case .starting, .installing, .notInstalled: return
+            default: break
+            }
+            if await Self.healthy() { if self.status != .ready { self.status = .ready }; return }
+            self.process?.terminate()
+            self.process = nil
+            self.status = .stopped
+            self.start()
+        }
+    }
+
+    /// Chờ máy chủ trả lời (tối đa `seconds` giây).
+    static func waitHealthy(_ seconds: Double) async -> Bool {
+        for _ in 0..<Int(seconds * 2) {
+            if await healthy() { return true }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        return false
+    }
+
     func stop() {
         process?.terminate()
         process = nil

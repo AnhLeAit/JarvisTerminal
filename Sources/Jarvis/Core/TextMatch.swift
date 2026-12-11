@@ -26,8 +26,11 @@ func soundsLike(_ word: String, _ key: String, minCommon: Int? = nil) -> Bool {
 enum WakeWord {
     private struct Split: Decodable { let found: Bool; let command: String }
     /// Tìm wake word "Jarvis". Trả về phần lệnh nằm sau wake word (giữ nguyên dấu tiếng Việt).
+    /// Tên gọi người dùng đã dạy (câu PhoWhisper nghe ra khi họ nói "Jarvis"). Brain cập nhật từ mục "Dạy tên gọi".
+    nonisolated(unsafe) static var learned: [String] = []
     static func split(_ text: String) -> (found: Bool, command: String) {
-        let r = coreJSON(jv_wake_split(text), as: Split.self)
+        let extra = (try? JSONEncoder().encode(learned)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        let r = coreJSON(jv_wake_split_with(text, extra), as: Split.self)
         return (r?.found ?? false, r?.command ?? "")
     }
 }

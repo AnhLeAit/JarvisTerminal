@@ -19,6 +19,7 @@ void jv_free(char *p);
 char *jv_fold(const char *text);
 int32_t jv_sounds_like(const char *word, const char *key, int32_t min_common);
 char *jv_wake_split(const char *text);
+char *jv_wake_split_with(const char *text, const char *extra_json);
 char *jv_route(const char *ctx_json, const char *text);
 char *jv_is_direct(const char *ctx_json, const char *text);
 char *jv_barge(const char *text);

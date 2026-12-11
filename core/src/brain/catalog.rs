@@ -47,6 +47,7 @@ pub const COMMANDS: &[Entry] = &[
     e("lang:vi", "tiếng Việt", "Vietnamese", "Nhận dạng tiếng Việt", "Recognize Vietnamese"),
     e("lang:en", "tiếng Anh", "English", "Nhận dạng tiếng Anh", "Recognize English"),
     e("ping", "nói gì đi / có đó không", "say something / are you there", "Jarvis trả lời “Xếp cần gì, tôi sẵn sàng” rồi nghe lệnh ngay", "Jarvis answers “I'm listening, sir” and listens right away"),
+    e("wake", "Jarvis (tên gọi)", "Jarvis (wake word)", "Dạy tên gọi: bấm rồi nói “Jarvis” theo giọng của bạn; chữ bộ nhận dạng nghe ra sẽ dùng để đánh thức Jarvis", "Teach the wake word: click, then say “Jarvis” your way; what the recognizer hears becomes a wake word"),
     e("front", "lại đây / chạy lại đây / nổi lên / on top", "come here / on top / where are you", "Đưa cửa sổ app sang màn hình (desktop) bạn đang dùng và nổi lên trên mọi cửa sổ", "Bring the app window to the desktop you're on, above all other windows"),
     e("fullscreen", "phóng to / toàn màn hình / full screen", "full screen / maximize", "Phóng cửa sổ app lên toàn màn hình", "Make the app window full screen"),
     e("unfullscreen", "thu nhỏ lại / thoát toàn màn hình", "exit full screen", "Thoát chế độ toàn màn hình", "Leave full screen"),

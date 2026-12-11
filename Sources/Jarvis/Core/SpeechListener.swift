@@ -43,6 +43,18 @@ final class SpeechListener {
     /// Câu đã là một lệnh trọn vẹn (vd "phóng to", "lại đây")? Có thì chạy luôn, không chờ người dùng im lặng.
     var isComplete: ((String) -> Bool)?
     private var earlyBusy = false
+    /// Tiếng Việt (PhoWhisper): nghe cả tên gọi "Jarvis" bằng PhoWhisper, không dùng bộ nhận dạng tiếng Anh của Apple.
+    /// Mic chia tiếng nói thành từng đoạn (ngắt khi im ~0,7 giây), mỗi đoạn gửi PhoWhisper; đoạn có tên gọi thì đánh thức.
+    private var phoWake: Bool { transcribe != nil }
+    private var segFrom: Int?            // mẫu (16 kHz) bắt đầu đoạn đang nói (main)
+    private var segBusy = false
+    /// Jarvis đang đọc? Đoạn thu trong lúc đọc (cả 0,8 giây sau) là tiếng vọng: không chạy làm lệnh không cần "Jarvis".
+    var isSpeaking: (() -> Bool)?
+    private var speakingAt = Date.distantPast
+    private var segEcho = false
+    private var segTimer: Timer?
+    /// Phần lệnh đã nghe trong đoạn có tên gọi (vd "Jarvis phóng…" rồi ngừng): ghép vào trước câu lệnh ghi tiếp.
+    private var recordPrefix = ""
     private var earlyAt = Date.distantPast
     /// UID micro người dùng chọn trong Cài đặt; nil = theo micro mặc định của macOS.
     var preferredMicUID: String?
@@ -96,7 +108,7 @@ final class SpeechListener {
     var healthy: Bool { errorStreak == 0 && !stalled }
     private var stalled: Bool {
         lock.lock(); let loud = loudAt; let rec = recording != nil; lock.unlock()
-        if rec { return false }          // đang ghi lệnh cho PhoWhisper: bộ nhận dạng của Apple cố ý tạm nghỉ
+        if rec || phoWake { return false }   // PhoWhisper: không dùng bộ nhận dạng của Apple
         return Date().timeIntervalSince(loud) < 6 && Date().timeIntervalSince(lastActivity) > 8
     }
 
@@ -219,6 +231,8 @@ final class SpeechListener {
 
     func stop() {
         running = false
+        segTimer?.invalidate(); segTimer = nil
+        segFrom = nil
         watchdog?.invalidate(); watchdog = nil
         capturing = false
         silenceTimer?.invalidate(); restartTimer?.invalidate(); recordTimer?.invalidate()
@@ -271,6 +285,8 @@ final class SpeechListener {
         lock.lock(); request?.endAudio(); request = nil; lock.unlock()
         restartTimer?.invalidate()
         guard running else { return }
+        if phoWake { startSegments(); return }
+        segTimer?.invalidate(); segTimer = nil
 
         guard let rec = SFSpeechRecognizer(locale: locale), rec.isAvailable else {
             onError?("Speech recognizer not available for \(locale.identifier)")
@@ -338,8 +354,10 @@ final class SpeechListener {
     private func handle(text: String?, final: Bool, failed: Bool, gen g: Int, wakeEnd: TimeInterval? = nil) {
         guard g == gen, running else { return }
         if let text {
-            if !text.isEmpty { onHeard?(text) }
             let (foundWake, wakeCmd) = WakeWord.split(text)
+            // Tiếng Việt qua PhoWhisper: bộ nhận dạng tiếng Anh của Apple chỉ dùng để bắt chữ "Jarvis"; câu tiếng Việt
+            // nó ghi ra thành chữ tiếng Anh vô nghĩa ("Chocolate", "Koi Chowk"…), nên không hiện lên màn hình.
+            if !text.isEmpty, transcribe == nil || foundWake || capturing { onHeard?(transcribe == nil ? text : "Jarvis") }
             if !capturing, text != lastLogged { lastLogged = text; ListenLog.write("apple hears: \(text.suffix(80))") }
             if final || foundWake { ListenLog.write("apple\(final ? " final" : "") wake=\(foundWake) capturing=\(capturing): \(text)") }
             if !capturing, !foundWake, !manual, let cmd = directCommand?(text) {
@@ -458,7 +476,8 @@ final class SpeechListener {
         lock.lock()
         ring.append(contentsOf: samples)
         totalSamples += samples.count
-        if ring.count > 24000 { ring.removeFirst(ring.count - 24000) }
+        // ~12 giây gần nhất: đủ cho một đoạn nói (chế độ PhoWhisper nghe tên gọi) và phần nói liền sau "Jarvis".
+        if ring.count > 192000 { ring.removeFirst(ring.count - 192000) }
         recording?.append(contentsOf: samples)
         lock.unlock()
     }
@@ -466,7 +485,7 @@ final class SpeechListener {
     /// Bắt đầu ghi câu lệnh. `keepRecent`: lấy cả phần vừa nói liền sau "Jarvis" (vd "Jarvis, mở Kiro") từ bộ đệm.
     /// Cắt ngay sau từ "Jarvis" theo mốc thời gian của Apple; không có mốc thì lấy 0,5 giây gần nhất
     /// (PhoWhisper không biết chữ "Jarvis" và hay nghe thành chữ khác, nên không được để nó lọt vào bản ghi).
-    private func startRecording(keepRecent: Bool, wakeEnd: TimeInterval? = nil) {
+    private func startRecording(keepRecent: Bool, wakeEnd: TimeInterval? = nil, fromSample: Int? = nil) {
         task?.cancel(); task = nil                    // tạm nghỉ bộ nhận dạng wake word trong lúc ghi
         lock.lock(); request?.endAudio(); request = nil
         if keepRecent {
@@ -475,6 +494,9 @@ final class SpeechListener {
             let cut = wakeEnd.map { requestStart + Int($0 * 16000) } ?? (totalSamples - 4000)
             let from = min(ring.count, max(0, cut - ringStart))
             recording = Array(ring[from...])
+        } else if let fromSample {
+            let ringStart = totalSamples - ring.count
+            recording = Array(ring[min(ring.count, max(0, fromSample - ringStart))...])
         } else {
             recording = []
         }
@@ -484,6 +506,11 @@ final class SpeechListener {
         capturing = true
         lastCmd = ""
         recordStart = Date()
+        if let fromSample {
+            // Bản ghi bắt đầu từ trước (phần đã nói sau "Jarvis"): lùi mốc thời gian cho khớp.
+            lock.lock(); let back = Double(totalSamples - fromSample) / 16000; lock.unlock()
+            recordStart = recordStart.addingTimeInterval(-max(0, back))
+        }
         ListenLog.write("record start keepRecent=\(keepRecent) hold=\(hold) wakeEnd=\(wakeEnd.map { String($0) } ?? "nil")")
         onWake?()
         onPartial?("…")
@@ -529,6 +556,85 @@ final class SpeechListener {
         }
     }
 
+    // MARK: Tên gọi qua PhoWhisper
+
+    private func startSegments() {
+        segFrom = nil
+        lastActivity = Date()
+        guard segTimer == nil else { return }
+        segTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.segmentTick() }
+    }
+
+    /// Mỗi 0,1 giây: bắt đầu một đoạn khi có tiếng nói, kết thúc khi im ~0,7 giây (tối đa 8 giây) rồi gửi PhoWhisper.
+    private func segmentTick() {
+        guard running, phoWake, !capturing else { segFrom = nil; return }
+        lastActivity = Date()
+        if isSpeaking?() == true { speakingAt = Date() }
+        let echo = Date().timeIntervalSince(speakingAt) < 0.8
+        lock.lock(); let loud = loudAt; let total = totalSamples; let ringCount = ring.count; lock.unlock()
+        let now = Date()
+        let voice = now.timeIntervalSince(loud) < 0.2
+        guard let from = segFrom else {
+            if voice { segFrom = max(total - 6400, total - ringCount); segEcho = echo }   // lấy cả 0,4 giây trước khi to tiếng
+            return
+        }
+        if echo { segEcho = true }
+        let len = total - from
+        guard (now.timeIntervalSince(loud) > 0.7 && len > 8000) || len > 16000 * 8 else {
+            if !voice, len > 8000, now.timeIntervalSince(loud) > 0.7 { segFrom = nil }
+            return
+        }
+        segFrom = nil
+        let tainted = segEcho
+        guard !segBusy, let transcribe else { return }      // đoạn trước còn đang nhận dạng: bỏ đoạn này
+        lock.lock()
+        let ringStart = totalSamples - ring.count
+        let a = min(ring.count, max(0, from - ringStart))
+        let samples = Array(ring[a...])
+        lock.unlock()
+        guard samples.count > 4800 else { return }
+        segBusy = true
+        let g = gen
+        let data = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+        Task { [weak self] in
+            let text = await transcribe(data)
+            await MainActor.run {
+                guard let self else { return }
+                self.segBusy = false
+                guard g == self.gen, self.running, !self.capturing, let text, !text.isEmpty else { return }
+                self.handleSegment(text, end: total, echo: tainted)
+            }
+        }
+    }
+
+    /// `end`: mẫu cuối của đoạn vừa nhận dạng. Câu lệnh nói tiếp sau "Jarvis" được ghi từ đó (lấy lại từ bộ đệm),
+    /// vì lúc nhận dạng xong đoạn có tên gọi thì người dùng đã nói được vài chữ của lệnh.
+    private func handleSegment(_ text: String, end: Int, echo: Bool) {
+        ListenLog.write("pho hears\(echo ? " (lúc Jarvis đọc)" : ""): \(text)")
+        let (found, cmd) = WakeWord.split(text)
+        let command = cmd.trimmingCharacters(in: CharacterSet(charactersIn: " ,.!?:;-").union(.whitespacesAndNewlines))
+        if found {
+            if bargeIn || echo, acceptBargeIn?(text) == false { return }   // tiếng vọng của chính giọng đọc
+            onHeard?(text)
+            // Nói liền một hơi "Jarvis phóng to lên": chạy luôn. Chỉ có tên gọi, hoặc lệnh chưa trọn (ngừng giữa câu):
+            // nghe tiếp phần còn lại rồi ghép lại.
+            if !command.isEmpty, isComplete?(command) == true || Core.sendText(command) != nil {
+                ListenLog.write("wake+command: \(command)")
+                onWake?()
+                onCommand?(command)
+                return
+            }
+            recordPrefix = command
+            startRecording(keepRecent: false, fromSample: end)
+            if !command.isEmpty { onPartial?(command + " …") }
+            return
+        }
+        if !bargeIn, !echo, let d = directCommand?(text) {
+            onHeard?(d)
+            onCommand?(d)
+        }
+    }
+
     /// Trong lúc ghi: gửi phần đã ghi cho PhoWhisper (~0,7 giây một lần). Nếu đã là một lệnh trọn vẹn thì chạy luôn.
     private func checkEarly(_ now: Date) {
         guard !earlyBusy, !hold, now.timeIntervalSince(earlyAt) > 0.6, let transcribe, let isComplete else { return }
@@ -545,8 +651,10 @@ final class SpeechListener {
                 self.earlyBusy = false
                 guard g == self.gen, self.capturing, let text, !text.isEmpty else { return }
                 let w = WakeWord.split(text)
-                let cmd = (w.found ? w.command : text).trimmingCharacters(in: .whitespacesAndNewlines)
+                let said = (w.found ? w.command : text).trimmingCharacters(in: .whitespacesAndNewlines)
+                let cmd = [self.recordPrefix, said].filter { !$0.isEmpty }.joined(separator: " ")
                 guard !cmd.isEmpty, isComplete(cmd) else { return }
+                self.recordPrefix = ""
                 ListenLog.write("early (phowhisper): \(cmd)")
                 self.recordTimer?.invalidate()
                 self.lock.lock(); self.recording = nil; self.lock.unlock()
@@ -573,7 +681,7 @@ final class SpeechListener {
         lastCmd = ""
         beginRecognition()          // nghe lại wake word ngay
         // Không nói gì thì không gửi: Whisper hay "bịa" câu khi chỉ có tiếng ồn.
-        guard let transcribe, spoke, samples.count > 4800 else { onCommand?(""); return }
+        guard let transcribe, spoke, samples.count > 4800 else { let p = recordPrefix; recordPrefix = ""; onCommand?(p); return }
         let data = samples.withUnsafeBufferPointer { Data(buffer: $0) }
         Task { [weak self] in
             let text = await transcribe(data)
@@ -587,7 +695,10 @@ final class SpeechListener {
                 }
                 if !text.isEmpty { self.onHeard?(text) }
                 let w = WakeWord.split(text)
-                self.onCommand?(w.found ? w.command : text.trimmingCharacters(in: .whitespacesAndNewlines))
+                let said = w.found ? w.command : text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let prefix = self.recordPrefix
+                self.recordPrefix = ""
+                self.onCommand?([prefix, said].filter { !$0.isEmpty }.joined(separator: " "))
             }
         }
     }

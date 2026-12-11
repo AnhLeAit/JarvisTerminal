@@ -55,6 +55,17 @@ pub unsafe extern "C" fn jv_wake_split(t: *const c_char) -> *mut c_char {
     json(&serde_json::json!({ "found": found, "command": command }))
 }
 
+/// Như `jv_wake_split`, kèm các tên gọi đã dạy (`extra_json`: mảng JSON các chuỗi).
+///
+/// # Safety
+/// Như `jv_fold`.
+#[no_mangle]
+pub unsafe extern "C" fn jv_wake_split_with(t: *const c_char, extra_json: *const c_char) -> *mut c_char {
+    let extra: Vec<String> = serde_json::from_str(&s(extra_json)).unwrap_or_default();
+    let (found, command) = text::wake_split_with(&s(t), &extra);
+    json(&serde_json::json!({ "found": found, "command": command }))
+}
+
 /// Phân loại câu lệnh. `ctx` là JSON của `router::Ctx`; kết quả là JSON của `router::Route` (`{"kind": "...", ...}`).
 ///
 /// # Safety
