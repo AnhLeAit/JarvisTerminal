@@ -40,6 +40,10 @@ final class SpeechListener {
     /// Tiếng Việt qua PhoWhisper (offline): wake word vẫn nghe liên tục bằng bộ nhận dạng offline của Apple,
     /// còn câu lệnh sau "Jarvis" được ghi âm (PCM float32, 16 kHz, mono) rồi giao cho hàm này. nil = dùng Apple cho cả câu lệnh.
     var transcribe: ((Data) async -> String?)?
+    /// Câu đã là một lệnh trọn vẹn (vd "phóng to", "lại đây")? Có thì chạy luôn, không chờ người dùng im lặng.
+    var isComplete: ((String) -> Bool)?
+    private var earlyBusy = false
+    private var earlyAt = Date.distantPast
     /// UID micro người dùng chọn trong Cài đặt; nil = theo micro mặc định của macOS.
     var preferredMicUID: String?
     /// Micro đang dùng (gọi mỗi lần mở mic).
@@ -80,6 +84,8 @@ final class SpeechListener {
     /// điều hoà, màn hình rè… thì lượt ghi lệnh vẫn biết lúc người dùng đã nói xong (trước đây ngưỡng cố định 0,2
     /// khiến tiếng ồn bị coi là đang nói, lượt ghi kéo tới 20 giây và lệnh không chạy).
     private var noiseFloor: Float = 0.05
+    /// Độ to trung bình ngắn (~0,3 giây) để biết lúc người dùng nói xong khi phòng có tiếng nền (lock).
+    private var shortAvg: Float = 0
     private var statMax: Float = 0, statSum: Float = 0, statN = 0, statAt = Date()   // thống kê mức âm mỗi giây (audio thread)
     private var watchdog: Timer?
     /// false khi đang lỗi liên tục hoặc có tiếng nói mà bộ nhận dạng im lặng quá lâu (treo).
@@ -167,6 +173,7 @@ final class SpeechListener {
                 let floor = self.noiseFloor
                 self.noiseFloor = lvl < floor ? floor * 0.8 + lvl * 0.2 : floor * 0.998 + lvl * 0.002
                 let gate = max(0.2, min(0.6, floor * 1.8 + 0.06))
+                self.lock.lock(); self.shortAvg = self.shortAvg * 0.93 + lvl * 0.07; self.lock.unlock()
                 if lvl > gate { self.lock.lock(); self.loudAt = Date(); self.lock.unlock() }
                 self.statMax = max(self.statMax, lvl); self.statSum += lvl; self.statN += 1
                 if Date().timeIntervalSince(self.statAt) >= 1 {
@@ -349,6 +356,12 @@ final class SpeechListener {
             }
             if capturing, found {
                 if cmd != lastCmd { lastCmd = cmd; onPartial?(cmd) }
+                // Đã nghe ra một lệnh trọn vẹn: chạy luôn (giữ ⌘ để nói thì chờ thả phím).
+                if !hold, !cmd.isEmpty, isComplete?(cmd) == true {
+                    ListenLog.write("early (apple): \(cmd)")
+                    finishCapture()
+                    return
+                }
                 armSilence(cmd.isEmpty ? 6 : 1.7)
             }
             if final {
@@ -458,6 +471,8 @@ final class SpeechListener {
         // Chốt khi đã nói rồi im ~1,2 giây; chưa nói gì sau 6 giây thì thôi; tối đa 20 giây. Giữ phím thì chờ thả phím.
         recordTimer?.invalidate()
         var released: Date?
+        var peak: Float = 0              // độ to trung bình lớn nhất của giọng người dùng trong lượt này
+        var voiceAt = Date()             // lần cuối giọng còn to (≥ một nửa đỉnh)
         recordTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             guard let self, self.capturing else { return }
             if self.hold {
@@ -475,7 +490,15 @@ final class SpeechListener {
             // Bỏ qua 0,7 giây đầu: tiếng "ting" báo bắt đầu nghe và đuôi chữ "Jarvis" không phải là lệnh (trước đây chúng
             // bị coi là đã nói, nên nói "Jarvis", ngừng một nhịp rồi mới nói lệnh thì app đã chốt, gửi PhoWhisper đoạn trống).
             let started = loud > self.recordStart.addingTimeInterval(0.7)
+            self.lock.lock(); let avg = self.shortAvg; self.lock.unlock()
+            if elapsed > 0.9 { self.checkEarly(now) }
+            if started, elapsed > 0.7 {
+                peak = max(peak, avg)
+                if avg >= max(0.12, peak * 0.5) { voiceAt = now }
+            }
             if started {
+                // Giọng đã tụt dưới một nửa mức to nhất 1 giây (còn lại chỉ là tiếng nền): đã nói xong.
+                if peak > 0.15, now.timeIntervalSince(voiceAt) > 1.0, elapsed > 1.2 { self.finishRecording(spoke: true); return }
                 // Phòng có tiếng nền liên tục (video, nhạc, người nói chuyện) thì không biết lúc nào nói xong: tối đa 12 giây (giữ ⌘ để nói dài hơn).
                 if (now.timeIntervalSince(loud) > 1.2 && elapsed > 0.8) || elapsed > 12 { self.finishRecording(spoke: true) }
             } else if keepRecent {
@@ -483,6 +506,39 @@ final class SpeechListener {
                 if elapsed > 2 { self.finishRecording(spoke: loud > self.recordStart.addingTimeInterval(-1.5)) }
             } else if elapsed > 6 {
                 self.finishRecording(spoke: false)
+            }
+        }
+    }
+
+    /// Trong lúc ghi: gửi phần đã ghi cho PhoWhisper (~0,7 giây một lần). Nếu đã là một lệnh trọn vẹn thì chạy luôn.
+    private func checkEarly(_ now: Date) {
+        guard !earlyBusy, !hold, now.timeIntervalSince(earlyAt) > 0.6, let transcribe, let isComplete else { return }
+        lock.lock(); let snap = recording ?? []; lock.unlock()
+        guard snap.count > 8000 else { return }
+        earlyBusy = true
+        earlyAt = now
+        let g = gen
+        let data = snap.withUnsafeBufferPointer { Data(buffer: $0) }
+        Task { [weak self] in
+            let text = await transcribe(data)
+            await MainActor.run {
+                guard let self else { return }
+                self.earlyBusy = false
+                guard g == self.gen, self.capturing, let text, !text.isEmpty else { return }
+                let w = WakeWord.split(text)
+                let cmd = (w.found ? w.command : text).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cmd.isEmpty, isComplete(cmd) else { return }
+                ListenLog.write("early (phowhisper): \(cmd)")
+                self.recordTimer?.invalidate()
+                self.lock.lock(); self.recording = nil; self.lock.unlock()
+                self.capturing = false
+                self.manual = false
+                self.hold = false
+                self.holdPrefix = ""
+                self.lastCmd = ""
+                self.beginRecognition()
+                self.onHeard?(cmd)
+                self.onCommand?(cmd)
             }
         }
     }

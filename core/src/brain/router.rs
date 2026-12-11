@@ -197,7 +197,7 @@ const COMMANDS: &[(&str, &[&str])] = &[
     ("ping", &["nói gì đi", "nói gì đó đi", "nói gì đi chứ", "nói gì đi nào", "lên tiếng đi", "có đó không", "có ở đó không",
                "bạn có đó không", "còn đó không", "nghe không", "nghe tôi không", "say something", "say anything", "are you there",
                "you there", "are you listening", "can you hear me", "talk to me"]),
-    ("front", &["nổi lên", "hiện lên", "on top", "ontop", "bring to front", "come to front", "đâu rồi", "nghe này", "lại đây", "mau ra đây",
+    ("front", &["chạy lại đây", "chạy ra đây", "chạy qua đây", "chạy về đây", "chạy đến đây", "chạy tới đây", "nổi lên", "hiện lên", "on top", "ontop", "bring to front", "come to front", "đâu rồi", "nghe này", "lại đây", "mau ra đây",
         "ra đây", "ra đây mau", "đến đây", "qua đây", "về đây", "where are you", "where r you", "come here", "come over here", "listen up", "get over here", "come out here", "i need you"]),
     ("faster", &["đọc nhanh", "đọc nhanh lên", "đọc nhanh hơn", "nói nhanh", "nói nhanh lên", "nói nhanh hơn", "nhanh lên", "nhanh hơn",
         "tăng tốc", "tăng tốc độ", "tăng tốc độ đọc", "faster", "speak faster", "read faster", "talk faster", "speed up"]),
@@ -239,13 +239,80 @@ const COMMANDS: &[(&str, &[&str])] = &[
     ("hide", &["ẩn", "ẩn đi", "ẩn mình", "trốn đi", "biến đi", "hide", "hide yourself", "go away", "minimize", "get out of sight"]),
     ("unfullscreen", &["thoát toàn màn hình", "thoát full", "thoát full screen", "thu nhỏ lại", "exit full screen", "exit fullscreen",
         "leave full screen", "restore window"]),
-    ("fullscreen", &["phóng to", "phóng lớn", "toàn màn hình", "phóng to toàn màn hình", "full screen", "fullscreen", "go full screen",
+    ("fullscreen", &["phóng to", "phóng to lên", "phóng to ra", "phóng to màn hình", "phóng to cửa sổ", "phóng lớn", "toàn màn hình",
+        "phóng to toàn màn hình", "full screen", "fullscreen", "go full screen",
         "maximize", "zoom in", "mở toàn màn hình", "bật toàn màn hình"]),
 ];
 
 fn commands() -> &'static Vec<(&'static str, PhraseSet)> {
     static S: OnceLock<Vec<(&'static str, PhraseSet)>> = OnceLock::new();
     S.get_or_init(|| COMMANDS.iter().map(|(id, l)| (*id, PhraseSet::new(l))).collect())
+}
+
+/// Lệnh không khớp gần đúng: làm mất việc đang dở (dừng trợ lý, đóng phiên, xoá dòng, Tab+Enter) thì phải nói đúng.
+const EXACT_ONLY: &[&str] = &["stop", "close", "clear-line", "do-it"];
+
+/// Giống nhau giữa hai từ (đã bỏ dấu, cùng chữ cái đầu): dãy chữ cái chung dài nhất / độ dài từ dài hơn.
+fn word_sim(a: &str, b: &str) -> f32 {
+    let (x, y): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    // Phụ âm đầu phân biệt từ tiếng Việt ("này" ≠ "đây" ≠ "bây"): khác chữ cái đầu thì không coi là gần đúng.
+    if x.is_empty() || y.is_empty() || x[0] != y[0] {
+        return 0.0;
+    }
+    let mut prev = vec![0usize; y.len() + 1];
+    for c in &x {
+        let mut cur = vec![0usize; y.len() + 1];
+        for (j, d) in y.iter().enumerate() {
+            cur[j + 1] = if c == d { prev[j] + 1 } else { prev[j + 1].max(cur[j]) };
+        }
+        prev = cur;
+    }
+    prev[y.len()] as f32 / x.len().max(y.len()) as f32
+}
+
+/// Điểm khớp của câu nói với một cách gọi lệnh: các từ của lệnh xuất hiện đúng thứ tự trong câu, mỗi từ tính theo độ
+/// giống chữ cái (dưới 0,5 coi như không khớp). Chia cho số từ của lệnh: 1,0 = đủ và đúng hết.
+fn phrase_score(phrase: &[String], said: &[String]) -> f32 {
+    let (n, m) = (phrase.len(), said.len());
+    let mut dp = vec![vec![0f32; m + 1]; n + 1];
+    for i in 1..=n {
+        for j in 1..=m {
+            let sim = word_sim(&phrase[i - 1], &said[j - 1]);
+            let take = if sim >= 0.5 { dp[i - 1][j - 1] + sim } else { 0.0 };
+            dp[i][j] = dp[i - 1][j].max(dp[i][j - 1]).max(take);
+        }
+    }
+    dp[n][m] / n as f32
+}
+
+/// Lệnh Jarvis khớp gần đúng (≥ 80%, đúng thứ tự từ) với câu nói. Lệnh một từ phải đúng từ đó. Câu chỉ được dư
+/// vài từ so với lệnh (một câu dài tình cờ có vài từ khoá thì không tính). Chọn lệnh điểm cao nhất, hoà thì lệnh dài hơn.
+pub fn fuzzy_command(text: &str) -> Option<String> {
+    let said = fold_words(text);
+    if said.is_empty() {
+        return None;
+    }
+    let mut best: Option<(f32, usize, &str)> = None;
+    for (id, list) in COMMANDS {
+        if EXACT_ONLY.contains(id) {
+            continue;
+        }
+        for p in list.iter() {
+            let words = fold_words(p);
+            let n = words.len();
+            if n == 0 || said.len() > n + n.max(2) {
+                continue;
+            }
+            let need = if n == 1 { 1.0 } else { 0.8 };
+            // Các từ của lệnh đứng liền nhau trong câu thì cộng chút điểm: "hãy nói phóng to" là "phóng to", không phải "nói … to".
+            let together = format!(" {} ", said.join(" ")).contains(&format!(" {} ", words.join(" ")));
+            let score = phrase_score(&words, &said) + if together { 0.01 } else { 0.0 };
+            if score + 1e-4 >= need && best.is_none_or(|(s, l, _)| score > s + 1e-4 || ((score - s).abs() <= 1e-4 && n > l)) {
+                best = Some((score, n, id));
+            }
+        }
+    }
+    best.map(|(_, _, id)| id.to_string())
 }
 
 pub fn phrases(id: &str) -> PhraseSet {
@@ -313,7 +380,8 @@ pub fn route(raw: &str, ctx: &Ctx) -> Route {
     }
     // "gõ …" / "type …": gửi câu cho trợ lý. "gõ enter", "gõ xuống xuống" là phím; "gõ abc enter" = gửi "abc".
     if let Some(t) = send_text(text) {
-        let tw = fold_words(&t);
+        // "gõ enter gõ enter gõ enter": bỏ các chữ "gõ / type" lặp lại giữa câu khi nhận dạng chuỗi phím.
+        let tw: Vec<String> = fold_words(&t).into_iter().filter(|w| w != "go" && w != "type").collect();
         // Chữ trơn (gõ ok, gõ có, gõ đồng ý…) là câu gửi cho trợ lý, không phải phím Enter / y / n.
         let wordy = ["ok", "okay", "chon", "select", "dong", "xac", "return", "co", "khong", "yes", "no", "y", "n"];
         if ctx.has_session && !tw.is_empty() && !tw.iter().any(|w| wordy.contains(&w.as_str())) {
@@ -368,6 +436,38 @@ pub fn route(raw: &str, ctx: &Ctx) -> Route {
         return Route::Open { id };
     }
     if ctx.spoken && !ctx.typing {
+        // Câu nói mở đầu bằng một lệnh rồi dính thêm chữ (phòng ồn: bộ nhận dạng nối tiếng nền vào sau lệnh,
+        // vd "phóng to tên mạnh hiền"): chạy lệnh đó. Không còn sợ nhầm với câu dặn trợ lý, vì câu nói gửi trợ lý
+        // phải mở đầu bằng "gõ". Đang ở chế độ gõ thì không làm vậy (câu được gửi nguyên cho trợ lý).
+        let words: Vec<&str> = text.split_whitespace().collect();
+        const SAFE: &[&str] = &["fullscreen", "unfullscreen", "front", "ping", "status", "read-all", "repeat", "faster", "slower",
+                                "louder", "quieter", "mute", "unmute", "lang:vi", "lang:en", "silence", "hide", "typing-off"];
+        for k in (1..words.len().min(7)).rev() {
+            let head = words[..k].join(" ");
+            let head = head.trim_end_matches(|c: char| " ,.!?:;-".contains(c));
+            // Chỉ lệnh vô hại (cửa sổ, giọng đọc, đọc trạng thái, mở trợ lý: có hỏi trước) và phím di chuyển; lệnh làm
+            // thay đổi phiên (dừng trợ lý, Enter, Ctrl+C, xoá dòng, đóng phiên) vẫn phải khớp trọn câu.
+            const NAV: &[&str] = &["up", "down", "left", "right", "tab"];
+            match route(head, &Ctx { confirm_pending: false, dir_choices: 0, ..ctx.clone() }) {
+                r @ Route::Open { .. } => return r,
+                Route::Command { id } | Route::Personal { id } if SAFE.contains(&id.as_str()) => return Route::Command { id },
+                Route::Keys { ids } if k >= 2 && ids.iter().all(|i| NAV.contains(&i.as_str())) => return Route::Keys { ids },
+                _ => {}
+            }
+        }
+        // Gần đúng: đúng thứ tự từ và giống ≥ 80% một cách gọi lệnh (vd "phóng to tên mạnh hiền" ~ "phóng to toàn màn hình").
+        if let Some(id) = fuzzy_command(text) {
+            return Route::Command { id };
+        }
+        // Chữ rác ở ĐẦU câu (đuôi chữ "Jarvis", hoặc chữ đầu nghe nhầm: "trại lại đây" = "chạy lại đây"): bỏ 1–2 chữ đầu,
+        // phần còn lại phải là trọn một lệnh vô hại.
+        for skip in 1..=2.min(words.len().saturating_sub(1)) {
+            let tail = words[skip..].join(" ");
+            match route(&tail, &Ctx { confirm_pending: false, dir_choices: 0, ..ctx.clone() }) {
+                Route::Command { id } if SAFE.contains(&id.as_str()) => return Route::Command { id },
+                _ => {}
+            }
+        }
         Route::Unknown { text: text.to_string() }
     } else {
         Route::Send { text: text.to_string() }
@@ -507,7 +607,8 @@ pub fn move_target(w: &[String]) -> Option<String> {
             &["chuyen", "den"], &["chuyen", "toi"], &["chuyen", "sang"], &["chuyen", "vao"], &["di", "den"], &["di", "toi"], &["vao"], &["mo"],
             &["move", "to"], &["go", "to"], &["go", "into"], &["change", "to"], &["switch", "to"], &["cd", "to"], &["open"],
         ];
-        const FOLDER: &[&[&str]] = &[&["thu", "muc"], &["the", "folder"], &["the", "directory"], &["folder"], &["directory"]];
+        // "thương mục": PhoWhisper hay nghe nhầm "thư mục".
+        const FOLDER: &[&[&str]] = &[&["thu", "muc"], &["thuong", "muc"], &["the", "folder"], &["the", "directory"], &["folder"], &["directory"]];
         'outer: for l in LEAD {
             if !starts(w, l) {
                 continue;
@@ -593,7 +694,8 @@ mod tests {
             "make the window full screen", "phóng to ảnh lên",
         ] {
             check(t, &ctx(), send(t));
-            check(t, &voice(), Route::Unknown { text: t.into() });
+            // Nói mà không có "gõ": không bao giờ lọt vào trợ lý (có thể chạy một lệnh vô hại ở đầu câu).
+            assert!(!matches!(route(t, &voice()), Route::Send { .. }), "{t}");
             check(&format!("gõ {t}"), &voice(), send(t));
             check(&format!("Type {t}"), &voice(), send(t));
         }
@@ -612,16 +714,42 @@ mod tests {
         check("gõ", &v, Route::None);
         check("gõ xuống", &v, keys(&["down"]));
         check("gõ enter", &v, keys(&["enter"]));
+        check("gõ enter gõ enter gõ enter.", &v, keys(&["enter", "enter", "enter"]));
+        check("gõ xuống gõ xuống", &v, keys(&["down", "down"]));
         check("nhập abc", &v, Route::Unknown { text: "nhập abc".into() });
         check("input abc", &v, Route::Unknown { text: "input abc".into() });
         check("dùng Redis đi", &v, Route::Unknown { text: "dùng Redis đi".into() });
         // Lệnh Jarvis, phím, mở trợ lý, trả lời hộp hỏi vẫn không cần tiền tố.
         check("dừng", &v, cmd("stop"));
         check("lại đây", &v, cmd("front"));
+        check("chạy lại đây", &v, cmd("front"));
+        check("trại lại đây.", &v, cmd("front"));
+        // Gần đúng ≥ 80%, đúng thứ tự từ.
+        check("phòng tơ toàn màn hình", &v, cmd("fullscreen"));
+        check("đọc trạng thai giúp", &v, cmd("status"));
+        check("thoát toàn mạn hình", &v, cmd("unfullscreen"));
+        check("dừng lại hộ cái", &v, Route::Unknown { text: "dừng lại hộ cái".into() });
+        check("hôm nay trời đẹp quá nhỉ bạn", &v, Route::Unknown { text: "hôm nay trời đẹp quá nhỉ bạn".into() });
+        check("hãy nói phóng to", &v, cmd("fullscreen"));
+        check("Chạy lại đây đi.", &v, cmd("front"));
+        check("come here", &v, cmd("front"));
+        check("chạy Claude", &v, Route::Open { id: "claude".into() });
         check("nói gì đi", &v, cmd("ping"));
+        // "Phóng to lên" / "Phóng to toàn màn hình".
+        check("phóng to lên", &v, cmd("fullscreen"));
+        check("Phóng to toàn màn hình.", &v, cmd("fullscreen"));
+        check("phóng to cửa sổ", &v, cmd("fullscreen"));
+        // Phòng ồn: PhoWhisper nghe sai phần sau (log thật: "phóng to toàn màn hình" -> "phóng to tên mạnh hiền").
+        check("phóng to tên mạnh hiền", &v, cmd("fullscreen"));
+        check("phòng to lên đi nhá xyz", &v, cmd("fullscreen"));
+        check("mở Claude đi bạn ơi xyz abc", &v, Route::Open { id: "claude".into() });
+        check("chuyển sang thương mục mirror test", &v, Route::MoveDir { name: "mirror test".into() });
+        // Chế độ gõ: câu gửi nguyên cho trợ lý.
+        check("phóng to cái modal", &Ctx { typing: true, ..voice() }, send("phóng to cái modal"));
         check("say something", &v, cmd("ping"));
         check("are you there", &v, cmd("ping"));
-        check("nói gì đi với Claude về lỗi này", &v, Route::Unknown { text: "nói gì đi với Claude về lỗi này".into() });
+        check("dừng lại để tôi nghĩ thêm về lỗi này", &v, Route::Unknown { text: "dừng lại để tôi nghĩ thêm về lỗi này".into() });
+        check("enter cái file này", &v, Route::Unknown { text: "enter cái file này".into() });
         check("phóng to", &v, cmd("fullscreen"));
         check("xuống", &v, keys(&["down"]));
         check("mở Claude", &v, Route::Open { id: "claude".into() });

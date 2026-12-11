@@ -17,7 +17,9 @@ MODEL = os.environ.get("JARVIS_STT_MODEL", os.path.join(BASE, "phowhisper-medium
 # Câu Whisper hay "bịa" ra khi chỉ có tiếng ồn (học từ phụ đề video).
 HALLUCINATIONS = ("subscribe", "đăng ký kênh", "theo dõi kênh", "cảm ơn các bạn đã xem", "cảm ơn các bạn đã theo dõi",
                   "hẹn gặp lại các bạn", "ghiền mì gõ", "like và share")
-PROMPT = "Jarvis, Kiro, Claude, enter, escape, tab, mở, đóng phiên, đọc lại."
+# Kèm các lệnh tiếng Việt hay dùng: phòng ồn thì mô hình bám vào các cụm này ("toàn màn hình" từng bị nghe thành "tên mạnh hiền").
+PROMPT = ("Jarvis, Kiro, Claude, gõ, enter, escape, tab, mở, đóng phiên, đọc lại, đọc trạng thái, phóng to, "
+          "toàn màn hình, thu nhỏ, lại đây, chạy lại đây, nói gì đi, thư mục, dừng lại, tiếp tục.")
 
 def load_model():
     # GPU Apple (Metal) nhanh gấp ~3-4 lần CPU (đo trên M5: ~0,8 s so với ~3 s cho một câu lệnh); lỗi thì dùng CPU.

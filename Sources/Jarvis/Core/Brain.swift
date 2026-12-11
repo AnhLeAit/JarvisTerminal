@@ -384,6 +384,16 @@ final class Brain {
             guard let self, let t = self.speaker.currentText else { return true }
             return !WakeWord.split(t).found
         }
+        // Lệnh của Jarvis đã trọn vẹn thì chạy ngay khi nghe ra, không chờ nói xong. Câu gửi trợ lý ("gõ …", chế độ gõ)
+        // và phím (có thể đang nói "xuống xuống xuống") thì chờ hết câu.
+        listener.isComplete = { [weak self] t in
+            guard let self, self.trainingCommand == nil else { return false }
+            if self.bargePaused, Core.barge(t) != "other" { return true }
+            switch Core.route(t, self.routeContext()) {
+            case .command, .open, .personal, .answer, .confirm, .chooseDir, .cancelDir: return true
+            default: return false
+            }
+        }
         listener.onHeard = { [weak self] t in if self?.heard != t { self?.heard = t } }
         listener.onInfo = { [weak self] t in if self?.micInfo != t { self?.micInfo = t } }
         listener.onPartial = { [weak self] t in if self?.partial != t { self?.partial = t } }
