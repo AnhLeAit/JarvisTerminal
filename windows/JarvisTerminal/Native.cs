@@ -34,6 +34,13 @@ internal static class Native
 
     [DllImport(Dll)] public static extern void jb_set_muted(IntPtr e, int v);
     [DllImport(Dll)] public static extern void jb_set_alert_prompts(IntPtr e, int v);
+    [DllImport(Dll)] public static extern void jb_set_auto_approve(IntPtr e, int v);
+    /// <summary>Vô lăng: tự điều khiển, backend tắt cả mic lẫn loa.</summary>
+    [DllImport(Dll)] public static extern void jb_set_manual_mode(IntPtr e, int v);
+    /// <summary>Dán đường dẫn file vào terminal (nhiều đường dẫn cách nhau bằng "\n"): ra dạng ` 'C:\path'`, không Enter.</summary>
+    [DllImport(Dll)] public static extern void jb_paste_files(IntPtr e, [MarshalAs(U8)] string paths);
+    /// <summary>Liệt kê thư mục cho panel file (JSON của DirListing). Không cần engine; có gọi git nên chạy ngoài luồng giao diện. Giải phóng bằng TakeString.</summary>
+    [DllImport(Dll)] public static extern IntPtr jb_list_dir([MarshalAs(U8)] string dir, int vi);
     [DllImport(Dll)] public static extern void jb_set_system_dark(IntPtr e, int v);
     [DllImport(Dll)] public static extern void jb_set_volume(IntPtr e, float v);
     [DllImport(Dll)] public static extern void jb_set_rate(IntPtr e, float v);

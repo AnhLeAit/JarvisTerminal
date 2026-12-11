@@ -18,6 +18,12 @@ pub struct Settings {
     pub term_alpha: f32,
     pub work_dir: String,
     pub alert_prompts: bool,
+    /// Tự chọn "Allow once" khi Kiro hỏi quyền.
+    pub auto_approve: bool,
+    /// Chế độ vô lăng: tắt cả mic lẫn loa, tự điều khiển.
+    pub manual_mode: bool,
+    /// Trạng thái `muted` trước khi bật vô lăng (để trả lại).
+    pub manual_prev_muted: bool,
     pub default_agent: String,
     pub custom_agents: Vec<Agent>,
     /// id lệnh -> cách gọi riêng người dùng đã dạy.
@@ -35,6 +41,9 @@ impl Default for Settings {
             term_alpha: 0.55,
             work_dir: directories::UserDirs::new().map(|d| d.home_dir().to_string_lossy().into_owned()).unwrap_or_else(|| ".".into()),
             alert_prompts: true,
+            auto_approve: false,
+            manual_mode: false,
+            manual_prev_muted: false,
             default_agent: "kiro".into(),
             custom_agents: vec![],
             personal: HashMap::new(),

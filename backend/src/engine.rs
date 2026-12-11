@@ -99,6 +99,8 @@ pub struct SettingsView {
     pub theme: String,
     pub term_alpha: f32,
     pub alert_prompts: bool,
+    pub auto_approve: bool,
+    pub manual_mode: bool,
     pub work_dir: String,
     pub default_agent: String,
 }
@@ -196,6 +198,8 @@ pub struct Engine {
     last_change: Instant,
     speaking_until: Option<Instant>,
     watch_due: Option<Instant>,
+    approve_due: Option<Instant>,
+    last_approve: Option<Instant>,
     watch_finish: bool,
     alerted: String,
     reply: Option<Reply>,
@@ -248,6 +252,8 @@ impl Engine {
             last_change: Instant::now(),
             speaking_until: None,
             watch_due: None,
+            approve_due: None,
+            last_approve: None,
             watch_finish: false,
             alerted: String::new(),
             reply: None,
@@ -340,12 +346,60 @@ impl Engine {
         self.save();
     }
     pub fn set_muted(&mut self, v: bool) {
+        // Đang ở chế độ vô lăng: loa luôn tắt.
+        let v = v || self.cfg.manual_mode;
         self.cfg.muted = v;
         if v {
             self.stop_speaking();
         }
         self.save();
     }
+    /// Bật / tắt tự duyệt. Bật: xem ngay màn hình, đang có hộp hỏi quyền thì chọn "Allow once" luôn.
+    pub fn set_auto_approve(&mut self, v: bool) {
+        self.cfg.auto_approve = v;
+        self.approve_due = if v { Some(Instant::now()) } else { None };
+        self.save();
+    }
+
+    /// Chế độ vô lăng: bật thì tắt tiếng loa (và không đọc gì); tắt thì trả loa về trạng thái trước đó.
+    pub fn set_manual_mode(&mut self, v: bool) {
+        if v == self.cfg.manual_mode {
+            return;
+        }
+        if v {
+            self.cfg.manual_prev_muted = self.cfg.muted;
+            self.cfg.manual_mode = true;
+            self.cfg.muted = true;
+            self.stop_speaking();
+        } else {
+            self.cfg.manual_mode = false;
+            self.cfg.muted = self.cfg.manual_prev_muted;
+        }
+        self.save();
+    }
+
+    /// Có hộp hỏi quyền với "Allow once" đang chọn thì gửi Enter (tối đa một lần mỗi 0,8 giây).
+    fn auto_approve_now(&mut self, now: Instant) {
+        if !self.cfg.auto_approve || !self.running() || !approval_prompt_shown(&self.screen) {
+            return;
+        }
+        if self.last_approve.is_some_and(|t| now.duration_since(t) < Duration::from_millis(800)) {
+            return;
+        }
+        self.last_approve = Some(now);
+        self.press("enter");
+        self.flash("⏎", false);
+    }
+
+    /// Kéo thả / dán file: mỗi đường dẫn (một dòng một đường dẫn) thành ` '/đường/dẫn'`, không nhấn Enter.
+    pub fn paste_files(&mut self, paths: &str) {
+        let t = quote_paths(paths);
+        if !t.is_empty() {
+            self.paste(&t);
+            self.focus_tick += 1;
+        }
+    }
+
     pub fn set_volume(&mut self, v: f32) {
         self.cfg.volume = v.clamp(0.0, 1.0);
         self.save();
@@ -683,6 +737,8 @@ impl Engine {
                 theme: self.cfg.theme.clone(),
                 term_alpha: self.cfg.term_alpha,
                 alert_prompts: self.cfg.alert_prompts,
+                auto_approve: self.cfg.auto_approve,
+                manual_mode: self.cfg.manual_mode,
                 work_dir: self.cfg.work_dir.clone(),
                 default_agent: self.cfg.default_agent.clone(),
             },
@@ -751,6 +807,10 @@ impl Engine {
         if self.watch_due.is_some_and(|d| now >= d) {
             self.watch_due = None;
             self.check_attention();
+        }
+        if self.approve_due.is_some_and(|d| now >= d) {
+            self.approve_due = None;
+            self.auto_approve_now(now);
         }
         if self.phase == Phase::Working && self.reply.is_none() && now.duration_since(self.last_change) > Duration::from_secs(4) {
             self.phase = Phase::Ready;
@@ -885,6 +945,9 @@ impl Engine {
             Event::Screen(s) => {
                 self.screen = s;
                 self.last_change = now;
+                if self.cfg.auto_approve {
+                    self.approve_due = Some(now + Duration::from_millis(400));
+                }
                 if self.cfg.alert_prompts {
                     self.watch_due = Some(now + Duration::from_millis(1500));
                 }
@@ -1079,6 +1142,16 @@ impl Engine {
                     self.tr("Vâng, tôi đọc nhanh hơn.", "Okay, reading faster.")
                 } else {
                     self.tr("Vâng, tôi đọc chậm lại.", "Okay, reading slower.")
+                };
+                self.say(&m);
+            }
+            "auto-approve-on" | "auto-approve-off" => {
+                let on = id == "auto-approve-on";
+                self.set_auto_approve(on);
+                let m = if on {
+                    self.tr("Đã bật tự duyệt: Kiro hỏi quyền tôi sẽ chọn Allow once.", "Auto approve is on: I'll pick Allow once.")
+                } else {
+                    self.tr("Đã tắt tự duyệt.", "Auto approve is off.")
                 };
                 self.say(&m);
             }
@@ -1545,6 +1618,24 @@ impl Engine {
 }
 
 /// Tìm thư mục có tên giống `name` trong thư mục nhà (sâu tối đa 4 cấp), tối đa 5 kết quả: khớp hẳn trước, gần đúng sau.
+/// Hộp hỏi quyền của Kiro đang chọn sẵn "Allow once" (cùng logic với bản macOS).
+pub fn approval_prompt_shown(screen: &str) -> bool {
+    let lines: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
+    let tail = &lines[lines.len().saturating_sub(16)..];
+    if !tail.iter().any(|l| l.contains("requires approval")) {
+        return false;
+    }
+    tail.iter().any(|l| {
+        let t = l.trim();
+        (t.starts_with('❯') || t.starts_with('>')) && t.chars().skip(1).collect::<String>().trim_start().starts_with("Allow once")
+    })
+}
+
+/// Các đường dẫn (mỗi dòng một đường dẫn) -> ` '/a b' '/c'` (dấu cách ở đầu, nháy đơn, `'` trong tên thành `'\''`).
+pub fn quote_paths(paths: &str) -> String {
+    paths.lines().map(str::trim).filter(|p| !p.is_empty()).map(|p| format!(" '{}'", p.replace('\'', "'\\''"))).collect()
+}
+
 pub fn search_folders(name: &str) -> Vec<String> {
     let want = fold(name).replace(' ', "");
     if want.is_empty() {
@@ -1717,5 +1808,35 @@ mod tests {
         assert!(seen, "terminal should echo typed text");
         e.close();
         assert!(!e.snapshot().session_running);
+    }
+
+    #[test]
+    fn approval_prompt_detection_and_quoting() {
+        let shown = "Read File requires approval\nfs_read → /tmp/a.png\n\n❯ Allow once\n  Deny once\n  Create allow rule\n\n\n\n";
+        assert!(approval_prompt_shown(shown));
+        assert!(!approval_prompt_shown("Read File requires approval\n  Allow once\n❯ Deny once\n"));
+        assert!(!approval_prompt_shown("❯ Allow once\n"));
+        assert_eq!(quote_paths("/a b/c.png\n/it's"), " '/a b/c.png' '/it'\\''s'");
+    }
+
+    #[test]
+    fn manual_mode_mutes_and_restores() {
+        let mut e = engine();
+        e.set_muted(false);
+        e.set_manual_mode(true);
+        assert!(e.snapshot().settings.muted && e.snapshot().settings.manual_mode);
+        e.submit("bật tiếng");
+        assert!(e.snapshot().settings.muted);
+        e.set_manual_mode(false);
+        assert!(!e.snapshot().settings.muted);
+    }
+
+    #[test]
+    fn auto_approve_voice_command_toggles() {
+        let mut e = engine();
+        e.submit("bật tự duyệt");
+        assert!(e.snapshot().settings.auto_approve);
+        e.submit("tắt tự duyệt");
+        assert!(!e.snapshot().settings.auto_approve);
     }
 }

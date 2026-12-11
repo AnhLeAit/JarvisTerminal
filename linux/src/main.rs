@@ -2,7 +2,9 @@
 
 mod about;
 mod dialogs;
+mod file_panel;
 mod icons;
+mod icons_extra;
 mod settings_window;
 mod speech;
 mod terminal;
@@ -54,7 +56,7 @@ fn install_icons() {
     if std::fs::create_dir_all(&actions).is_err() || std::fs::create_dir_all(&apps).is_err() {
         return;
     }
-    for (name, svg) in icons::ICONS {
+    for (name, svg) in icons::ICONS.iter().chain(icons_extra::ICONS.iter()) {
         let path = actions.join(format!("{name}.svg"));
         if std::fs::read_to_string(&path).ok().as_deref() != Some(*svg) {
             let _ = std::fs::write(&path, svg);

@@ -58,6 +58,33 @@ public sealed class SettingsView
     public bool AlertPrompts { get; set; } = true;
     public string WorkDir { get; set; } = "";
     public string DefaultAgent { get; set; } = "kiro";
+    public bool AutoApprove { get; set; }
+    public bool ManualMode { get; set; }
+}
+
+/// <summary>Một dòng của panel file (FileItem trong backend/src/files.rs).</summary>
+public sealed class FileItem
+{
+    public string Name { get; set; } = "";
+    public string Path { get; set; } = "";
+    public bool IsDir { get; set; }
+    public long Size { get; set; }
+    public string SizeText { get; set; } = "";
+    public string ModifiedText { get; set; } = "";
+    /// <summary>"M" | "A" | "D" | "?" | "".</summary>
+    public string Git { get; set; } = "";
+    public int GitCount { get; set; }
+}
+
+/// <summary>Kết quả jb_list_dir (DirListing trong backend/src/files.rs).</summary>
+public sealed class DirListing
+{
+    public string Path { get; set; } = "";
+    public string Title { get; set; } = "";
+    public List<FileItem> Items { get; set; } = new();
+    public string? Branch { get; set; }
+    public int Changed { get; set; }
+    public string Summary { get; set; } = "";
 }
 
 public sealed class Snapshot

@@ -3,6 +3,7 @@
 //! huy hiệu phím giữa màn hình và nền cực quang chuyển động.
 
 use crate::dialogs;
+use crate::file_panel::FilePanel;
 use crate::speech::{self, Speech};
 use crate::terminal::{Input, Terminal};
 use crate::visuals::{self, Tint};
@@ -32,6 +33,7 @@ pub struct Ui {
     folder_label: gtk::Label,
     folder_btn: gtk::Button,
     volume_btn: gtk::MenuButton,
+    mic_btn: gtk::Button,
     volume_scale: gtk::Scale,
     volume_pct: gtk::Label,
     help_box: gtk::Box,
@@ -49,6 +51,11 @@ pub struct Ui {
     help_sig: RefCell<String>,
     theme: RefCell<String>,
     panel_sig: RefCell<String>,
+    files: Rc<FilePanel>,
+    files_btn: gtk::ToggleButton,
+    auto_btn: gtk::ToggleButton,
+    auto_label: gtk::Label,
+    manual_btn: gtk::ToggleButton,
 }
 
 fn icon_button(icon: &str, tip: &str) -> gtk::Button {
@@ -131,6 +138,9 @@ impl Ui {
         top_left.append(&orb);
         top_left.append(&status_col);
         header.pack_start(&top_left);
+        // Nút mở / đóng panel file: góc trên bên phải, sau nhãn phiên.
+        let files_btn = gtk::ToggleButton::builder().icon_name("jarvis-sidebar-right-symbolic").css_classes(["files-toggle"]).valign(gtk::Align::Center).focusable(false).build();
+        header.pack_end(&files_btn);
         header.pack_end(&session_pill);
         let edition = gtk::Box::builder().spacing(6).css_classes(["edition"]).valign(gtk::Align::Center).build();
         edition.append(&gtk::Image::from_icon_name("jarvis-os-linux-symbolic"));
@@ -150,6 +160,10 @@ impl Ui {
                         Input::Text(t, ctrl, alt) => e.key_text(t, *ctrl, *alt),
                         Input::Paste(t) => {
                             e.paste(t);
+                            true
+                        }
+                        Input::PasteFiles(p) => {
+                            e.paste_files(p);
                             true
                         }
                         Input::Click(r, c) => {
@@ -181,6 +195,14 @@ impl Ui {
         alpha_scale.set_width_request(76);
         alpha_scale.set_draw_value(false);
         let keys_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        // Tự duyệt: nằm cùng hàng với các phím, sáng màu xanh khi bật.
+        let auto_label = gtk::Label::new(None);
+        let auto_inner = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let auto_icon = gtk::Image::from_icon_name("jarvis-shield-check-symbolic");
+        auto_icon.set_pixel_size(13);
+        auto_inner.append(&auto_icon);
+        auto_inner.append(&auto_label);
+        let auto_btn = gtk::ToggleButton::builder().child(&auto_inner).css_classes(["key-btn", "auto-btn"]).focusable(false).build();
         let quit_btn = gtk::Button::with_label("✕");
         quit_btn.add_css_class("quit-btn");
         let bottom = gtk::Box::builder().spacing(8).margin_start(14).margin_end(14).margin_top(9).margin_bottom(9).build();
@@ -203,6 +225,8 @@ impl Ui {
         // ---------- Hàng nút dưới ----------
         let mic_btn = icon_button("jarvis-mic-slash-symbolic", "");
         mic_btn.set_sensitive(false);
+        // Vô lăng: tự điều khiển, tắt cả mic lẫn loa. Bật thì cam, ẩn nút âm lượng.
+        let manual_btn = gtk::ToggleButton::builder().icon_name("jarvis-steering-wheel-symbolic").css_classes(["glass", "manual-btn"]).valign(gtk::Align::Center).focusable(false).build();
         let folder_label = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(22).build();
         let folder_inner = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         folder_inner.append(&gtk::Image::from_icon_name("jarvis-folder-symbolic"));
@@ -249,6 +273,7 @@ impl Ui {
 
         let controls = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         controls.append(&mic_btn);
+        controls.append(&manual_btn);
         controls.append(&folder_btn);
         controls.append(&volume_btn);
         controls.append(&help_btn);
@@ -259,7 +284,27 @@ impl Ui {
         controls.append(&settings_btn);
 
         let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_start(16).margin_end(16).margin_bottom(14).margin_top(4).build();
-        content.append(&panel);
+        // Panel file bên phải terminal (trượt ra / vào), bo nhỏ hơn khung terminal.
+        let files = {
+            let uc = ui_cell.clone();
+            FilePanel::new(move |paths| {
+                if let Some(ui) = uc.borrow().as_ref().and_then(|w| w.upgrade()) {
+                    ui.engine.borrow_mut().paste_files(&paths);
+                    ui.refresh();
+                }
+            })
+        };
+        files.widget.set_margin_start(10);
+        let files_rev = gtk::Revealer::builder().transition_type(gtk::RevealerTransitionType::SlideLeft).transition_duration(180).child(&files.widget).build();
+        // Con của panel có widget hexpand nên Revealer cũng hexpand theo: tắt, không thì nó chia đôi chỗ trống với terminal.
+        files.widget.set_hexpand(false);
+        files_rev.set_hexpand(false);
+        // Khung terminal chiếm hết chỗ còn lại; panel file đóng thì không chiếm chỗ.
+        panel.set_hexpand(true);
+        let main_row = gtk::Box::builder().vexpand(true).hexpand(true).build();
+        main_row.append(&panel);
+        main_row.append(&files_rev);
+        content.append(&main_row);
         content.append(&controls);
 
         let toolbar = adw::ToolbarView::new();
@@ -328,6 +373,7 @@ impl Ui {
             folder_label,
             folder_btn,
             volume_btn,
+            mic_btn: mic_btn.clone(),
             volume_scale,
             volume_pct,
             help_box,
@@ -345,6 +391,11 @@ impl Ui {
             help_sig: RefCell::new(String::new()),
             theme: RefCell::new(String::new()),
             panel_sig: RefCell::new(String::new()),
+            files,
+            files_btn,
+            auto_btn,
+            auto_label,
+            manual_btn,
         });
         *ui_cell.borrow_mut() = Some(Rc::downgrade(&ui));
 
@@ -389,6 +440,7 @@ impl Ui {
             });
             ui.keys_box.append(&b);
         }
+        ui.keys_box.append(&ui.auto_btn);
 
         let w = Rc::downgrade(&ui);
         ui.alpha_scale.connect_value_changed(move |s| {
@@ -396,6 +448,31 @@ impl Ui {
             if !ui.updating.get() {
                 ui.engine.borrow_mut().set_term_alpha(s.value() as f32);
                 ui.refresh();
+            }
+        });
+
+        let w = Rc::downgrade(&ui);
+        ui.auto_btn.connect_toggled(move |b| {
+            let Some(ui) = w.upgrade() else { return };
+            if !ui.updating.get() {
+                ui.engine.borrow_mut().set_auto_approve(b.is_active());
+                ui.refresh();
+            }
+        });
+        let w = Rc::downgrade(&ui);
+        ui.manual_btn.connect_toggled(move |b| {
+            let Some(ui) = w.upgrade() else { return };
+            if !ui.updating.get() {
+                ui.engine.borrow_mut().set_manual_mode(b.is_active());
+                ui.refresh();
+            }
+        });
+        let w = Rc::downgrade(&ui);
+        ui.files_btn.connect_toggled(move |b| {
+            files_rev.set_reveal_child(b.is_active());
+            if let Some(ui) = w.upgrade() {
+                ui.files.set_shown(b.is_active());
+                ui.term.view.grab_focus();
             }
         });
 
@@ -671,7 +748,7 @@ impl Ui {
         self.alpha_scale.set_value(s.settings.term_alpha as f64);
         self.alpha_scale.set_tooltip_text(Some(&self.tr("Độ trong suốt của terminal", "Terminal opacity")));
         let base = if s.dark { "0,0,0" } else { "255,255,255" };
-        let panel = format!(".term-panel {{ background-color: rgba({base},{:.2}); }}", s.settings.term_alpha);
+        let panel = format!(".term-panel, .file-panel {{ background-color: rgba({base},{:.2}); }}", s.settings.term_alpha);
         if *self.panel_sig.borrow() != panel {
             self.panel_css.load_from_string(&panel);
             *self.panel_sig.borrow_mut() = panel;
@@ -690,6 +767,24 @@ impl Ui {
             _ => "jarvis-speaker-3-symbolic",
         });
         self.volume_btn.set_tooltip_text(Some(&self.tr("Bấm: chỉnh âm lượng", "Click: volume")));
+
+        // Tự duyệt + vô lăng.
+        self.auto_btn.set_active(s.settings.auto_approve);
+        self.auto_label.set_text(&self.tr("Tự duyệt", "Auto Approve"));
+        self.auto_btn.set_tooltip_text(Some(&self.tr(
+            "Tự duyệt: khi Kiro hỏi quyền thì tự chọn “Allow once” (chạy lệnh / ghi file một lần). Nói hoặc gõ “bật tự duyệt” / “tắt tự duyệt”.",
+            "Auto Approve: when Kiro asks for permission, pick “Allow once” automatically. You can also say or type “bật tự duyệt” / “tắt tự duyệt”.",
+        )));
+        self.manual_btn.set_active(s.settings.manual_mode);
+        self.manual_btn.set_tooltip_text(Some(&self.tr(
+            "Vô lăng: tự điều khiển, tắt cả mic lẫn loa",
+            "Steering wheel: drive it yourself, mutes both mic and speaker",
+        )));
+        // Chế độ vô lăng đã tắt loa: ẩn nút âm lượng (và nút mic).
+        self.volume_btn.set_visible(!s.settings.manual_mode);
+        self.mic_btn.set_visible(!s.settings.manual_mode);
+        self.files.sync(&s.settings.work_dir, s.settings.lang == "vi");
+        self.files_btn.set_tooltip_text(Some(&self.tr("Hiện / ẩn danh sách file của thư mục làm việc", "Show / hide the working folder's files")));
 
         self.vi_btn.set_active(s.settings.lang == "vi");
         self.en_btn.set_active(s.settings.lang == "en");

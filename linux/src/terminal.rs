@@ -9,6 +9,11 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+/// Đường dẫn của các file (bỏ file không có đường dẫn cục bộ), mỗi dòng một đường dẫn.
+fn file_paths(files: &[gio::File]) -> String {
+    files.iter().filter_map(|f| f.path()).map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n")
+}
+
 type TagKey = (u32, Option<u32>, bool, bool, bool);
 
 /// Việc terminal báo lên cửa sổ chính.
@@ -16,6 +21,8 @@ pub enum Input {
     Named(NamedKey, bool),
     Text(String, bool, bool),
     Paste(String),
+    /// Dán / thả file: mỗi dòng một đường dẫn.
+    PasteFiles(String),
     Click(usize, usize),
 }
 
@@ -80,6 +87,7 @@ impl Terminal {
     }
 
     fn attach_input(self: &Rc<Self>, on_input: Rc<dyn Fn(Input) -> bool>) {
+        let on_input_drop = on_input.clone();
         // Bộ gõ: chữ thường và chữ có dấu đến qua "commit".
         let im = gtk::IMMulticontext::new();
         im.set_client_widget(Some(&self.view));
@@ -125,11 +133,29 @@ impl Terminal {
             }
             if ctrl && shift && matches!(key, gdk::Key::V | gdk::Key::v) {
                 let cb = cb.clone();
-                view.clipboard().read_text_async(None::<&gio::Cancellable>, move |r| {
-                    if let Ok(Some(t)) = r {
+                let clip = view.clipboard();
+                // Clipboard đang giữ file (sao chép trong trình quản lý file): dán đường dẫn, không thì dán chữ.
+                if clip.formats().contains_type(gdk::FileList::static_type()) {
+                    let clip2 = clip.clone();
+                    clip.read_value_async(gdk::FileList::static_type(), glib::Priority::DEFAULT, None::<&gio::Cancellable>, move |r| {
+                        let paths = r.ok().and_then(|v| v.get::<gdk::FileList>().ok()).map(|l| file_paths(&l.files())).unwrap_or_default();
+                        if !paths.is_empty() {
+                            cb(Input::PasteFiles(paths));
+                        } else {
+                            clip2.read_text_async(None::<&gio::Cancellable>, move |r| {
+                                if let Ok(Some(t)) = r {
+                                    cb(Input::Paste(t.to_string()));
+                                }
+                            });
+                        }
+                    });
+                } else {
+                    clip.read_text_async(None::<&gio::Cancellable>, move |r| {
+                        if let Ok(Some(t)) = r {
                             cb(Input::Paste(t.to_string()));
-                    }
-                });
+                        }
+                    });
+                }
                 return glib::Propagation::Stop;
             }
             if let Some(c) = key.to_unicode() {
@@ -188,6 +214,37 @@ impl Terminal {
             glib::Propagation::Proceed
         });
         self.view.add_controller(legacy);
+
+        // Thả file vào terminal: chèn đường dẫn (có dấu nháy đơn, không Enter). Chạy ở pha Capture để TextView không giành.
+        let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+        drop.set_types(&[gdk::FileList::static_type(), gio::File::static_type()]);
+        drop.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let cb = on_input_drop;
+        let view = self.view.clone();
+        drop.connect_drop(move |_, value, _, _| {
+            view.remove_css_class("drop-hover");
+            let paths = if let Ok(l) = value.get::<gdk::FileList>() {
+                file_paths(&l.files())
+            } else if let Ok(f) = value.get::<gio::File>() {
+                file_paths(&[f])
+            } else {
+                String::new()
+            };
+            if paths.is_empty() {
+                return false;
+            }
+            cb(Input::PasteFiles(paths));
+            view.grab_focus();
+            true
+        });
+        let v = self.view.clone();
+        drop.connect_enter(move |_, _, _| {
+            v.add_css_class("drop-hover");
+            gdk::DragAction::COPY
+        });
+        let v = self.view.clone();
+        drop.connect_leave(move |_| v.remove_css_class("drop-hover"));
+        self.view.add_controller(drop);
     }
 
     /// Toạ độ sự kiện (theo bề mặt cửa sổ) -> toạ độ trong TextView.

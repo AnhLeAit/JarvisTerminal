@@ -79,6 +79,15 @@ pub unsafe extern "C" fn jb_take_actions(e: *mut JbEngine) -> *mut c_char {
     out(serde_json::to_string(&e.take_actions()).unwrap_or_else(|_| "[]".into()))
 }
 
+/// Liệt kê thư mục cho panel file: JSON của `files::DirListing`. `vi` != 0: chữ tiếng Việt.
+///
+/// # Safety
+/// `dir` là chuỗi UTF-8 kết thúc bằng NUL; kết quả trả lại bằng `jb_string_free`.
+#[no_mangle]
+pub unsafe extern "C" fn jb_list_dir(dir: *const c_char, vi: i32) -> *mut c_char {
+    out(serde_json::to_string(&crate::files::list_dir(&s(dir), vi != 0)).unwrap_or_else(|_| "{}".into()))
+}
+
 macro_rules! str_fn {
     ($name:ident, $method:ident) => {
         /// # Safety
@@ -124,6 +133,7 @@ str_fn!(jb_submit, submit);
 str_fn!(jb_open_agent, open_agent);
 str_fn!(jb_press_key, press_key);
 str_fn!(jb_paste, paste);
+str_fn!(jb_paste_files, paste_files);
 str_fn!(jb_set_work_dir, set_work_dir);
 str_fn!(jb_set_lang, set_lang);
 str_fn!(jb_set_theme, set_theme);
@@ -135,6 +145,8 @@ unit_fn!(jb_request_pick_folder, request_pick_folder);
 unit_fn!(jb_speech_ended, speech_ended);
 bool_fn!(jb_set_muted, set_muted);
 bool_fn!(jb_set_alert_prompts, set_alert_prompts);
+bool_fn!(jb_set_auto_approve, set_auto_approve);
+bool_fn!(jb_set_manual_mode, set_manual_mode);
 bool_fn!(jb_set_system_dark, set_system_dark);
 f32_fn!(jb_set_volume, set_volume);
 f32_fn!(jb_set_rate, set_rate);

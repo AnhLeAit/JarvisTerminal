@@ -24,6 +24,7 @@ public sealed class TerminalCanvas : Grid
     public Func<int, bool, bool>? OnNamedKey;          // mã phím (xem Native.jb_key_named), shift
     public Func<string, bool, bool, bool>? OnText;      // chữ, ctrl, alt
     public Action<string>? OnPaste;
+    public Action<IReadOnlyList<string>>? OnPasteFiles;   // đường dẫn file đang nằm trong clipboard
     public Action<int, int>? OnClick;                   // dòng, cột ô
     public Color Accent = Visuals.Hex(0x64d2ff);
 
@@ -271,6 +272,20 @@ public sealed class TerminalCanvas : Grid
     async Task PasteClipboard()
     {
         var c = Clipboard.GetContent();
+        // Clipboard có file (Explorer: Ctrl+C): dán đường dẫn thay vì chữ.
+        if (c.Contains(StandardDataFormats.StorageItems))
+        {
+            try
+            {
+                var items = await c.GetStorageItemsAsync();
+                var paths = items.Select(i => i.Path).Where(p => !string.IsNullOrEmpty(p)).ToList();
+                if (paths.Count > 0) { OnPasteFiles?.Invoke(paths); return; }
+            }
+            catch (Exception)
+            {
+                // Không đọc được danh sách file: rơi xuống dán chữ.
+            }
+        }
         if (c.Contains(StandardDataFormats.Text)) OnPaste?.Invoke(await c.GetTextAsync());
     }
 

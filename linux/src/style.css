@@ -260,3 +260,91 @@ button.link-btn { color: @accent_color; }
 .hf-t-cmd { color: alpha(white, 0.85); }
 .hf-t-ask { color: rgb(140, 217, 255); }
 .hf-t-ok { color: rgb(128, 242, 153); }
+
+/* Tự duyệt: nút bật / tắt cùng hàng phím, xanh lá khi bật. */
+button.key-btn.auto-btn {
+  font-family: inherit;
+  font-weight: 600;
+}
+button.key-btn.auto-btn:checked {
+  color: #30d158;
+  background: alpha(#30d158, 0.22);
+  box-shadow: inset 0 0 0 1px alpha(#30d158, 0.55);
+}
+
+/* Vô lăng: bật thì nền cam, icon trắng. */
+button.glass.manual-btn:checked {
+  color: white;
+  background-image: linear-gradient(180deg, #ffb340, #ff8c00);
+  border-color: alpha(#ff8c00, 0.9);
+  box-shadow: 0 0 12px alpha(#ff8c00, 0.55), inset 0 1px alpha(white, 0.35);
+}
+
+/* Nút mở panel file (góc trên bên phải). */
+button.files-toggle {
+  min-width: 34px;
+  min-height: 30px;
+  padding: 0;
+  margin-left: 6px;
+  border-radius: 9px;
+  background: transparent;
+  transition: background 120ms ease;
+}
+button.files-toggle:hover { background: alpha(currentColor, 0.1); }
+button.files-toggle:checked { background: alpha(@accent_bg_color, 0.25); color: @accent_color; }
+
+/* Khung terminal: viền kéo thả file. */
+textview.jarvis-term.drop-hover { box-shadow: inset 0 0 0 2px alpha(@accent_bg_color, 0.8); }
+
+/* Panel file bên phải terminal: bo 12 px (nhỏ hơn khung terminal), nền đặt động cùng độ trong suốt (ui.rs). */
+.file-panel {
+  border-radius: 12px;
+  border: 1px solid alpha(currentColor, 0.12);
+}
+.file-panel scrolledwindow { background: transparent; }
+
+.fp-head { padding: 6px 8px 6px 6px; }
+.fp-title { font-weight: 700; font-size: 14px; }
+
+/* Nút quay lại to (vùng bấm >= 34x30), có rê chuột / nhấn, mờ khi đang ở thư mục gốc. */
+button.fp-back, button.fp-refresh {
+  min-width: 34px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 8px;
+  background: alpha(currentColor, 0.07);
+  box-shadow: none;
+  transition: background 100ms ease;
+}
+button.fp-back:hover, button.fp-refresh:hover { background: alpha(currentColor, 0.16); }
+button.fp-back:active, button.fp-refresh:active { background: alpha(currentColor, 0.28); }
+button.fp-back:disabled { background: transparent; opacity: 0.3; }
+
+.fp-git { padding: 0 12px 7px 12px; font-size: 11.5px; color: alpha(currentColor, 0.7); }
+.fp-git.dirty .fp-git-label { color: #ff9f0a; }
+.fp-git:not(.dirty) .fp-git-label { color: #30d158; }
+.fp-git-label { font-size: 11.5px; }
+
+.fp-row {
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 9px;
+}
+.fp-row:hover { background: alpha(currentColor, 0.09); }
+.fp-row.selected { background: alpha(@accent_bg_color, 0.32); }
+.fp-row.selected:hover { background: alpha(@accent_bg_color, 0.4); }
+.fp-icon.dir { color: #4aa3ff; }
+.fp-icon.file { color: alpha(currentColor, 0.6); }
+.fp-name { font-size: 13px; font-weight: 500; }
+.fp-sub { font-size: 11px; opacity: 0.6; }
+.fp-badge {
+  font-family: monospace;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+.fp-badge.git-m { color: #ff9f0a; background: alpha(#ff9f0a, 0.18); }
+.fp-badge.git-a, .fp-badge.git-u { color: #30d158; background: alpha(#30d158, 0.18); }
+.fp-badge.git-d { color: #ff453a; background: alpha(#ff453a, 0.18); }
+.fp-footer { padding: 7px 12px; font-size: 11px; opacity: 0.65; }

@@ -82,6 +82,8 @@ public sealed partial class MainWindow : Window
             KeysPanel.Children.Add(b);
         }
 
+        InitExtras();
+
         Speech.Ended += () => DispatcherQueue.TryEnqueue(() => { Native.jb_speech_ended(E); Refresh(); });
 
         // Theme hệ thống.
@@ -244,6 +246,7 @@ public sealed partial class MainWindow : Window
         Badges.Invalidate();
 
         RebuildHelp(s);
+        UpdateExtras(s);
         SettingsWindow.RefreshIfOpen();
         _updating = false;
         if (s.FocusTick != _lastFocusTick)
