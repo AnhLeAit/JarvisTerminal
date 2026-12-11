@@ -45,6 +45,9 @@ pub fn screen_tail(screen: &str, n: usize, vi: bool) -> String {
 /// Tình hình để đọc khi hỏi trạng thái: có dòng "⎿ Allowed by auto mode" (Claude) thì đọc các dòng ngay sau dòng gần nhất
 /// (kết quả của công cụ vừa chạy); không thì n dòng cuối.
 pub fn status_tail(screen: &str, n: usize, vi: bool) -> String {
+    if let Some(msg) = agent_message(screen, vi) {
+        return msg.into_iter().take(n.max(8)).collect::<Vec<_>>().join("\n");
+    }
     let lines = clean_lines(screen, true, vi);
     if let Some(i) = lines.iter().rposition(|l| is_auto_allowed(l)) {
         let after: Vec<&String> = lines[i + 1..].iter().filter(|l| !is_auto_allowed(l)).collect();
@@ -54,6 +57,46 @@ pub fn status_tail(screen: &str, n: usize, vi: bool) -> String {
     }
     let f: Vec<&String> = lines.iter().filter(|l| !is_auto_allowed(l)).collect();
     f[f.len().saturating_sub(n)..].iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n")
+}
+
+/// Dòng tóm tắt việc trợ lý vừa làm ("Searched for 1 pattern, read 2 files, ran 3 shell commands", "Cogitated for 11s"…):
+/// không phải lời trợ lý nói, không đọc.
+fn is_activity(l: &str) -> bool {
+    let low = l.trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    ["searched for", "read ", "ran ", "cogitated", "thought for", "worked for", "baked for", "listed ", "found ", "edited ",
+     "wrote ", "updated ", "created "]
+        .iter()
+        .any(|p| low.starts_with(p))
+        && (low.contains(" file") || low.contains(" pattern") || low.contains(" command") || low.contains(" for ")
+            || low.contains(" line") || low.contains(" director"))
+}
+
+/// Dòng gọi công cụ của Claude Code: "● Bash(cargo test)", "⏺ Read(src/main.rs)", "● Update(…)".
+fn is_tool_call(body: &str) -> bool {
+    let name: String = body.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == ':' || *c == '-').collect();
+    !name.is_empty() && body[name.len()..].starts_with('(')
+}
+
+/// Câu trả lời mới nhất của trợ lý (Claude Code đánh dấu bằng ● / ⏺): từ dòng đó tới trước ô nhập lệnh (❯) ở dưới cùng,
+/// bỏ dòng tóm tắt công cụ. None nếu màn hình không có dấu này (vd Kiro, shell).
+pub fn agent_message(screen: &str, vi: bool) -> Option<Vec<String>> {
+    let raw: Vec<&str> = screen.split('\n').collect();
+    let start = raw.iter().rposition(|l| {
+        let t = l.trim_start();
+        (t.starts_with('●') || t.starts_with('⏺')) && !is_tool_call(t.trim_start_matches(['●', '⏺', ' ']))
+    })?;
+    // Ô nhập lệnh ở dưới cùng (dòng "❯" sau câu trả lời) và mọi thứ bên dưới nó không thuộc câu trả lời.
+    // Câu trả lời dừng ở: ô nhập (dòng "❯", kể cả trong khung "│ ❯"; viền "╭"), hoặc dấu ● / ⏺ tiếp theo (lời gọi công cụ).
+    let end = raw[start + 1..]
+        .iter()
+        .position(|l| {
+            let t = l.trim_start();
+            t.trim_start_matches(['│', '┃', ' ']).starts_with('❯') || t.starts_with('╭') || t.starts_with('●') || t.starts_with('⏺')
+        })
+        .map_or(raw.len(), |i| start + 1 + i);
+    let block = raw[start..end].join("\n");
+    let out: Vec<String> = clean_lines(&block, false, vi).into_iter().filter(|l| !is_activity(l)).collect();
+    if out.is_empty() { None } else { Some(out) }
 }
 
 /// Trợ lý còn đang xử lý: Claude / Kiro hiện "esc to interrupt" / "esc to cancel" khi đang chạy.
@@ -185,5 +228,25 @@ mod tests {
         let s = "● Bash(ls)\n  ⎿  Allowed by auto mode\n  ⎿  a.txt\n     b.txt\n> \n";
         assert_eq!(status_tail(s, 5, false), "a.txt\nb.txt");
         assert!(is_border("╭────╮"));
+    }
+
+    #[test]
+    fn status_reads_latest_agent_message() {
+        let screen = "✻ Cogitated for 11s · done 8:10 AM\n\n\
+❯ mấy từ khoá ra vít mệt quá hay là bạn cứ chủ động lắng nghe thấy lạnh thì làm luôn.\n\n\
+  Searched for 1 pattern, read 2 files, ran 3 shell commands\n\n\
+● Mình đang đọc phần nghe lệnh (SpeechListener, Brain.directCommand) để thêm chế độ \"luôn nghe\": không cần nói\n\
+  \"Jarvis\" nữa, nghe thấy lệnh là chạy luôn.\n\n\
+  Searched for 2 patterns, ran 3 shell commands\n\n\
+● Bash(cargo test)\n\
+  ⎿  test result: ok\n\
+╭──────────────────────────╮\n\
+│ ❯                        │\n\
+╰──────────────────────────╯\n\
+  ? for shortcuts";
+        let t = status_tail(screen, 5, true);
+        assert!(t.starts_with("Mình đang đọc phần nghe lệnh"), "{t}");
+        assert!(t.contains("nghe thấy lệnh là chạy luôn"), "{t}");
+        assert!(!t.contains("Searched") && !t.contains("mấy từ khoá") && !t.contains("shortcuts"), "{t}");
     }
 }
