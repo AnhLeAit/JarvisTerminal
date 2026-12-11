@@ -128,12 +128,15 @@ final class Brain {
         }
     }
     var agents: [Agent] { [.kiro, .claude] + customAgents }
-    var muted: Bool { didSet { if muted { speaker.stop() } } }
+    var muted: Bool { didSet { if muted { speaker.stop() } else if manualMode { muted = true } } }
+    /// Chế độ "vô lăng": tự điều khiển bằng tay, tắt cả mic lẫn loa (không nghe lệnh, không đọc). Được lưu.
+    private(set) var manualMode = false { didSet { defaults.set(manualMode, forKey: "manualMode") } }
+    @ObservationIgnored private var manualRestore: (listening: Bool, muted: Bool)?
     /// Ngắt lời bằng giọng: mic vẫn mở khi đang đọc, nói "Jarvis, dừng" để dừng.
     var bargeIn: Bool { didSet { defaults.set(bargeIn, forKey: "bargeIn") } }
     /// Tự báo (chuông + đọc) khi CLI hỏi xác nhận hoặc xong việc dài, kể cả khi không vừa gửi lệnh.
-    /// Tự bấm "Allow once" khi Kiro hỏi quyền. Không lưu: mỗi lần mở app phải bật lại.
-    var autoApprove = false { didSet { if autoApprove { scheduleAutoApprove() } else { approveTask?.cancel() } } }
+    /// Tự bấm "Allow once" khi Kiro hỏi quyền. Được lưu.
+    var autoApprove = false { didSet { defaults.set(autoApprove, forKey: "autoApprove"); if autoApprove { scheduleAutoApprove(delay: 0) } else { approveTask?.cancel() } } }
     @ObservationIgnored private var approveTask: Task<Void, Never>?
     @ObservationIgnored private var lastApproveAt = Date.distantPast
     var alertPrompts: Bool { didSet { defaults.set(alertPrompts, forKey: "alertPrompts") } }
@@ -228,7 +231,10 @@ final class Brain {
         agent = ([Agent.kiro, .claude] + custom).first { $0.id == savedID } ?? .kiro
         rate = defaults.object(forKey: "rate") as? Double ?? 0.5
         workingDir = defaults.string(forKey: "cwd") ?? NSHomeDirectory()
-        muted = false
+        let wasManual = defaults.bool(forKey: "manualMode")
+        manualMode = wasManual
+        autoApprove = defaults.bool(forKey: "autoApprove")
+        muted = wasManual          // vô lăng đang bật: mở app lên vẫn tắt mic và loa
         bargeIn = defaults.object(forKey: "bargeIn") as? Bool ?? true
         alertPrompts = defaults.object(forKey: "alertPrompts") as? Bool ?? true
         volume = defaults.object(forKey: "volume") as? Double ?? 1.0
@@ -466,7 +472,26 @@ final class Brain {
     }
 
     // MARK: Micro
+    /// Bật: dừng nghe và tắt tiếng. Tắt: trả mic và loa về trạng thái trước đó.
+    func toggleManualMode() {
+        if manualMode {
+            manualMode = false
+            let r = manualRestore ?? (true, false)   // sau khi mở lại app không còn bản ghi: về mic bật, loa bật
+            manualRestore = nil
+            muted = r.muted
+            if r.listening { startListening() }
+            flash("🎙")
+        } else {
+            manualRestore = (listeningEnabled, muted)
+            if listeningEnabled { toggleListening() }
+            manualMode = true
+            muted = true
+            flash("🚫🎙")
+        }
+    }
+
     func toggleListening() {
+        if manualMode { toggleManualMode(); return }
         if listeningEnabled {
             bargePaused = false
             listener.bargeIn = false
@@ -481,6 +506,7 @@ final class Brain {
 
     /// Xin quyền Micro + Nhận dạng giọng nói (hiện hộp thoại của macOS lần đầu), rồi bắt đầu nghe.
     func startListening(capture: Bool = false, hold: Bool = false) {
+        guard !manualMode else { return }
         SpeechListener.requestAuthorization { [weak self] ok, what in
             guard let self else { return }
             if !ok {
@@ -713,7 +739,8 @@ final class Brain {
 
     /// Hộp hỏi quyền của Kiro đang chọn sẵn "Allow once" (xem `approvalPromptShown`).
     static func approvalPromptShown(_ screen: String) -> Bool {
-        let tail = screen.split(separator: "\n", omittingEmptySubsequences: false).suffix(14)
+        // Bỏ dòng trống ở cuối màn hình rồi mới lấy phần đuôi.
+        let tail = screen.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.suffix(16)
         guard tail.contains(where: { $0.contains("requires approval") }) else { return false }
         return tail.contains { l in
             let t = l.trimmingCharacters(in: .whitespaces)
@@ -722,11 +749,11 @@ final class Brain {
     }
 
     /// Màn hình đứng yên 0,4s mà vẫn là hộp hỏi quyền với "Allow once" đang chọn thì gửi Enter.
-    private func scheduleAutoApprove() {
+    private func scheduleAutoApprove(delay: Int = 400) {
         approveTask?.cancel()
         guard autoApprove, sessionRunning else { return }
         approveTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(400))
+            if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
             guard !Task.isCancelled, let self, self.autoApprove, self.sessionRunning,
                   Self.approvalPromptShown(self.screenText),
                   Date().timeIntervalSince(self.lastApproveAt) > 0.8 else { return }
@@ -1123,7 +1150,7 @@ final class Brain {
         seekTask?.cancel()
         if line != cur.line {
             // Khác dòng: chỉ đi khi cả hai dòng nằm trong cùng ô nhập (không vắt qua viền ─), để ↑/↓ không lỡ mở lịch sử lệnh.
-            guard abs(line - cur.line) <= 12, line < lines.count,
+            guard abs(line - cur.line) <= 12, line < lines.count, cur.line >= 0, cur.line < lines.count,
                   !(min(line, cur.line)...max(line, cur.line)).contains(where: { Self.isBorder(lines[$0]) }) else { return }
             let up = line < cur.line
             for _ in 0..<abs(line - cur.line) { session?.sendKey(up ? [27, 91, 65] : [27, 91, 66]) }

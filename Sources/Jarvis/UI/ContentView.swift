@@ -73,7 +73,11 @@ struct ContentView: View {
     private var controls: some View {
         GlassEffectContainer(spacing: 14) {
             HStack(spacing: 12) {
-                GlassButton(symbol: brain.listeningEnabled ? "mic.fill" : "mic.slash", active: brain.listeningEnabled) { brain.toggleListening() }
+                if !brain.manualMode {
+                    GlassButton(symbol: brain.listeningEnabled ? "mic.fill" : "mic.slash", active: brain.listeningEnabled) { brain.toggleListening() }
+                }
+                GlassButton(symbol: "steeringwheel", active: brain.manualMode, highlight: .orange) { brain.toggleManualMode(); brain.focusTick += 1 }
+                    .help(brain.tr("Vô lăng: tự điều khiển, tắt cả mic lẫn loa. Bấm lần nữa để bật lại.", "Steering wheel: manual control, mutes both mic and speaker. Click again to restore."))
                 Button { brain.chooseFolder() } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "folder.fill")
@@ -90,16 +94,18 @@ struct ContentView: View {
                 .glassEffect(.regular.interactive(), in: .capsule)
                 .help("\(brain.workingDir)\n" + brain.tr("Chọn thư mục làm việc", "Choose working folder"))
 
-                // Bấm: mở thanh trượt âm lượng (nút tắt tiếng nằm dưới thanh trượt).
-                Image(systemName: brain.volumeSymbol)
-                    .font(.system(size: 16, weight: .medium))
-                    .frame(width: 44, height: 44)
-                    .foregroundStyle(Color.primary)
-                    .contentShape(Circle())
-                    .glassEffect(showVolume || brain.muted ? .regular.tint(.white.opacity(0.12)).interactive() : .regular.interactive(), in: .circle)
-                    .onTapGesture { showVolume.toggle() }
-                    .help(brain.tr("Bấm: chỉnh âm lượng", "Click: volume"))
-                    .popover(isPresented: $showVolume, arrowEdge: .top) { VolumeView(brain: brain) }
+                if !brain.manualMode {
+                    // Bấm: mở thanh trượt âm lượng (nút tắt tiếng nằm dưới thanh trượt).
+                    Image(systemName: brain.volumeSymbol)
+                        .font(.system(size: 16, weight: .medium))
+                        .frame(width: 44, height: 44)
+                        .foregroundStyle(Color.primary)
+                        .contentShape(Circle())
+                        .glassEffect(showVolume || brain.muted ? .regular.tint(.white.opacity(0.12)).interactive() : .regular.interactive(), in: .circle)
+                        .onTapGesture { showVolume.toggle() }
+                        .help(brain.tr("Bấm: chỉnh âm lượng", "Click: volume"))
+                        .popover(isPresented: $showVolume, arrowEdge: .top) { VolumeView(brain: brain) }
+                }
                 GlassButton(symbol: "text.line.first.and.arrowtriangle.forward", active: showHelp) { showHelp.toggle() }
                     .popover(isPresented: $showHelp, arrowEdge: .top) { VoiceHelpView(brain: brain) }
 
@@ -208,17 +214,18 @@ private struct LiveAurora: View {
 struct GlassButton: View {
     let symbol: String
     let active: Bool
+    var highlight: Color? = nil     // màu nổi bật khi bật (mặc định chỉ sáng nhẹ)
     let action: () -> Void
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .medium))
                 .frame(width: 44, height: 44)
-                .foregroundStyle(Color.primary)
+                .foregroundStyle(active && highlight != nil ? Color.white : Color.primary)
                 .contentShape(Circle())     // bấm được cả vùng trong nút, không chỉ trên icon
         }
         .buttonStyle(.plain)
-        .glassEffect(active ? .regular.tint(.white.opacity(0.12)).interactive() : .regular.interactive(), in: .circle)
+        .glassEffect(active ? .regular.tint(highlight?.opacity(0.85) ?? .white.opacity(0.12)).interactive() : .regular.interactive(), in: .circle)
     }
 }
 
@@ -369,7 +376,7 @@ struct TerminalPanel: View {
                 .padding(.horizontal, 7).padding(.vertical, 3)
                 .background((brain.autoApprove ? Color.green : fg).opacity(brain.autoApprove ? 0.25 : 0.12), in: RoundedRectangle(cornerRadius: 6))
                 .foregroundStyle(brain.autoApprove ? Color.green : fg)
-                .help(brain.tr("Tự chọn “Allow once” khi Kiro hỏi quyền (tắt khi mở lại app)", "Automatically pick “Allow once” when Kiro asks for approval (resets on relaunch)"))
+                .help(brain.tr("Tự chọn “Allow once” khi Kiro hỏi quyền (được lưu)", "Automatically pick “Allow once” when Kiro asks for approval (saved)"))
                 ForEach(keys, id: \.0) { k in
                     Button(k.0) { brain.key(k.1); brain.focusTick += 1 }
                         .buttonStyle(.plain)
