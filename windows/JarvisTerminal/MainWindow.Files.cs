@@ -47,7 +47,7 @@ public sealed partial class MainWindow
         if (_autoBtn != null && _autoText != null)
         {
             _autoText.Text = Tr("Tự duyệt", "Auto Approve");
-            ToolTipService.SetToolTip(_autoBtn, Tr("Tự động chọn “Allow once” khi Kiro hỏi xin quyền", "Automatically picks “Allow once” when Kiro asks for approval"));
+            ToolTipService.SetToolTip(_autoBtn, Tr("Khi Kiro hỏi quyền: tự chọn “Create allow rule” rồi “Trust entire tool”", "When Kiro asks for approval: picks “Create allow rule”, then “Trust entire tool”"));
             if (s.Settings.AutoApprove)
             {
                 _autoBtn.Background = new SolidColorBrush(Visuals.Hex(0x30d158, 0x33));

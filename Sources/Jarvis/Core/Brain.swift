@@ -88,7 +88,10 @@ final class Brain {
     var setupWithVoice = false
     var setupRequest = 0
     var terminalAlpha: Double { didSet { defaults.set(terminalAlpha, forKey: "termAlpha") } }
+    /// Hệ số phóng chữ terminal (pinch trên trackpad), nhân với cỡ chữ tự vừa 110 cột.
+    var terminalZoom: Double { didSet { defaults.set(terminalZoom, forKey: "termZoom") } }
     var flashes: [KeyFlash] = []
+    var composing = ""         // chữ bộ gõ (Telex/VNI) đang soạn, chưa gửi vào terminal
     var focusTick = 0          // tăng để đưa focus về terminal
     private var tapCount = 0
     private var sessionGen = 0   // bỏ qua sự kiện muộn của phiên cũ
@@ -135,10 +138,11 @@ final class Brain {
     /// Ngắt lời bằng giọng: mic vẫn mở khi đang đọc, nói "Jarvis, dừng" để dừng.
     var bargeIn: Bool { didSet { defaults.set(bargeIn, forKey: "bargeIn") } }
     /// Tự báo (chuông + đọc) khi CLI hỏi xác nhận hoặc xong việc dài, kể cả khi không vừa gửi lệnh.
-    /// Tự bấm "Allow once" khi Kiro hỏi quyền. Được lưu.
-    var autoApprove = false { didSet { defaults.set(autoApprove, forKey: "autoApprove"); if autoApprove { scheduleAutoApprove(delay: 0) } else { approveTask?.cancel() } } }
+    /// Khi Kiro hỏi quyền: tự chọn "Create allow rule" rồi "Trust entire tool". Được lưu.
+    var autoApprove = false { didSet { defaults.set(autoApprove, forKey: "autoApprove"); if autoApprove { scheduleAutoApprove(delay: 0) } else { approveTask?.cancel(); approveTask = nil } } }
     @ObservationIgnored private var approveTask: Task<Void, Never>?
     @ObservationIgnored private var lastApproveAt = Date.distantPast
+    @ObservationIgnored private var approveMove: (at: Date, screen: String)?
     var alertPrompts: Bool { didSet { defaults.set(alertPrompts, forKey: "alertPrompts") } }
     var volume: Double { didSet { defaults.set(volume, forKey: "volume"); speaker.volume = Float(volume); if volume > 0 && muted { muted = false } } }
     var localVoice: String { didSet { defaults.set(localVoice, forKey: "localVoice"); VoiceServer.voice = localVoice } }
@@ -246,6 +250,7 @@ final class Brain {
         trustedDirs = defaults.stringArray(forKey: "trustedDirs") ?? []
         personalPhrases = defaults.dictionary(forKey: "personalPhrases") as? [String: [String]] ?? [:]
         terminalAlpha = defaults.object(forKey: "termAlpha") as? Double ?? 1.0
+        terminalZoom = min(4, max(0.5, defaults.object(forKey: "termZoom") as? Double ?? 1.0))
         theme = Theme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .system
         micUID = defaults.string(forKey: "micUID") ?? ""
         speaker.rate = Float(rate)
@@ -737,29 +742,67 @@ final class Brain {
         }
     }
 
-    /// Hộp hỏi quyền của Kiro đang chọn sẵn "Allow once" (xem `approvalPromptShown`).
-    static func approvalPromptShown(_ screen: String) -> Bool {
-        // Bỏ dòng trống ở cuối màn hình rồi mới lấy phần đuôi.
-        let tail = screen.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.suffix(16)
-        guard tail.contains(where: { $0.contains("requires approval") }) else { return false }
-        return tail.contains { l in
-            let t = l.trimmingCharacters(in: .whitespaces)
-            return (t.hasPrefix("❯") || t.hasPrefix(">")) && t.dropFirst().trimmingCharacters(in: .whitespaces).hasPrefix("Allow once")
-        }
+    enum ApprovalStep: Equatable {
+        case enter          // mục cần chọn đang được chọn
+        case move(Int)      // số lần ↓ (dương) hoặc ↑ (âm)
     }
 
-    /// Màn hình đứng yên 0,4s mà vẫn là hộp hỏi quyền với "Allow once" đang chọn thì gửi Enter.
+    /// Việc cần làm với hộp hỏi quyền của Kiro (cùng logic với `approval_step` ở backend Rust), nil nếu không có hộp hỏi.
+    /// Bước 1: tới "Create allow rule" rồi Enter. Bước 2: tới "Trust entire tool (...)" rồi Enter.
+    /// Nhận theo khối lựa chọn, không dựa vào dòng "requires approval" (diff dài đẩy dòng đó khỏi phần đuôi).
+    static func approvalStep(_ screen: String) -> ApprovalStep? {
+        func label(_ l: Substring) -> Substring {
+            l.trimmingCharacters(in: .whitespaces).drop(while: { !$0.isLetter && !$0.isNumber })[...]
+        }
+        func selected(_ l: Substring) -> Bool {
+            guard let c = l.trimmingCharacters(in: .whitespaces).first else { return false }
+            return "❯>›▸▶".contains(c)
+        }
+        let tail = Array(screen.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.suffix(16))
+        if let t = tail.firstIndex(where: { label($0).hasPrefix("Trust entire tool") }) {
+            let range = max(0, t - 4)..<min(tail.count, t + 5)
+            guard let sel = range.filter({ selected(tail[$0]) }).min(by: { abs($0 - t) < abs($1 - t) }) else { return nil }
+            return sel == t ? .enter : .move(t - sel)
+        }
+        guard let start = tail.indices.first(where: { i in
+            label(tail[i]).hasPrefix("Allow once") && tail[(i + 1)...].prefix(3).contains { $0.contains("Deny") }
+        }) else { return nil }
+        let opts = Array(tail[start..<min(tail.count, start + 5)])
+        guard let sel = opts.firstIndex(where: selected) else { return nil }
+        if let c = opts.firstIndex(where: { label($0).hasPrefix("Create allow rule") }) {
+            return c == sel ? .enter : .move(c - sel)
+        }
+        return sel == 0 ? .enter : nil
+    }
+
+    /// Màn hình đổi thì hẹn xét lại sau 0,4s (không dời mốc khi màn hình đổi liên tục, ví dụ spinner).
+    /// Enter tối đa một lần mỗi 0,8s; sau khi gửi ↑/↓ thì chờ màn hình vẽ lại (tối đa 1,5s) rồi mới xét tiếp.
     private func scheduleAutoApprove(delay: Int = 400) {
+        guard autoApprove, sessionRunning else { approveTask?.cancel(); approveTask = nil; return }
+        if delay > 0, approveTask != nil { return }
         approveTask?.cancel()
-        guard autoApprove, sessionRunning else { return }
         approveTask = Task { @MainActor [weak self] in
             if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
-            guard !Task.isCancelled, let self, self.autoApprove, self.sessionRunning,
-                  Self.approvalPromptShown(self.screenText),
-                  Date().timeIntervalSince(self.lastApproveAt) > 0.8 else { return }
-            self.lastApproveAt = Date()
-            self.session?.sendKey([13])
-            self.flash("⏎")
+            guard !Task.isCancelled, let self else { return }
+            self.approveTask = nil
+            guard self.autoApprove, self.sessionRunning, let step = Self.approvalStep(self.screenText) else { return }
+            if let m = self.approveMove, m.screen == self.screenText, Date().timeIntervalSince(m.at) < 1.5 {
+                self.scheduleAutoApprove(delay: 300); return
+            }
+            switch step {
+            case .enter:
+                let since = Date().timeIntervalSince(self.lastApproveAt)
+                guard since > 0.8 else { self.scheduleAutoApprove(delay: Int((0.85 - since) * 1000)); return }
+                self.lastApproveAt = Date()
+                self.approveMove = nil
+                self.session?.sendKey([13])
+                self.flash("⏎")
+            case .move(let d):
+                for _ in 0..<abs(d) { self.session?.sendKey(d > 0 ? [27, 91, 66] : [27, 91, 65]) }
+                self.flash(d > 0 ? "↓" : "↑")
+                self.approveMove = (Date(), self.screenText)
+                self.scheduleAutoApprove()
+            }
         }
     }
 
@@ -1086,6 +1129,14 @@ final class Brain {
         guard let session else { NSSound.beep(); return }
         let f = e.modifierFlags.intersection([.command, .control, .option, .shift])
         if f.contains(.command) {
+            // ⌘← / ⌘→: về đầu / cuối dòng đang soạn (^A / ^E như iTerm2).
+            if e.keyCode == 123 || e.keyCode == 124 {
+                let start = e.keyCode == 123
+                session.sendKey([start ? 1 : 5])
+                if !e.isARepeat { flash(start ? "⌘←" : "⌘→") }
+                if start { typed = 0 }
+                return
+            }
             if e.charactersIgnoringModifiers == "v" {
                 let pb = NSPasteboard.general
                 if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
@@ -1113,7 +1164,7 @@ final class Brain {
             if f.contains(.control), let c = e.charactersIgnoringModifiers?.lowercased().unicodeScalars.first,
                (97...122).contains(c.value) {
                 bytes = [UInt8(c.value - 96)]
-                flash("⌃" + String(UnicodeScalar(c.value - 32)!))
+                if !e.isARepeat { flash("⌃" + String(UnicodeScalar(c.value - 32)!)) }
                 if c.value == 99 || c.value == 117 { typed = 0 }      // ^C, ^U
             } else if let s = e.characters, !s.isEmpty,
                       !s.unicodeScalars.contains(where: { $0.value < 32 || (0xF700...0xF8FF).contains($0.value) }) {
@@ -1122,8 +1173,18 @@ final class Brain {
         }
         if let bytes {
             session.sendKey(bytes)
-            if !f.contains(.control), let l = Self.keyLabel(bytes) { flash(l) }
+            // Giữ phím (auto-repeat): chỉ hiện nhãn một lần lúc nhấn xuống, như phím ⌘.
+            if !f.contains(.control), !e.isARepeat, let l = Self.keyLabel(bytes) { flash(l) }
         }
+    }
+
+    /// Chữ từ bộ gõ (Telex/VNI của macOS...): xoá `deleting` ký tự đang soạn rồi gửi `text`.
+    func terminalText(_ text: String, deleting: Int) {
+        guard let session else { NSSound.beep(); return }
+        let bytes = [UInt8](repeating: 127, count: deleting) + Array(text.utf8)
+        guard !bytes.isEmpty else { return }
+        session.sendKey(bytes)
+        typed = max(0, typed - deleting) + text.count
     }
 
     /// Kéo thả / dán file: gõ đường dẫn dạng ' /đường dẫn' (có dấu cách ở đầu, trong dấu nháy đơn), không nhấn Enter.
@@ -1570,7 +1631,7 @@ final class Brain {
                 : id == "faster" ? tr("Vâng, tôi đọc nhanh hơn.", "Okay, reading faster.") : tr("Vâng, tôi đọc chậm lại.", "Okay, reading slower."))
         case "auto-approve-on", "auto-approve-off":
             autoApprove = id == "auto-approve-on"
-            acknowledge(autoApprove ? tr("Đã bật tự duyệt: Kiro hỏi quyền tôi sẽ chọn Allow once.", "Auto approve is on: I'll pick Allow once.")
+            acknowledge(autoApprove ? tr("Đã bật tự duyệt: Kiro hỏi quyền tôi sẽ tạo luật tin cả công cụ.", "Auto approve is on: I'll create a rule trusting the whole tool.")
                                     : tr("Đã tắt tự duyệt.", "Auto approve is off."))
         case "mute":
             muted = true            // giữ mức âm lượng cũ để bật lại

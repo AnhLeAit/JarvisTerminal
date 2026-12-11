@@ -68,6 +68,11 @@ struct ContentView: View {
             GlassButton(symbol: "sidebar.right", active: showFiles) { showFiles.toggle(); brain.focusTick += 1 }
                 .help(brain.tr("Duyệt file trong thư mục hiện tại", "Browse files in the current folder"))
         }
+        // Bấm đúp vào chỗ trống của header: bật / tắt toàn màn hình (nền nằm dưới nút nên không ăn mất cú bấm của nút).
+        .background {
+            Color.clear.contentShape(Rectangle())
+                .onTapGesture(count: 2) { NSApp.keyWindow?.toggleFullScreen(nil); brain.focusTick += 1 }
+        }
     }
 
     private var controls: some View {
@@ -236,6 +241,9 @@ struct TerminalTextView: NSViewRepresentable {
     var onKey: (NSEvent) -> Void
     var onClick: (Int) -> Void = { _ in }
     var onFiles: ([URL]) -> Void = { _ in }
+    var onText: (String, Int) -> Void = { _, _ in }
+    var onZoom: (CGFloat) -> Void = { _ in }
+    var onCompose: (String) -> Void = { _ in }
 
     final class Coordinator { var tick = -1 }
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -244,6 +252,12 @@ struct TerminalTextView: NSViewRepresentable {
         var onKey: (NSEvent) -> Void = { _ in }
         var onClick: (Int) -> Void = { _ in }
         var onFiles: ([URL]) -> Void = { _ in }
+        var onText: (String, Int) -> Void = { _, _ in }
+        var onZoom: (CGFloat) -> Void = { _ in }
+        var onCompose: (String) -> Void = { _ in }
+        private var ime: NSTextInputContext?
+        private var markedString = ""       // chữ bộ gõ đang soạn: chỉ hiển thị, chưa gửi vào terminal
+        private var pendingEvent: NSEvent?
         private func fileURLs(_ info: NSDraggingInfo) -> [URL] {
             info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         }
@@ -258,16 +272,64 @@ struct TerminalTextView: NSViewRepresentable {
         }
         override var acceptsFirstResponder: Bool { true }
         /// Bấm một lần (không kéo chọn chữ) = di chuyển con trỏ soạn thảo tới đó.
-        override func mouseDown(with event: NSEvent) {
+        private func clickDown(_ event: NSEvent) {
             let idx = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
             super.mouseDown(with: event)      // chạy hết vòng kéo chọn chữ, trả về khi nhả chuột
             guard event.clickCount == 1, selectedRange().length == 0,
                   event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return }
             onClick(idx)
         }
-        override func keyDown(with event: NSEvent) { onKey(event) }
+        override func magnify(with event: NSEvent) { onZoom(event.magnification) }
+
+        // MARK: Bộ gõ (Telex/VNI...) qua NSTextInputClient
+        override var inputContext: NSTextInputContext? {
+            if ime == nil { ime = NSTextInputContext(client: self) }
+            return ime
+        }
+        private static let specialKeys: Set<UInt16> = [36, 76, 51, 117, 48, 53, 115, 119, 116, 121, 123, 124, 125, 126]
+        override func keyDown(with event: NSEvent) {
+            if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control)
+                || (!hasMarkedText() && Self.specialKeys.contains(event.keyCode)) {
+                onKey(event); return
+            }
+            pendingEvent = event
+            defer { pendingEvent = nil }
+            if inputContext?.handleEvent(event) != true { onKey(event) }
+        }
+        private func plain(_ s: Any) -> String {
+            (s as? NSAttributedString)?.string ?? (s as? String) ?? ""
+        }
+        override func insertText(_ string: Any, replacementRange: NSRange) {
+            setComposing("")
+            let t = plain(string)
+            if !t.isEmpty { onText(t, 0) }
+        }
+        override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+            setComposing(plain(string))
+        }
+        override func unmarkText() {
+            // Bộ gõ bỏ trạng thái soạn mà không gọi insertText: gửi nốt chữ đang soạn.
+            let t = markedString
+            setComposing("")
+            if !t.isEmpty { onText(t, 0) }
+        }
+        private func setComposing(_ s: String) {
+            guard s != markedString else { return }
+            markedString = s
+            onCompose(s)
+        }
+        override func hasMarkedText() -> Bool { !markedString.isEmpty }
+        override func markedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
+        override func mouseDown(with event: NSEvent) {
+            if hasMarkedText() { inputContext?.discardMarkedText(); unmarkText() }
+            clickDown(event)
+        }
+        override func doCommand(by selector: Selector) {
+            if let e = pendingEvent { onKey(e) }
+        }
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             guard window?.firstResponder === self, event.modifierFlags.contains(.command) else { return false }
+            if event.keyCode == 123 || event.keyCode == 124 { onKey(event); return true }   // ⌘← / ⌘→
             switch event.charactersIgnoringModifiers {
             case "v": onKey(event); return true
             case "c": copy(nil); return true
@@ -295,6 +357,9 @@ struct TerminalTextView: NSViewRepresentable {
         tv.onKey = onKey
         tv.onClick = onClick
         tv.onFiles = onFiles
+        tv.onText = onText
+        tv.onZoom = onZoom
+        tv.onCompose = onCompose
         tv.registerForDraggedTypes([.fileURL])
         sv.documentView = tv
         return sv
@@ -305,6 +370,9 @@ struct TerminalTextView: NSViewRepresentable {
         tv.onKey = onKey
         tv.onClick = onClick
         tv.onFiles = onFiles
+        tv.onText = onText
+        tv.onZoom = onZoom
+        tv.onCompose = onCompose
         if !tv.textStorage!.isEqual(to: text) {
             let clip = sv.contentView.bounds
             let atBottom = clip.maxY >= tv.frame.height - 24
@@ -332,7 +400,7 @@ struct TerminalPanel: View {
         VStack(spacing: 0) {
             GeometryReader { geo in
                 // Co chữ để vừa đủ 110 cột, không bị xuống dòng.
-                let fs = min(15, max(8, (geo.size.width - 28) / (cols * 0.602)))
+                let fs = min(15, max(8, (geo.size.width - 28) / (cols * 0.602))) * brain.terminalZoom
                 TerminalTextView(
                     text: brain.styledRuns.isEmpty
                         ? NSAttributedString(
@@ -346,7 +414,20 @@ struct TerminalPanel: View {
                     focusTick: brain.focusTick,
                     onKey: { brain.terminalKey($0) },
                     onClick: { brain.terminalClick(at: $0) },
-                    onFiles: { brain.pasteFiles($0) })
+                    onFiles: { brain.pasteFiles($0) },
+                    onText: { brain.terminalText($0, deleting: $1) },
+                    onZoom: { brain.terminalZoom = min(4, max(0.5, brain.terminalZoom * (1 + Double($0)))) },
+                    onCompose: { brain.composing = $0 })
+                .overlay(alignment: .bottomLeading) {
+                    if !brain.composing.isEmpty {
+                        Text(brain.composing)
+                            .font(.system(size: 14, design: .monospaced)).underline()
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                            .padding(10)
+                            .allowsHitTesting(false)
+                    }
+                }
             }
             Divider().opacity(0.3)
             HStack(spacing: 8) {
@@ -376,7 +457,7 @@ struct TerminalPanel: View {
                 .padding(.horizontal, 7).padding(.vertical, 3)
                 .background((brain.autoApprove ? Color.green : fg).opacity(brain.autoApprove ? 0.25 : 0.12), in: RoundedRectangle(cornerRadius: 6))
                 .foregroundStyle(brain.autoApprove ? Color.green : fg)
-                .help(brain.tr("Tự chọn “Allow once” khi Kiro hỏi quyền (được lưu)", "Automatically pick “Allow once” when Kiro asks for approval (saved)"))
+                .help(brain.tr("Khi Kiro hỏi quyền: tự chọn “Create allow rule” rồi “Trust entire tool” (được lưu)", "When Kiro asks for approval: pick “Create allow rule”, then “Trust entire tool” (saved)"))
                 ForEach(keys, id: \.0) { k in
                     Button(k.0) { brain.key(k.1); brain.focusTick += 1 }
                         .buttonStyle(.plain)

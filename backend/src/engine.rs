@@ -200,6 +200,8 @@ pub struct Engine {
     watch_due: Option<Instant>,
     approve_due: Option<Instant>,
     last_approve: Option<Instant>,
+    /// Lần gửi ↑/↓ gần nhất của tự duyệt và màn hình lúc đó: chờ màn hình vẽ lại rồi mới gửi tiếp.
+    approve_move: Option<(Instant, String)>,
     watch_finish: bool,
     alerted: String,
     reply: Option<Reply>,
@@ -254,6 +256,7 @@ impl Engine {
             watch_due: None,
             approve_due: None,
             last_approve: None,
+            approve_move: None,
             watch_finish: false,
             alerted: String::new(),
             reply: None,
@@ -354,7 +357,7 @@ impl Engine {
         }
         self.save();
     }
-    /// Bật / tắt tự duyệt. Bật: xem ngay màn hình, đang có hộp hỏi quyền thì chọn "Allow once" luôn.
+    /// Bật / tắt tự duyệt. Bật: xem ngay màn hình, đang có hộp hỏi quyền thì chọn "Create allow rule" luôn.
     pub fn set_auto_approve(&mut self, v: bool) {
         self.cfg.auto_approve = v;
         self.approve_due = if v { Some(Instant::now()) } else { None };
@@ -378,17 +381,40 @@ impl Engine {
         self.save();
     }
 
-    /// Có hộp hỏi quyền với "Allow once" đang chọn thì gửi Enter (tối đa một lần mỗi 0,8 giây).
+    /// Hộp hỏi quyền: đưa lựa chọn tới "Create allow rule" (↓/↑) rồi Enter; không có mục đó thì Enter trên "Allow once".
+    /// Enter tối đa một lần mỗi 0,8 giây; sau khi gửi ↑/↓ thì chờ màn hình vẽ lại (tối đa 1,5 giây) rồi mới xét tiếp.
     fn auto_approve_now(&mut self, now: Instant) {
-        if !self.cfg.auto_approve || !self.running() || !approval_prompt_shown(&self.screen) {
+        if !self.cfg.auto_approve || !self.running() {
             return;
         }
-        if self.last_approve.is_some_and(|t| now.duration_since(t) < Duration::from_millis(800)) {
-            return;
+        let Some(step) = approval_step(&self.screen) else { return };
+        if let Some((t, ref scr)) = self.approve_move {
+            if *scr == self.screen && now.duration_since(t) < Duration::from_millis(1500) {
+                self.approve_due = Some(now + Duration::from_millis(300));
+                return;
+            }
         }
-        self.last_approve = Some(now);
-        self.press("enter");
-        self.flash("⏎", false);
+        match step {
+            ApprovalStep::Enter => {
+                if let Some(t) = self.last_approve.filter(|t| now.duration_since(*t) < Duration::from_millis(800)) {
+                    self.approve_due = Some(t + Duration::from_millis(850));
+                    return;
+                }
+                self.last_approve = Some(now);
+                self.approve_move = None;
+                self.press("enter");
+                self.flash("⏎", false);
+            }
+            ApprovalStep::Move(d) => {
+                let id = if d > 0 { "down" } else { "up" };
+                for _ in 0..d.unsigned_abs() {
+                    self.press(id);
+                }
+                self.flash(if d > 0 { "↓" } else { "↑" }, false);
+                self.approve_move = Some((now, self.screen.clone()));
+                self.approve_due = Some(now + Duration::from_millis(400));
+            }
+        }
     }
 
     /// Kéo thả / dán file: mỗi đường dẫn (một dòng một đường dẫn) thành ` '/đường/dẫn'`, không nhấn Enter.
@@ -945,7 +971,8 @@ impl Engine {
             Event::Screen(s) => {
                 self.screen = s;
                 self.last_change = now;
-                if self.cfg.auto_approve {
+                // Không dời mốc nếu đã hẹn: màn hình đổi liên tục (spinner) thì vẫn kiểm tra sau 0,4s.
+                if self.cfg.auto_approve && self.approve_due.is_none() {
                     self.approve_due = Some(now + Duration::from_millis(400));
                 }
                 if self.cfg.alert_prompts {
@@ -1149,7 +1176,7 @@ impl Engine {
                 let on = id == "auto-approve-on";
                 self.set_auto_approve(on);
                 let m = if on {
-                    self.tr("Đã bật tự duyệt: Kiro hỏi quyền tôi sẽ chọn Allow once.", "Auto approve is on: I'll pick Allow once.")
+                    self.tr("Đã bật tự duyệt: Kiro hỏi quyền tôi sẽ tạo luật tin cả công cụ.", "Auto approve is on: I'll create a rule trusting the whole tool.")
                 } else {
                     self.tr("Đã tắt tự duyệt.", "Auto approve is off.")
                 };
@@ -1618,17 +1645,46 @@ impl Engine {
 }
 
 /// Tìm thư mục có tên giống `name` trong thư mục nhà (sâu tối đa 4 cấp), tối đa 5 kết quả: khớp hẳn trước, gần đúng sau.
-/// Hộp hỏi quyền của Kiro đang chọn sẵn "Allow once" (cùng logic với bản macOS).
-pub fn approval_prompt_shown(screen: &str) -> bool {
+#[derive(Debug, PartialEq)]
+pub enum ApprovalStep {
+    /// Mục cần chọn đang được chọn: nhấn Enter.
+    Enter,
+    /// Số lần ↓ (dương) hoặc ↑ (âm) để tới "Create allow rule".
+    Move(i32),
+}
+
+/// Việc cần làm với hộp hỏi quyền của Kiro (cùng logic với bản macOS), `None` nếu không có hộp hỏi.
+/// Bước 1: tới "Create allow rule" rồi Enter. Bước 2: tới "Trust entire tool (...)" rồi Enter.
+/// Nhận theo khối lựa chọn: dòng "Allow once", trong 3 dòng dưới có "Deny". Không dựa vào dòng "requires approval"
+/// vì khi ghi file Kiro in cả diff dài, dòng tiêu đề trôi khỏi phần đuôi màn hình.
+pub fn approval_step(screen: &str) -> Option<ApprovalStep> {
+    fn label(l: &str) -> &str {
+        l.trim().trim_start_matches(|c: char| !c.is_alphanumeric())
+    }
+    fn selected(l: &str) -> bool {
+        l.trim().starts_with(['❯', '>', '›', '▸', '▶'])
+    }
     let lines: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
     let tail = &lines[lines.len().saturating_sub(16)..];
-    if !tail.iter().any(|l| l.contains("requires approval")) {
-        return false;
+    // Bước 2 (sau "Create allow rule"): menu chọn phạm vi luật, chọn "Trust entire tool (...)".
+    if let Some(t) = tail.iter().position(|l| label(l).starts_with("Trust entire tool")) {
+        let lo = t.saturating_sub(4);
+        let hi = (t + 5).min(tail.len());
+        let sel = (lo..hi).filter(|&i| selected(tail[i])).min_by_key(|&i| i.abs_diff(t))?;
+        return Some(if sel == t { ApprovalStep::Enter } else { ApprovalStep::Move(t as i32 - sel as i32) });
     }
-    tail.iter().any(|l| {
-        let t = l.trim();
-        (t.starts_with('❯') || t.starts_with('>')) && t.chars().skip(1).collect::<String>().trim_start().starts_with("Allow once")
-    })
+    let start = tail
+        .iter()
+        .enumerate()
+        .position(|(i, l)| label(l).starts_with("Allow once") && tail[i + 1..].iter().take(3).any(|n| n.contains("Deny")))?;
+    let opts = &tail[start..(start + 5).min(tail.len())];
+    let sel = opts.iter().position(|l| selected(l))? as i32;
+    match opts.iter().position(|l| label(l).starts_with("Create allow rule")) {
+        Some(c) if c as i32 == sel => Some(ApprovalStep::Enter),
+        Some(c) => Some(ApprovalStep::Move(c as i32 - sel)),
+        None if sel == 0 => Some(ApprovalStep::Enter),
+        None => None,
+    }
 }
 
 /// Các đường dẫn (mỗi dòng một đường dẫn) -> ` '/a b' '/c'` (dấu cách ở đầu, nháy đơn, `'` trong tên thành `'\''`).
@@ -1813,9 +1869,16 @@ mod tests {
     #[test]
     fn approval_prompt_detection_and_quoting() {
         let shown = "Read File requires approval\nfs_read → /tmp/a.png\n\n❯ Allow once\n  Deny once\n  Create allow rule\n\n\n\n";
-        assert!(approval_prompt_shown(shown));
-        assert!(!approval_prompt_shown("Read File requires approval\n  Allow once\n❯ Deny once\n"));
-        assert!(!approval_prompt_shown("❯ Allow once\n"));
+        assert_eq!(approval_step(shown), Some(ApprovalStep::Move(2)));
+        assert_eq!(approval_step("x requires approval\n  Allow once\n❯ Deny once\n  Create allow rule to approve future similar actions\n"), Some(ApprovalStep::Move(1)));
+        assert_eq!(approval_step("x requires approval\n  Allow once\n  Deny once\n❯ Create allow rule to approve future similar actions\n"), Some(ApprovalStep::Enter));
+        assert_eq!(approval_step("x requires approval\n❯ Allow once\n  Deny once\n"), Some(ApprovalStep::Enter));
+        assert_eq!(approval_step("❯ Allow once\n"), None);
+        assert_eq!(approval_step("Create allow rule\n❯ Trust path /tmp/*\n  Trust entire tool (Read)\n  Cancel\n"), Some(ApprovalStep::Move(1)));
+        assert_eq!(approval_step("Create allow rule\n  Trust path /tmp/*\n❯ Trust entire tool (Read)\n  Cancel\n"), Some(ApprovalStep::Enter));
+        assert_eq!(approval_step("Trust entire tool (Read)\n"), None);
+        let diff: String = (0..30).map(|i| format!("+ line {i}\n")).collect();
+        assert_eq!(approval_step(&format!("Write File requires approval\n{diff}\n❯ Allow once\n  Deny once\n  Create allow rule\n")), Some(ApprovalStep::Move(2)));
         assert_eq!(quote_paths("/a b/c.png\n/it's"), " '/a b/c.png' '/it'\\''s'");
     }
 

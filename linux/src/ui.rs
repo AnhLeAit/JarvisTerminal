@@ -776,8 +776,8 @@ impl Ui {
         self.auto_btn.set_active(s.settings.auto_approve);
         self.auto_label.set_text(&self.tr("Tự duyệt", "Auto Approve"));
         self.auto_btn.set_tooltip_text(Some(&self.tr(
-            "Tự duyệt: khi Kiro hỏi quyền thì tự chọn “Allow once” (chạy lệnh / ghi file một lần). Nói hoặc gõ “bật tự duyệt” / “tắt tự duyệt”.",
-            "Auto Approve: when Kiro asks for permission, pick “Allow once” automatically. You can also say or type “bật tự duyệt” / “tắt tự duyệt”.",
+            "Tự duyệt: khi Kiro hỏi quyền thì tự chọn “Create allow rule” rồi “Trust entire tool”. Nói hoặc gõ “bật tự duyệt” / “tắt tự duyệt”.",
+            "Auto Approve: when Kiro asks for permission, pick “Create allow rule”, then “Trust entire tool” automatically. You can also say or type “bật tự duyệt” / “tắt tự duyệt”.",
         )));
         self.manual_btn.set_active(s.settings.manual_mode);
         self.manual_btn.set_tooltip_text(Some(&self.tr(
