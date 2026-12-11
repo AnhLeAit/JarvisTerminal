@@ -41,6 +41,8 @@ pub const COMMANDS: &[Entry] = &[
     e("slower", "đọc chậm lại", "slower", "Giảm tốc độ đọc", "Speak slower"),
     e("mute", "tắt tiếng / mute đi", "mute", "Tắt tiếng giọng đọc", "Mute the reading voice"),
     e("unmute", "bật tiếng / mở loa", "unmute", "Bật lại tiếng", "Unmute"),
+    e("auto-approve-on", "bật tự duyệt", "auto approve on", "Tự chọn “Allow once” khi Kiro hỏi quyền", "Automatically pick “Allow once” when Kiro asks for approval"),
+    e("auto-approve-off", "tắt tự duyệt", "auto approve off", "Tắt tự duyệt, Kiro hỏi quyền thì tự bạn chọn", "Turn auto approve off"),
     e("louder", "nói to lên / tăng âm lượng", "louder / volume up", "Tăng âm lượng giọng đọc", "Raise the reading volume"),
     e("quieter", "nói nhỏ lại / giảm âm lượng", "quieter / volume down", "Giảm âm lượng giọng đọc", "Lower the reading volume"),
     e("repeat", "đọc lại / nhắc lại", "repeat / read again", "Đọc lại kết quả gần nhất", "Read the last result again"),

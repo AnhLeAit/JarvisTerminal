@@ -7,12 +7,18 @@ struct ContentView: View {
     @State private var showCoffee = false
     @State private var showAgents = false
     @State private var showVolume = false
+    @State private var showFiles = false
     @State private var editingAgent: Agent?
 
     var body: some View {
         VStack(spacing: 12) {
             topBar
-            TerminalPanel(brain: brain).frame(maxHeight: .infinity)   // ~80% chiều cao
+            HStack(spacing: 12) {
+                TerminalPanel(brain: brain)
+                if showFiles { FilePanel(brain: brain).transition(.move(edge: .trailing).combined(with: .opacity)) }
+            }
+            .frame(maxHeight: .infinity)   // ~80% chiều cao
+            .animation(.easeInOut(duration: 0.2), value: showFiles)
             controls
         }
         .padding(.horizontal, 16)
@@ -59,6 +65,8 @@ struct ContentView: View {
             }
             .padding(.horizontal, 11).padding(.vertical, 6)
             .glassEffect(.regular, in: .capsule)
+            GlassButton(symbol: "sidebar.right", active: showFiles) { showFiles.toggle(); brain.focusTick += 1 }
+                .help(brain.tr("Duyệt file trong thư mục hiện tại", "Browse files in the current folder"))
         }
     }
 
@@ -220,6 +228,7 @@ struct TerminalTextView: NSViewRepresentable {
     var focusTick: Int
     var onKey: (NSEvent) -> Void
     var onClick: (Int) -> Void = { _ in }
+    var onFiles: ([URL]) -> Void = { _ in }
 
     final class Coordinator { var tick = -1 }
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -227,6 +236,19 @@ struct TerminalTextView: NSViewRepresentable {
     final class KeyTextView: NSTextView {
         var onKey: (NSEvent) -> Void = { _ in }
         var onClick: (Int) -> Void = { _ in }
+        var onFiles: ([URL]) -> Void = { _ in }
+        private func fileURLs(_ info: NSDraggingInfo) -> [URL] {
+            info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        }
+        override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { fileURLs(sender).isEmpty ? [] : .copy }
+        override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { fileURLs(sender).isEmpty ? [] : .copy }
+        override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { !fileURLs(sender).isEmpty }
+        override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+            let urls = fileURLs(sender)
+            guard !urls.isEmpty else { return false }
+            onFiles(urls)
+            return true
+        }
         override var acceptsFirstResponder: Bool { true }
         /// Bấm một lần (không kéo chọn chữ) = di chuyển con trỏ soạn thảo tới đó.
         override func mouseDown(with event: NSEvent) {
@@ -265,6 +287,8 @@ struct TerminalTextView: NSViewRepresentable {
         tv.textContainer?.widthTracksTextView = true
         tv.onKey = onKey
         tv.onClick = onClick
+        tv.onFiles = onFiles
+        tv.registerForDraggedTypes([.fileURL])
         sv.documentView = tv
         return sv
     }
@@ -273,6 +297,7 @@ struct TerminalTextView: NSViewRepresentable {
         guard let tv = sv.documentView as? KeyTextView else { return }
         tv.onKey = onKey
         tv.onClick = onClick
+        tv.onFiles = onFiles
         if !tv.textStorage!.isEqual(to: text) {
             let clip = sv.contentView.bounds
             let atBottom = clip.maxY >= tv.frame.height - 24
@@ -313,7 +338,8 @@ struct TerminalPanel: View {
                         : ANSI.attributed(ns: brain.styledRuns, dark: scheme == .dark, fg: NSColor(fg), bg: NSColor(bg), size: fs),
                     focusTick: brain.focusTick,
                     onKey: { brain.terminalKey($0) },
-                    onClick: { brain.terminalClick(at: $0) })
+                    onClick: { brain.terminalClick(at: $0) },
+                    onFiles: { brain.pasteFiles($0) })
             }
             Divider().opacity(0.3)
             HStack(spacing: 8) {
@@ -335,6 +361,15 @@ struct TerminalPanel: View {
                     .controlSize(.mini)
                     .frame(width: 70)
                     .help(brain.tr("Độ trong suốt của terminal", "Terminal opacity"))
+                Button { brain.autoApprove.toggle(); brain.focusTick += 1 } label: {
+                    Label(brain.tr("Tự duyệt", "Auto Approve"), systemImage: brain.autoApprove ? "checkmark.shield.fill" : "checkmark.shield")
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .semibold))
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background((brain.autoApprove ? Color.green : fg).opacity(brain.autoApprove ? 0.25 : 0.12), in: RoundedRectangle(cornerRadius: 6))
+                .foregroundStyle(brain.autoApprove ? Color.green : fg)
+                .help(brain.tr("Tự chọn “Allow once” khi Kiro hỏi quyền (tắt khi mở lại app)", "Automatically pick “Allow once” when Kiro asks for approval (resets on relaunch)"))
                 ForEach(keys, id: \.0) { k in
                     Button(k.0) { brain.key(k.1); brain.focusTick += 1 }
                         .buttonStyle(.plain)

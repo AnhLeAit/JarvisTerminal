@@ -132,6 +132,10 @@ final class Brain {
     /// Ngắt lời bằng giọng: mic vẫn mở khi đang đọc, nói "Jarvis, dừng" để dừng.
     var bargeIn: Bool { didSet { defaults.set(bargeIn, forKey: "bargeIn") } }
     /// Tự báo (chuông + đọc) khi CLI hỏi xác nhận hoặc xong việc dài, kể cả khi không vừa gửi lệnh.
+    /// Tự bấm "Allow once" khi Kiro hỏi quyền. Không lưu: mỗi lần mở app phải bật lại.
+    var autoApprove = false { didSet { if autoApprove { scheduleAutoApprove() } else { approveTask?.cancel() } } }
+    @ObservationIgnored private var approveTask: Task<Void, Never>?
+    @ObservationIgnored private var lastApproveAt = Date.distantPast
     var alertPrompts: Bool { didSet { defaults.set(alertPrompts, forKey: "alertPrompts") } }
     var volume: Double { didSet { defaults.set(volume, forKey: "volume"); speaker.volume = Float(volume); if volume > 0 && muted { muted = false } } }
     var localVoice: String { didSet { defaults.set(localVoice, forKey: "localVoice"); VoiceServer.voice = localVoice } }
@@ -688,6 +692,7 @@ final class Brain {
             screenText = s
             lastScreenAt = Date()
             armWorkingTimeout()
+            scheduleAutoApprove()
             watchScreen()
         case .styled(let t):
             styledRuns = ANSI.parse(t)
@@ -703,6 +708,31 @@ final class Brain {
             session = nil
             messages.append(Message(role: .system, text: tr("Phiên đã kết thúc.", "Session ended.")))
             if phase == .working { phase = .listening }
+        }
+    }
+
+    /// Hộp hỏi quyền của Kiro đang chọn sẵn "Allow once" (xem `approvalPromptShown`).
+    static func approvalPromptShown(_ screen: String) -> Bool {
+        let tail = screen.split(separator: "\n", omittingEmptySubsequences: false).suffix(14)
+        guard tail.contains(where: { $0.contains("requires approval") }) else { return false }
+        return tail.contains { l in
+            let t = l.trimmingCharacters(in: .whitespaces)
+            return (t.hasPrefix("❯") || t.hasPrefix(">")) && t.dropFirst().trimmingCharacters(in: .whitespaces).hasPrefix("Allow once")
+        }
+    }
+
+    /// Màn hình đứng yên 0,4s mà vẫn là hộp hỏi quyền với "Allow once" đang chọn thì gửi Enter.
+    private func scheduleAutoApprove() {
+        approveTask?.cancel()
+        guard autoApprove, sessionRunning else { return }
+        approveTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, let self, self.autoApprove, self.sessionRunning,
+                  Self.approvalPromptShown(self.screenText),
+                  Date().timeIntervalSince(self.lastApproveAt) > 0.8 else { return }
+            self.lastApproveAt = Date()
+            self.session?.sendKey([13])
+            self.flash("⏎")
         }
     }
 
@@ -1029,8 +1059,13 @@ final class Brain {
         guard let session else { NSSound.beep(); return }
         let f = e.modifierFlags.intersection([.command, .control, .option, .shift])
         if f.contains(.command) {
-            if e.charactersIgnoringModifiers == "v", let t = NSPasteboard.general.string(forType: .string) {
-                session.send(t, enter: false); typed += t.count
+            if e.charactersIgnoringModifiers == "v" {
+                let pb = NSPasteboard.general
+                if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+                    pasteFiles(urls)
+                } else if let t = pb.string(forType: .string) {
+                    session.send(t, enter: false); typed += t.count
+                }
             }
             return
         }
@@ -1062,6 +1097,14 @@ final class Brain {
             session.sendKey(bytes)
             if !f.contains(.control), let l = Self.keyLabel(bytes) { flash(l) }
         }
+    }
+
+    /// Kéo thả / dán file: gõ đường dẫn dạng ' /đường dẫn' (có dấu cách ở đầu, trong dấu nháy đơn), không nhấn Enter.
+    func pasteFiles(_ urls: [URL]) {
+        guard let session, !urls.isEmpty else { NSSound.beep(); return }
+        let t = urls.map { " '" + $0.path.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined()
+        session.send(t, enter: false); typed += t.count
+        focusTick += 1
     }
 
     // MARK: Click để di chuyển con trỏ
@@ -1498,6 +1541,10 @@ final class Brain {
             say(rate >= 0.65 ? tr("Đây là tốc độ nhanh nhất.", "This is the fastest.")
                 : rate <= 0.35 ? tr("Đây là tốc độ chậm nhất.", "This is the slowest.")
                 : id == "faster" ? tr("Vâng, tôi đọc nhanh hơn.", "Okay, reading faster.") : tr("Vâng, tôi đọc chậm lại.", "Okay, reading slower."))
+        case "auto-approve-on", "auto-approve-off":
+            autoApprove = id == "auto-approve-on"
+            acknowledge(autoApprove ? tr("Đã bật tự duyệt: Kiro hỏi quyền tôi sẽ chọn Allow once.", "Auto approve is on: I'll pick Allow once.")
+                                    : tr("Đã tắt tự duyệt.", "Auto approve is off."))
         case "mute":
             muted = true            // giữ mức âm lượng cũ để bật lại
             NSSound(named: "Pop")?.play()
