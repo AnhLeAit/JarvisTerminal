@@ -24,7 +24,9 @@ struct ContentView: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 14)
-        .frame(minWidth: 520, minHeight: 640)
+        // Rộng tối thiểu = hàng nút dưới đủ hết nút (Coffee chỉ còn biểu tượng): 44 + 232 (thư mục) + 44 × 3
+        // + 96 (ngôn ngữ) + 44 + 44, 8 khoảng 12, cộng lề 16 × 2 = 720.
+        .frame(minWidth: 720, minHeight: 640)
         .overlay {
             ZStack { ForEach(brain.flashes) { KeyBadge(flash: $0) } }
                 .allowsHitTesting(false)

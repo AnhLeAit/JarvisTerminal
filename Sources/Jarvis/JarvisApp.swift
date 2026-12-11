@@ -225,7 +225,7 @@ struct JarvisApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .windowBackgroundDragBehavior(.enabled)
-        .defaultSize(width: 460, height: 780)
+        .defaultSize(width: 720, height: 780)
         .commands {
             CommandGroup(replacing: .newItem) {}          // một cửa sổ duy nhất
             CommandGroup(replacing: .appInfo) {
