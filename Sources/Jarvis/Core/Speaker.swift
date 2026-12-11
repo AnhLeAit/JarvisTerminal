@@ -21,7 +21,6 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
     var rate: Float = 0.5
     var volume: Float = 1 { didSet { player?.volume = volume } }
-    var preferMale = true      // ưu tiên giọng nam
     var pitch: Float = 0.86    // < 1 = trầm hơn
     var fallback: Lang = .vi
     /// Engine cục bộ được dùng khi true và server đã sẵn sàng; nếu lỗi sẽ tự quay về giọng hệ thống.
@@ -45,10 +44,10 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         ListenLog.write("speak: \(text.prefix(80).replacingOccurrences(of: "\n", with: " ⏎ "))")
         for chunk in Self.chunks(text) {
             let u = AVSpeechUtterance(string: chunk)
-            u.voice = Self.voice(for: Lang.detect(chunk, fallback: fallback), male: preferMale)
+            u.voice = Self.voice(for: Lang.detect(chunk, fallback: fallback))
             u.rate = rate
             u.volume = volume
-            u.pitchMultiplier = preferMale ? pitch : 1.0
+            u.pitchMultiplier = pitch
             u.postUtteranceDelay = 0.15
             queue.append(Item(text: chunk, utterance: u))
         }
@@ -75,7 +74,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         Task { @MainActor [weak self] in
             let data = await item.fetch?.value
             guard let self, self.current === item else { return }
-            ListenLog.write("speaker play \(data != nil ? "vieneu" : "SYSTEM (Linh)"): \(item.text.prefix(50))")
+            ListenLog.write("speaker play \(data != nil ? "vieneu" : "SYSTEM"): \(item.text.prefix(50))")
             if let data, let p = try? AVAudioPlayer(data: data) {
                 p.delegate = self
                 p.volume = self.volume
@@ -131,8 +130,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         if let p = player { p.play() } else if synth.isPaused { synth.continueSpeaking() }
     }
 
-    /// Chọn giọng: ưu tiên nam (nếu bật), rồi chất lượng cao nhất (Enhanced/Premium nếu đã tải).
-    static func voice(for lang: Lang, male: Bool) -> AVSpeechSynthesisVoice? {
+    /// Chỉ dùng giọng nam (trầm nhờ `pitch`), chất lượng cao nhất (Enhanced/Premium nếu đã tải).
+    /// Không bao giờ chọn giọng nữ: thiếu giọng nam thì dùng giọng không rõ giới tính, cuối cùng mới tới giọng mặc định.
+    static func voice(for lang: Lang) -> AVSpeechSynthesisVoice? {
         let all = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.lowercased().hasPrefix(lang.rawValue) }
         func best(_ list: [AVSpeechSynthesisVoice]) -> AVSpeechSynthesisVoice? {
             // Cùng chất lượng: ưu tiên đúng vùng (en-US / vi-VN).
@@ -140,8 +140,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
                 (a.quality.rawValue, a.language == lang.code ? 1 : 0) < (b.quality.rawValue, b.language == lang.code ? 1 : 0)
             }
         }
-        if male, let v = best(all.filter { $0.gender == .male }) { return v }
-        return best(all) ?? AVSpeechSynthesisVoice(language: lang.code)
+        if let v = best(all.filter { $0.gender == .male }) { return v }
+        return best(all.filter { $0.gender != .female }) ?? AVSpeechSynthesisVoice(language: lang.code)
     }
 
     /// Tách theo dòng; dòng quá dài thì tách theo câu.

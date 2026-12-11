@@ -73,6 +73,10 @@ final class SpeechListener {
     private var restartTimer: Timer?
     /// Tự phục hồi: bộ nhận dạng (nhất là on-device) đôi khi báo lỗi liên tục (vd 209) hoặc treo không trả kết quả.
     var onRecovered: (() -> Void)?
+    /// Bộ nhận dạng của Apple báo 201 "Siri and Dictation are disabled": phải bật Đọc chính tả trong Cài đặt hệ thống.
+    /// true = đang chờ người dùng bật; false = đã bật lại (nghe được bình thường).
+    var onDictationOff: ((Bool) -> Void)?
+    private var dictationOff = false
     private var errorStreak = 0          // số lỗi liên tiếp chưa có kết quả nào xen giữa
     private var lastActivity = Date()    // lần cuối bộ nhận dạng trả về gì đó (main queue)
     private var loudAt = Date.distantPast   // lần cuối mic nghe thấy tiếng đủ lớn (ghi từ audio thread, có lock)
@@ -295,10 +299,16 @@ final class SpeechListener {
             let failed = error != nil
             // 1110: không có tiếng nói; 301/216: bị huỷ / làm mới; 209: lỗi tạm của kAFAssistantErrorDomain; đều bình thường.
             let benign: Set<Int> = [1110, 301, 216, 203, 209]
-            let errText = (ns != nil && !benign.contains(ns!.code)) ? "\(ns!.localizedDescription) (\(ns!.code))" : nil
+            let off = ns?.code == 201
+            let errText = (ns != nil && !off && !benign.contains(ns!.code)) ? "\(ns!.localizedDescription) (\(ns!.code))" : nil
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.lastActivity = Date()
+                if off {
+                    if !self.dictationOff { self.dictationOff = true; ListenLog.write("apple: Siri and Dictation are disabled (201)"); self.onDictationOff?(true) }
+                } else if let text, !text.isEmpty, self.dictationOff {
+                    self.dictationOff = false; self.onDictationOff?(false)
+                }
                 if errText != nil {
                     self.errorStreak += 1
                 } else if let text, !text.isEmpty, self.errorStreak > 0 {
@@ -356,6 +366,15 @@ final class SpeechListener {
                 if capturing { finishCapture() } else { beginRecognition() }
                 return
             }
+        }
+        if failed, dictationOff, !capturing {
+            // Đọc chính tả đang tắt: không dựng lại audio engine liên tục (làm đèn mic nhấp nháy), chỉ thử lại thưa
+            // để tự chạy tiếp ngay khi người dùng bật Đọc chính tả.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self, self.gen == g, self.running, !self.capturing else { return }
+                self.beginRecognition()
+            }
+            return
         }
         if failed {
             if capturing, hold {
