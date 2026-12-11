@@ -52,12 +52,6 @@ struct ContentView: View {
                 Button(brain.tr("Thử lại", "Retry")) { brain.startListening() }
                     .buttonStyle(.glass)
             }
-            Label("Mac Edition", systemImage: "apple.logo")
-                .labelStyle(.titleAndIcon)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .glassEffect(.regular, in: .capsule)
             HStack(spacing: 7) {
                 Circle().fill(brain.sessionRunning ? .green : .gray).frame(width: 8, height: 8)
                 Text(brain.sessionRunning ? brain.agent.title : brain.tr("Chưa có phiên", "No session"))
@@ -65,6 +59,8 @@ struct ContentView: View {
             }
             .padding(.horizontal, 11).padding(.vertical, 6)
             .glassEffect(.regular, in: .capsule)
+            GlassButton(symbol: "plus.rectangle.on.rectangle", active: false) { brain.openNewWindow() }
+                .help(brain.tr("Cửa sổ JarvisTerminal mới (⌘N), đầy đủ tính năng với phiên riêng. Micro theo cửa sổ dùng gần nhất.", "New JarvisTerminal window (⌘N), fully featured with its own session. The microphone follows the window used last."))
             GlassButton(symbol: "sidebar.right", active: showFiles) { showFiles.toggle(); brain.focusTick += 1 }
                 .help(brain.tr("Duyệt file trong thư mục hiện tại", "Browse files in the current folder"))
         }
@@ -78,9 +74,6 @@ struct ContentView: View {
     private var controls: some View {
         GlassEffectContainer(spacing: 14) {
             HStack(spacing: 12) {
-                if !brain.manualMode {
-                    GlassButton(symbol: brain.listeningEnabled ? "mic.fill" : "mic.slash", active: brain.listeningEnabled) { brain.toggleListening() }
-                }
                 GlassButton(symbol: "steeringwheel", active: brain.manualMode, highlight: .orange) { brain.toggleManualMode(); brain.focusTick += 1 }
                     .help(brain.tr("Vô lăng: tự điều khiển, tắt cả mic lẫn loa. Bấm lần nữa để bật lại.", "Steering wheel: manual control, mutes both mic and speaker. Click again to restore."))
                 Button { brain.chooseFolder() } label: {
@@ -130,25 +123,31 @@ struct ContentView: View {
                             Text(l.short)
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(Color.primary.opacity(ready ? 1 : 0.3))
-                                .frame(width: 40, height: 28)
-                                .background(brain.lang == l ? Color.accentColor.opacity(0.45) : Color.clear, in: .rect(cornerRadius: 7))
-                                .contentShape(Rectangle())
+                                .frame(width: 44, height: 38)
+                                .background(brain.lang == l ? Color.accentColor.opacity(0.45) : Color.clear, in: .capsule)
+                                .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                         .disabled(!ready)
                         .help(ready ? "" : brain.tr("Chưa cài nhận dạng tiếng Việt: Cài đặt (⚙) → Thành phần offline → Tải và cài đặt", "Vietnamese recognition not installed: Settings (⚙) → Offline components → Download and install"))
                     }
                 }
-                .padding(2)
-                .background(Color.primary.opacity(0.12), in: .rect(cornerRadius: 9))
+                .padding(3)                 // cao 44 như các nút tròn bên cạnh
+                .glassEffect(.regular, in: .capsule)
 
                 // Nút cà phê kiểu MirrorTest: viên thuốc có chữ "Coffee", bấm mở thẻ mời cà phê (MoMo / Wise).
+                // Đủ chỗ: biểu tượng + chữ "Coffee"; chật: chỉ biểu tượng.
                 Button { showCoffee.toggle() } label: {
-                    Label("Coffee", systemImage: "cup.and.saucer")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Color.primary)
-                        .padding(.horizontal, 14).frame(height: 44)
-                        .contentShape(Capsule())
+                    ViewThatFits(in: .horizontal) {
+                        Label("Coffee", systemImage: "cup.and.saucer")
+                            .fixedSize()
+                            .padding(.horizontal, 14).frame(height: 44)
+                        Image(systemName: "cup.and.saucer")
+                            .frame(width: 44, height: 44)
+                    }
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Color.primary)
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .glassEffect(showCoffee ? .regular.tint(.white.opacity(0.12)).interactive() : .regular.interactive(), in: .capsule)
@@ -458,14 +457,6 @@ struct TerminalPanel: View {
                 .background((brain.autoApprove ? Color.green : fg).opacity(brain.autoApprove ? 0.25 : 0.12), in: RoundedRectangle(cornerRadius: 6))
                 .foregroundStyle(brain.autoApprove ? Color.green : fg)
                 .help(brain.tr("Khi Kiro hỏi quyền: tự chọn “Create allow rule” rồi “Trust entire tool” (được lưu)", "When Kiro asks for approval: pick “Create allow rule”, then “Trust entire tool” (saved)"))
-                ForEach(keys, id: \.0) { k in
-                    Button(k.0) { brain.key(k.1); brain.focusTick += 1 }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(fg.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-                        .foregroundStyle(fg)
-                }
                 if brain.sessionRunning {
                     // Thoát nhanh phiên Claude / Kiro: đóng terminal và xoá log.
                     Button { brain.closeSession() } label: {
@@ -485,7 +476,6 @@ struct TerminalPanel: View {
         .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(fg.opacity(0.12)))
         .clipShape(RoundedRectangle(cornerRadius: 22))
     }
-    private let keys: [(String, [UInt8])] = [("↑", [27, 91, 65]), ("↓", [27, 91, 66]), ("⏎", [13]), ("Esc", [27]), ("y", [121]), ("n", [110]), ("^C", [3])]
 }
 
 struct SettingsView: View {

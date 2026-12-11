@@ -228,6 +228,11 @@ private struct SettingsDetail: View {
                                         "When Claude / Kiro asks permission (y/n) or finishes a long task: chime and read the options.")) {
                 Toggle("", isOn: $brain.alertPrompts).labelsHidden()
             }
+            SettingRow(symbol: "keyboard", color: .teal, title: brain.tr("Hiệu ứng phím vừa nhấn", "Key Press Animation"),
+                       detail: brain.tr("Hiện phím vừa nhấn (↑ ↓ ⏎ ⌘ ⌃…) giữa cửa sổ.",
+                                        "Show the key you just pressed (↑ ↓ ⏎ ⌘ ⌃…) in the middle of the window.")) {
+                Toggle("", isOn: $brain.showKeyFlash).labelsHidden()
+            }
         }
         Section(brain.tr("Thư mục làm việc", "Working Folder")) {
             SettingRow(symbol: "folder.fill", color: .blue, title: brain.tr("Thư mục", "Folder"),

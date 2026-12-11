@@ -144,6 +144,8 @@ final class Brain {
     @ObservationIgnored private var lastApproveAt = Date.distantPast
     @ObservationIgnored private var approveMove: (at: Date, screen: String)?
     var alertPrompts: Bool { didSet { defaults.set(alertPrompts, forKey: "alertPrompts") } }
+    /// Hiện hiệu ứng phím vừa nhấn (↑ ↓ ⏎ ⌘ ⌃ ...) giữa cửa sổ. Các gợi ý dạng chữ dài vẫn hiện. Được lưu.
+    var showKeyFlash: Bool { didSet { defaults.set(showKeyFlash, forKey: "showKeyFlash") } }
     var volume: Double { didSet { defaults.set(volume, forKey: "volume"); speaker.volume = Float(volume); if volume > 0 && muted { muted = false } } }
     var localVoice: String { didSet { defaults.set(localVoice, forKey: "localVoice"); VoiceServer.voice = localVoice } }
     var voicePitch: Double { didSet { defaults.set(voicePitch, forKey: "voicePitch"); speaker.pitch = Float(voicePitch) } }
@@ -241,6 +243,7 @@ final class Brain {
         muted = wasManual          // vô lăng đang bật: mở app lên vẫn tắt mic và loa
         bargeIn = defaults.object(forKey: "bargeIn") as? Bool ?? true
         alertPrompts = defaults.object(forKey: "alertPrompts") as? Bool ?? true
+        showKeyFlash = defaults.object(forKey: "showKeyFlash") as? Bool ?? true
         volume = defaults.object(forKey: "volume") as? Double ?? 1.0
         voicePitch = defaults.object(forKey: "voicePitch") as? Double ?? 0.86
         let lv = defaults.string(forKey: "localVoice") ?? "Phạm Tuyên"   // giọng nam trầm nhất (Bắc)
@@ -270,6 +273,15 @@ final class Brain {
         // Người dùng tải model xong rồi quay lại app: bật sáng nút chuyển ngôn ngữ.
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshOfflineLangs() }
+        }
+        // Nhiều cửa sổ JarvisTerminal (mỗi cửa sổ một tiến trình, xem `openNewWindow`): chỉ cửa sổ dùng gần nhất giữ micro,
+        // để một câu "Jarvis, …" không bị mọi cửa sổ cùng làm.
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.claimVoice() }
+        }
+        DistributedNotificationCenter.default().addObserver(forName: Self.voiceOwnerNote, object: nil, queue: .main) { [weak self] n in
+            let pid = n.object as? String
+            MainActor.assumeIsolated { if pid != Self.pidString { self?.yieldVoice() } }
         }
         voiceStatus = voiceServer.status
         WakeWord.learned = personalPhrases["wake"] ?? []      // tên gọi đã dạy
@@ -1115,6 +1127,7 @@ final class Brain {
     }
 
     func flash(_ label: String, wide: Bool = false) {
+        if !wide && !showKeyFlash { return }
         let f = KeyFlash(label: label, wide: wide)
         flashes.append(f)
         if flashes.count > 4 { flashes.removeFirst() }
@@ -2058,6 +2071,37 @@ final class Brain {
     func cancelVoiceInstall() { voiceServer.cancelInstall() }
 
     /// Dọn sạch khi thoát: dừng mic, giọng đọc, terminal (cả nhóm tiến trình con) và server giọng nói.
+    // MARK: Nhiều cửa sổ
+    private static let voiceOwnerNote = Notification.Name("dev.local.jarvis.voiceOwner")
+    private static let pidString = String(ProcessInfo.processInfo.processIdentifier)
+    /// Đã tạm tắt micro vì cửa sổ JarvisTerminal khác đang được dùng: quay lại cửa sổ này thì bật lại.
+    @ObservationIgnored private var voiceYielded = false
+
+    /// ⌘N: mở thêm một cửa sổ JarvisTerminal đầy đủ tính năng (một tiến trình app mới, phiên terminal riêng).
+    func openNewWindow() {
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.createsNewApplicationInstance = true
+        cfg.arguments = ["--secondary"]
+        cfg.activates = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: cfg) { _, err in
+            if let err { DispatchQueue.main.async { NSSound.beep(); NSLog("open new window: \(err)") } }
+        }
+    }
+
+    private func claimVoice() {
+        DistributedNotificationCenter.default().postNotificationName(Self.voiceOwnerNote, object: Self.pidString, userInfo: nil, deliverImmediately: true)
+        if voiceYielded {
+            voiceYielded = false
+            if !manualMode, !listeningEnabled { startListening() }
+        }
+    }
+
+    private func yieldVoice() {
+        guard !manualMode, listeningEnabled else { return }
+        voiceYielded = true
+        toggleListening()
+    }
+
     func shutdown() {
         listener.stop()
         speaker.stop()

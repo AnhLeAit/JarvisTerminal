@@ -12,6 +12,8 @@ struct MenuBarMenu: View {
         Divider()
         Button(brain.tr("Hiện JarvisTerminal", "Show JarvisTerminal")) { brain.bringToFront() }
             .keyboardShortcut("j")
+        Button(brain.tr("Cửa sổ JarvisTerminal mới", "New JarvisTerminal Window")) { brain.openNewWindow() }
+            .keyboardShortcut("n")
         Toggle(brain.tr("Bật micro", "Microphone On"), isOn: Binding(get: { brain.listeningEnabled }, set: { _ in brain.toggleListening() }))
         Toggle(brain.tr("Tắt tiếng giọng đọc", "Mute Voice"), isOn: $brain.muted)
         if brain.phase == .speaking {
