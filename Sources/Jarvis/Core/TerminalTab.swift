@@ -1,0 +1,44 @@
+import Foundation
+
+/// Một tab terminal: phiên PTY, màn hình, trợ lý và thư mục riêng. Micro, loa, cài đặt và panel file dùng chung (ở `Brain`).
+/// `Brain` đọc / ghi các thuộc tính phiên qua tab đang mở (`Brain.tab`), nên giọng nói và phím luôn điều khiển tab đó.
+@MainActor @Observable final class TerminalTab: Identifiable {
+    let id = UUID()
+    var agent: Agent
+    var workingDir: String
+    var session: PTYSession?
+    var sessionRunning = false
+    var screenText = ""
+    var styledRuns: [ANSI.Run] = []
+    /// Tab nền: CLI đang hỏi hoặc vừa xong việc. Xoá khi mở tab.
+    var attention = false
+    /// Mã phiên (duy nhất trên mọi tab): bỏ qua sự kiện muộn của phiên cũ.
+    @ObservationIgnored var gen = 0
+    @ObservationIgnored var termCursor: (line: Int, col: Int, visible: Bool)?
+    @ObservationIgnored var typed = 0
+    @ObservationIgnored var lastScreenAt = Date.distantPast
+    // Tự duyệt (xem `Brain.scheduleAutoApprove`).
+    @ObservationIgnored var approveTask: Task<Void, Never>?
+    @ObservationIgnored var lastApproveAt = Date.distantPast
+    @ObservationIgnored var approveMove: (at: Date, screen: String)?
+    // Báo khi CLI hỏi / xong việc (xem `Brain.watchScreen`).
+    @ObservationIgnored var watchTask: Task<Void, Never>?
+    @ObservationIgnored var alertedPrompt = ""
+    @ObservationIgnored var watchFinish = false
+
+    init(agent: Agent, workingDir: String) {
+        self.agent = agent
+        self.workingDir = workingDir
+    }
+
+    var dirName: String { URL(fileURLWithPath: workingDir).lastPathComponent }
+    /// Đang chạy trợ lý: "Kiro • JarvisTerminal"; chưa chạy: tên thư mục.
+    var title: String { sessionRunning ? "\(agent.title) • \(dirName)" : dirName }
+
+    func stop() {
+        approveTask?.cancel(); approveTask = nil
+        watchTask?.cancel(); watchTask = nil
+        session?.stop(); session = nil
+        sessionRunning = false
+    }
+}

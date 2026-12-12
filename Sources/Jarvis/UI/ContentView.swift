@@ -3,11 +3,9 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var brain: Brain
     @State private var showSettings = false
-    @State private var showHelp = false
     @State private var showCoffee = false
     @State private var showAgents = false
     @State private var showVolume = false
-    @State private var showFiles = false
     @State private var editingAgent: Agent?
 
     var body: some View {
@@ -15,10 +13,10 @@ struct ContentView: View {
             topBar
             HStack(spacing: 12) {
                 TerminalPanel(brain: brain)
-                if showFiles { FilePanel(brain: brain).transition(.move(edge: .trailing).combined(with: .opacity)) }
+                if brain.showFiles { FilePanel(brain: brain).transition(.move(edge: .trailing).combined(with: .opacity)) }
             }
             .frame(maxHeight: .infinity)   // ~80% chiều cao
-            .animation(.easeInOut(duration: 0.2), value: showFiles)
+            .animation(.easeInOut(duration: 0.2), value: brain.showFiles)
             controls
         }
         .padding(.horizontal, 16)
@@ -32,6 +30,7 @@ struct ContentView: View {
                 .allowsHitTesting(false)
         }
         .containerBackground(for: .window) { LiveAurora(brain: brain) }
+        .background(WindowReader { brain.mainWindow = $0 })
         .task { brain.focusTick += 1; if brain.phase == .off { brain.startListening() } }
         .sheet(isPresented: $brain.showSetup) { SetupView(brain: brain).interactiveDismissDisabled() }
         .onChange(of: brain.setupRequest) { showSettings = false }
@@ -61,9 +60,9 @@ struct ContentView: View {
             }
             .padding(.horizontal, 11).padding(.vertical, 6)
             .glassEffect(.regular, in: .capsule)
-            GlassButton(symbol: "plus.rectangle.on.rectangle", active: false) { brain.openNewWindow() }
-                .help(brain.tr("Cửa sổ JarvisTerminal mới (⌘N), đầy đủ tính năng với phiên riêng. Micro theo cửa sổ dùng gần nhất.", "New JarvisTerminal window (⌘N), fully featured with its own session. The microphone follows the window used last."))
-            GlassButton(symbol: "sidebar.right", active: showFiles) { showFiles.toggle(); brain.focusTick += 1 }
+            GlassButton(symbol: "plus.square.on.square", active: false) { brain.newTab() }
+                .help(brain.tr("Tab mới (⌘T): terminal riêng, cùng thư mục với tab đang mở", "New tab (⌘T): its own terminal, in the current tab's folder"))
+            GlassButton(symbol: "sidebar.right", active: brain.showFiles) { brain.showFiles.toggle(); brain.focusTick += 1 }
                 .help(brain.tr("Duyệt file trong thư mục hiện tại", "Browse files in the current folder"))
         }
         // Bấm đúp vào chỗ trống của header: bật / tắt toàn màn hình (nền nằm dưới nút nên không ăn mất cú bấm của nút).
@@ -106,8 +105,8 @@ struct ContentView: View {
                         .help(brain.tr("Bấm: chỉnh âm lượng", "Click: volume"))
                         .popover(isPresented: $showVolume, arrowEdge: .top) { VolumeView(brain: brain) }
                 }
-                GlassButton(symbol: "text.line.first.and.arrowtriangle.forward", active: showHelp) { showHelp.toggle() }
-                    .popover(isPresented: $showHelp, arrowEdge: .top) { VoiceHelpView(brain: brain) }
+                GlassButton(symbol: "text.line.first.and.arrowtriangle.forward", active: brain.showHelp) { brain.showHelp.toggle() }
+                    .popover(isPresented: $brain.showHelp, arrowEdge: .top) { VoiceHelpView(brain: brain) }
 
                 GlassButton(symbol: "wand.and.sparkles", active: showAgents) { showAgents.toggle() }
                     .popover(isPresented: $showAgents, arrowEdge: .top) {
@@ -397,7 +396,20 @@ struct TerminalPanel: View {
     private var fg: Color { scheme == .dark ? Color(white: 0.92) : Color(white: 0.08) }
     private let cols: CGFloat = 110
 
+    /// Khung terminal: góc trên nhỏ hơn để tab (kiểu Chrome) nằm sát mép trên và liền với nó.
+    private var shape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 22, bottomTrailingRadius: 22, topTrailingRadius: 12)
+    }
+
     var body: some View {
+        VStack(spacing: 0) {
+            TabStrip(brain: brain, fg: fg, fill: bg.opacity(brain.terminalAlpha))
+                .padding(.horizontal, 6)
+            panel
+        }
+    }
+
+    private var panel: some View {
         VStack(spacing: 0) {
             GeometryReader { geo in
                 // Co chữ để vừa đủ 110 cột, không bị xuống dòng.
@@ -474,9 +486,8 @@ struct TerminalPanel: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 9)
         }
-        .background(bg.opacity(brain.terminalAlpha), in: RoundedRectangle(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(fg.opacity(0.12)))
-        .clipShape(RoundedRectangle(cornerRadius: 22))
+        .background(bg.opacity(brain.terminalAlpha), in: shape)
+        .clipShape(shape)
     }
 }
 
@@ -1207,3 +1218,170 @@ struct VerticalSlider: NSViewRepresentable {
     }
 }
 
+
+/// Hình tab kiểu Chrome: bo góc trên, hai chân loe ra ở đáy để liền với khung terminal bên dưới.
+struct ChromeTabShape: Shape {
+    var radius: CGFloat = 9     // bo góc trên
+    var flare: CGFloat = 8      // chân loe ở đáy (nằm ngoài thân tab)
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let f = flare, rr = radius
+        p.move(to: CGPoint(x: r.minX, y: r.maxY))
+        p.addQuadCurve(to: CGPoint(x: r.minX + f, y: r.maxY - f), control: CGPoint(x: r.minX + f, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX + f, y: r.minY + rr))
+        p.addQuadCurve(to: CGPoint(x: r.minX + f + rr, y: r.minY), control: CGPoint(x: r.minX + f, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX - f - rr, y: r.minY))
+        p.addQuadCurve(to: CGPoint(x: r.maxX - f, y: r.minY + rr), control: CGPoint(x: r.maxX - f, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX - f, y: r.maxY - f))
+        p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.maxY), control: CGPoint(x: r.maxX - f, y: r.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// Thanh tab kiểu Chrome ngay trên khung terminal: tab đang mở cùng màu nền với terminal và liền với nó,
+/// các tab khác không có nền (chỉ hiện nền nhạt khi rê chuột), ngăn nhau bằng vạch mảnh. Tab chia đều chiều ngang.
+/// Chấm xanh = đang chạy, chấm cam = tab nền đang hỏi / vừa xong.
+struct TabStrip: View {
+    @Bindable var brain: Brain
+    let fg: Color
+    let fill: Color             // nền tab đang mở = nền khung terminal
+    @State private var hover: UUID?
+    // Kéo đổi chỗ tab (chỉ theo chiều ngang, kiểu Chrome): tab đang kéo, độ lệch hiện tại, phần đã "tiêu" khi đổi chỗ.
+    @State private var dragID: UUID?
+    @State private var dragOffset: CGFloat = 0
+    @State private var dragBase: CGFloat = 0
+    @State private var widths: [UUID: CGFloat] = [:]
+    @Environment(\.colorScheme) private var scheme
+    private var halo: Color { scheme == .dark ? .black.opacity(0.45) : .white.opacity(0.6) }
+
+    private let height: CGFloat = 36
+    private let flare: CGFloat = 8
+    private let swapAt: CGFloat = 0.75
+
+    var body: some View {
+        HStack(spacing: -flare) {
+            ForEach(Array(brain.tabs.enumerated()), id: \.element.id) { i, t in
+                cell(i, t).zIndex(dragID == t.id ? 2 : (i == brain.activeTab ? 1 : 0))
+            }
+            Button { brain.newTab() } label: {
+                Image(systemName: "plus").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(fg.opacity(0.7))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, flare + 4)
+            .help(brain.tr("Tab mới (⌘T)", "New tab (⌘T)"))
+            Spacer(minLength: 0)
+        }
+        .frame(height: height)
+    }
+
+    /// Kéo tab theo chiều ngang: kéo qua 75% tab bên cạnh thì tab đó mới trượt sang chỗ cũ; không kéo ra ngoài hai đầu.
+    /// Ngưỡng > 50% tạo khoảng đệm: vừa đổi chỗ xong thì phải kéo ngược lại khá xa mới đổi lại, nên không nhấp nháy qua lại.
+    private func drag(_ t: TerminalTab, _ dx: CGFloat) {
+        if dragID != t.id {
+            dragID = t.id; dragBase = 0
+            if let i = brain.tabs.firstIndex(where: { $0.id == t.id }) { brain.selectTab(i) }
+        }
+        guard var i = brain.tabs.firstIndex(where: { $0.id == t.id }) else { return }
+        var off = dx - dragBase
+        let anim = Animation.easeInOut(duration: 0.18)
+        while i + 1 < brain.tabs.count, let w = widths[brain.tabs[i + 1].id], off > (w - flare) * swapAt {
+            withAnimation(anim) { brain.moveTab(i, to: i + 1) }
+            dragBase += w - flare; off -= w - flare; i += 1
+        }
+        while i > 0, let w = widths[brain.tabs[i - 1].id], off < -(w - flare) * swapAt {
+            withAnimation(anim) { brain.moveTab(i, to: i - 1) }
+            dragBase -= w - flare; off += w - flare; i -= 1
+        }
+        if i == 0 { off = max(off, 0) }
+        if i == brain.tabs.count - 1 { off = min(off, 0) }
+        dragOffset = off
+    }
+
+    @ViewBuilder private func cell(_ i: Int, _ t: TerminalTab) -> some View {
+        let active = i == brain.activeTab
+        let hovered = hover == t.id
+        // Vạch ngăn bên phải: ẩn khi tab này hoặc tab kế bên đang mở / đang rê chuột.
+        let next = i + 1 < brain.tabs.count ? brain.tabs[i + 1] : nil
+        let showDivider = !active && !hovered && next.map { i + 1 != brain.activeTab && hover != $0.id } ?? false
+        HStack(spacing: 7) {
+            Circle()
+                .fill(t.attention ? Color.orange : (t.sessionRunning ? Color.green : fg.opacity(0.25)))
+                .frame(width: 7, height: 7)
+            Text(t.title)
+                .font(.system(size: 12, weight: active ? .semibold : .medium))
+                .foregroundStyle(fg.opacity(active ? 1 : 0.9))
+                // Tab không mở nằm trên nền aurora: đổ bóng màu nền để chữ nổi lên.
+                .shadow(color: active ? .clear : halo, radius: 2)
+                .lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            // Gợi ý phím chọn nhanh ⌘1…⌘9; rê chuột hoặc tab đang mở thì thay bằng nút đóng.
+            ZStack {
+                if i < 9, !(active || hovered) {
+                    Text("⌘\(i + 1)")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(fg.opacity(0.55))
+                        .shadow(color: halo, radius: 2)
+                }
+                Button { brain.closeTab(i) } label: {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                        .frame(width: 18, height: 18)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(fg.opacity(0.75))
+                .opacity(active || hovered ? 1 : 0)
+                .help(brain.tr("Đóng tab (⌘W)", "Close tab (⌘W)"))
+            }
+            .frame(width: 24)
+        }
+        .padding(.leading, 12).padding(.trailing, 7)
+        .padding(.horizontal, flare)
+        .frame(minWidth: 110, maxWidth: 230, maxHeight: .infinity)
+        .padding(.top, 4)
+        .background {
+            if active {
+                ChromeTabShape(flare: flare).fill(fill)
+            } else if hovered {
+                RoundedRectangle(cornerRadius: 8).fill(fg.opacity(0.1))
+                    .padding(.horizontal, flare + 2).padding(.top, 4).padding(.bottom, 4)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if showDivider {
+                Rectangle().fill(fg.opacity(0.3)).frame(width: 1, height: 16).padding(.top, 4).padding(.trailing, flare / 2)
+            }
+        }
+        .contentShape(Rectangle())
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { widths[t.id] = $0 }
+        .offset(x: dragID == t.id ? dragOffset : 0)
+        // Tab đang kéo đi theo chuột (không hiệu ứng); các tab khác trượt sang chỗ mới có hiệu ứng.
+        .transaction { if dragID == t.id { $0.animation = nil } }
+        .onTapGesture { brain.selectTab(i) }
+        .onHover { hover = $0 ? t.id : (hover == t.id ? nil : hover) }
+        .gesture(
+            // Toạ độ toàn cục: toạ độ cục bộ dời theo `.offset` của chính tab đang kéo, làm độ lệch đổi qua lại (giật).
+            DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                .onChanged { v in drag(t, v.translation.width) }
+                .onEnded { _ in
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) { dragOffset = 0 }
+                    dragID = nil; dragBase = 0
+                }
+        )
+        .help(t.workingDir)
+    }
+}
+
+/// Lấy NSWindow chứa view (để `Brain` biết đâu là cửa sổ chính).
+private struct WindowReader: NSViewRepresentable {
+    let onWindow: (NSWindow?) -> Void
+    final class V: NSView {
+        var onWindow: (NSWindow?) -> Void = { _ in }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); onWindow(window) }
+    }
+    func makeNSView(context: Context) -> V { let v = V(); v.onWindow = onWindow; return v }
+    func updateNSView(_ v: V, context: Context) { v.onWindow = onWindow }
+}

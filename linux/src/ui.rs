@@ -1,10 +1,11 @@
 //! Cửa sổ chính, cùng bố cục với ContentView.swift: hàng trên (quả cầu, trạng thái, sóng âm, phiên),
 //! khung terminal, hàng nút dưới (mic, thư mục, âm lượng, lệnh, trợ lý, ngôn ngữ, cà phê, cài đặt),
-//! huy hiệu phím giữa màn hình và nền cực quang chuyển động.
+//! huy hiệu phím giữa màn hình và nền cực quang chuyển động. Giữa hàng trên và terminal có thanh tab.
 
 use crate::dialogs;
 use crate::file_panel::FilePanel;
 use crate::speech::{self, Speech};
+use crate::tabs::{TabAction, TabBar};
 use crate::terminal::{Input, Terminal};
 use crate::visuals::{self, Tint};
 use adw::prelude::*;
@@ -15,6 +16,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+const MIN_WIDTH: i32 = 640;
 
 pub struct Ui {
     pub engine: RefCell<Engine>,
@@ -33,12 +36,13 @@ pub struct Ui {
     folder_label: gtk::Label,
     folder_btn: gtk::Button,
     volume_btn: gtk::MenuButton,
-    mic_btn: gtk::Button,
     volume_scale: gtk::Scale,
     volume_pct: gtk::Label,
     help_box: gtk::Box,
     help_title: gtk::Label,
     agents_box: gtk::Box,
+    tabs: Rc<TabBar>,
+    tabs_sig: RefCell<String>,
     vi_btn: gtk::ToggleButton,
     en_btn: gtk::ToggleButton,
     coffee_btn: gtk::MenuButton,
@@ -95,8 +99,12 @@ impl Ui {
         let engine = Engine::new();
         let tint = Rc::new(RefCell::new(Tint::new()));
 
-        let window = adw::ApplicationWindow::builder().application(app).title("JarvisTerminal").default_width(1000).default_height(800).build();
-        window.set_size_request(520, 640);
+        let window = adw::ApplicationWindow::builder().application(app).title("JarvisTerminal").default_width(1000.max(MIN_WIDTH)).default_height(800).build();
+        // Bề rộng tối thiểu để hàng nút dưới (Coffee đã co về icon) không bị cắt:
+        // 6 nút tròn 44 (vô lăng, âm lượng, lệnh, trợ lý, Coffee, cài đặt) = 264
+        // + thư mục (14+14 đệm, icon 16, cách 8, nhãn tối thiểu ≈ 8 ký tự ≈ 70) ≈ 122
+        // + VI/EN 2×44 = 88 + 8 khoảng cách × 12 = 96 + lề 2×16 = 32  → ≈ 604, làm tròn 640.
+        window.set_size_request(MIN_WIDTH, 640);
         window.add_css_class("jarvis");
 
         // ---------- Nền cực quang ----------
@@ -142,10 +150,6 @@ impl Ui {
         let files_btn = gtk::ToggleButton::builder().icon_name("jarvis-sidebar-right-symbolic").css_classes(["files-toggle"]).valign(gtk::Align::Center).focusable(false).build();
         header.pack_end(&files_btn);
         header.pack_end(&session_pill);
-        let edition = gtk::Box::builder().spacing(6).css_classes(["edition"]).valign(gtk::Align::Center).build();
-        edition.append(&gtk::Image::from_icon_name("jarvis-os-linux-symbolic"));
-        edition.append(&gtk::Label::new(Some("Linux Edition")));
-        header.pack_end(&edition);
 
         // ---------- Terminal ----------
         let ui_cell: Rc<RefCell<Option<std::rc::Weak<Ui>>>> = Rc::new(RefCell::new(None));
@@ -227,11 +231,9 @@ impl Ui {
         gtk::style_context_add_provider_for_display(&gdk::Display::default().unwrap(), &panel_css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 
         // ---------- Hàng nút dưới ----------
-        let mic_btn = icon_button("jarvis-mic-slash-symbolic", "");
-        mic_btn.set_sensitive(false);
         // Vô lăng: tự điều khiển, tắt cả mic lẫn loa. Bật thì cam, ẩn nút âm lượng.
         let manual_btn = gtk::ToggleButton::builder().icon_name("jarvis-steering-wheel-symbolic").css_classes(["glass", "manual-btn"]).valign(gtk::Align::Center).focusable(false).build();
-        let folder_label = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(22).build();
+        let folder_label = gtk::Label::builder().width_chars(8).ellipsize(gtk::pango::EllipsizeMode::Middle).max_width_chars(22).build();
         let folder_inner = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         folder_inner.append(&gtk::Image::from_icon_name("jarvis-folder-symbolic"));
         folder_inner.append(&folder_label);
@@ -269,6 +271,7 @@ impl Ui {
         let en_btn = gtk::ToggleButton::with_label("EN");
         en_btn.set_group(Some(&vi_btn));
         let lang_box = gtk::Box::builder().css_classes(["linked", "lang-seg"]).valign(gtk::Align::Center).build();
+        lang_box.set_overflow(gtk::Overflow::Hidden);
         lang_box.append(&vi_btn);
         lang_box.append(&en_btn);
 
@@ -276,7 +279,6 @@ impl Ui {
         let settings_btn = icon_button("jarvis-gear-symbolic", "");
 
         let controls = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        controls.append(&mic_btn);
         controls.append(&manual_btn);
         controls.append(&folder_btn);
         controls.append(&volume_btn);
@@ -286,6 +288,41 @@ impl Ui {
         controls.append(&lang_box);
         controls.append(&coffee_btn);
         controls.append(&settings_btn);
+
+        // Coffee tự co: đủ chỗ thì “icon + Coffee”, thiếu thì chỉ icon tròn 44 px.
+        // Mỗi lần bề rộng hàng (hoặc nút âm lượng ẩn / hiện) đổi: bật nhãn, đo bề rộng tự nhiên
+        // của cả hàng, nếu lớn hơn chỗ được cấp thì ẩn nhãn.
+        {
+            let (coffee, vol) = (coffee_btn.clone(), volume_btn.clone());
+            let last = std::cell::Cell::new((-1, false, 0usize));
+            controls.add_tick_callback(move |c, _| {
+                // Thành phần thứ 3: nhận biết nút Coffee vừa được dựng lại (đổi ngôn ngữ).
+                let key = (c.width(), vol.is_visible(), coffee.child().map_or(0, |w| w.as_ptr() as usize));
+                if key != last.get() && key.0 > 0 {
+                    last.set(key);
+                    let set = |full: bool| {
+                        coffee.set_widget_name(if full { "coffee-full" } else { "coffee-icon" });
+                        if let Some(b) = coffee.child().and_then(|b| b.downcast::<gtk::Box>().ok()) {
+                            // Icon-only: bỏ hẳn nhãn khỏi layout, bỏ khoảng cách, icon căn giữa.
+                            if let Some(l) = b.last_child() {
+                                l.set_visible(full);
+                            }
+                            b.set_spacing(if full { 6 } else { 0 });
+                            b.set_halign(gtk::Align::Center);
+                        }
+                        coffee.set_valign(gtk::Align::Center);
+                        if full { coffee.remove_css_class("circular-coffee") } else { coffee.add_css_class("circular-coffee") }
+                        if full { coffee.add_css_class("pill") } else { coffee.remove_css_class("pill") }
+                    };
+                    set(true);
+                    let (_, nat, _, _) = c.measure(gtk::Orientation::Horizontal, -1);
+                    if nat > key.0 {
+                        set(false);
+                    }
+                }
+                glib::ControlFlow::Continue
+            });
+        }
 
         let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_start(16).margin_end(16).margin_bottom(14).margin_top(4).build();
         // Panel file bên phải terminal (trượt ra / vào), bo nhỏ hơn khung terminal.
@@ -306,8 +343,30 @@ impl Ui {
         // Khung terminal chiếm hết chỗ còn lại; panel file đóng thì không chiếm chỗ.
         panel.set_hexpand(true);
         let main_row = gtk::Box::builder().vexpand(true).hexpand(true).build();
-        main_row.append(&panel);
+        // Cột trái: thanh tab rồi khung terminal, liền nhau; panel file thấp xuống bằng chiều cao thanh tab để ngang với khung terminal.
+        let left = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
+        files_rev.set_margin_top(36);
+        main_row.append(&left);
         main_row.append(&files_rev);
+        // Thanh tab kiểu Chrome nằm sát mép trên khung terminal (cùng cột, không có khoảng hở).
+        let tabs = {
+            let uc = ui_cell.clone();
+            TabBar::new(move |action| {
+                let Some(ui) = uc.borrow().as_ref().and_then(|w| w.upgrade()) else { return };
+                {
+                    let mut e = ui.engine.borrow_mut();
+                    match action {
+                        TabAction::Select(i) => e.select_tab(i),
+                        TabAction::Close(i) => e.close_tab(i),
+                        TabAction::New => e.new_tab(),
+                        TabAction::Move(from, to) => e.move_tab(from, to),
+                    }
+                }
+                ui.refresh_force();
+            })
+        };
+        left.append(&tabs.widget);
+        left.append(&panel);
         content.append(&main_row);
         content.append(&controls);
 
@@ -377,12 +436,13 @@ impl Ui {
             folder_label,
             folder_btn,
             volume_btn,
-            mic_btn: mic_btn.clone(),
             volume_scale,
             volume_pct,
             help_box,
             help_title,
             agents_box,
+            tabs,
+            tabs_sig: RefCell::new(String::new()),
             vi_btn,
             en_btn,
             coffee_btn,
@@ -402,6 +462,7 @@ impl Ui {
             manual_btn,
         });
         *ui_cell.borrow_mut() = Some(Rc::downgrade(&ui));
+        Self::attach_tab_shortcuts(&ui);
 
         // ---------- Nối dây ----------
         let click = gtk::GestureClick::new();
@@ -431,19 +492,6 @@ impl Ui {
             }
         });
 
-        for (label, id) in [("↑", "up"), ("↓", "down"), ("⏎", "enter"), ("Esc", "esc"), ("y", "yes"), ("n", "no"), ("^C", "ctrl-c")] {
-            let b = gtk::Button::with_label(label);
-            b.add_css_class("key-btn");
-            b.set_focusable(false);
-            let w = Rc::downgrade(&ui);
-            b.connect_clicked(move |_| {
-                if let Some(ui) = w.upgrade() {
-                    ui.engine.borrow_mut().press_key(id);
-                    ui.refresh();
-                }
-            });
-            ui.keys_box.append(&b);
-        }
         ui.keys_box.append(&ui.auto_btn);
 
         let w = Rc::downgrade(&ui);
@@ -568,10 +616,9 @@ impl Ui {
 
         // Tooltip theo ngôn ngữ.
         let w = Rc::downgrade(&ui);
-        let (mb, hb, ab, sb) = (mic_btn.clone(), help_btn.clone(), agents_btn.clone(), settings_btn.clone());
+        let (hb, ab, sb) = (help_btn.clone(), agents_btn.clone(), settings_btn.clone());
         ui.vi_btn.connect_notify_local(Some("active"), move |_, _| {
             if let Some(ui) = w.upgrade() {
-                mb.set_tooltip_text(Some(&ui.tr("Nhận dạng giọng nói trên Linux: đang phát triển. Hiện gõ lệnh ở ô bên trên.", "Voice input on Linux: in progress. Type commands in the box above for now.")));
                 hb.set_tooltip_text(Some(&ui.tr("Các lệnh", "Commands")));
                 ab.set_tooltip_text(Some(&ui.tr("Trợ lý AI", "AI agents")));
                 sb.set_tooltip_text(Some(&ui.tr("Cài đặt", "Settings")));
@@ -752,7 +799,14 @@ impl Ui {
         self.alpha_scale.set_value(s.settings.term_alpha as f64);
         self.alpha_scale.set_tooltip_text(Some(&self.tr("Độ trong suốt của terminal", "Terminal opacity")));
         let base = if s.dark { "0,0,0" } else { "255,255,255" };
-        let panel = format!(".term-panel, .file-panel {{ background-color: rgba({base},{:.2}); }}", s.settings.term_alpha);
+        // Chữ tab không mở nằm trên nền cực quang: đổ bóng màu nền để chữ nổi lên.
+        let halo = if s.dark { "rgba(0,0,0,0.45)" } else { "rgba(255,255,255,0.6)" };
+        let panel = format!(
+            ".term-panel, .file-panel {{ background-color: rgba({base},{:.2}); }} .tab-title, .tab-hint {{ text-shadow: 0 0 2px {halo}; }} .tab-item.active .tab-title {{ text-shadow: none; }}",
+            s.settings.term_alpha
+        );
+        let c = if s.dark { 0.0 } else { 1.0 };
+        self.tabs.set_fill([c, c, c, s.settings.term_alpha as f64]);
         if *self.panel_sig.borrow() != panel {
             self.panel_css.load_from_string(&panel);
             *self.panel_sig.borrow_mut() = panel;
@@ -784,9 +838,8 @@ impl Ui {
             "Vô lăng: tự điều khiển, tắt cả mic lẫn loa",
             "Steering wheel: drive it yourself, mutes both mic and speaker",
         )));
-        // Chế độ vô lăng đã tắt loa: ẩn nút âm lượng (và nút mic).
+        // Chế độ vô lăng đã tắt loa: ẩn nút âm lượng .
         self.volume_btn.set_visible(!s.settings.manual_mode);
-        self.mic_btn.set_visible(!s.settings.manual_mode);
         self.files.sync(&s.settings.work_dir, s.settings.lang == "vi");
         self.files_btn.set_tooltip_text(Some(&self.tr("Hiện / ẩn danh sách file của thư mục làm việc", "Show / hide the working folder's files")));
 
@@ -828,6 +881,7 @@ impl Ui {
         }
         self.badges.queue_draw();
 
+        self.rebuild_tabs(&s);
         self.rebuild_agents(&s);
         self.rebuild_help(&s);
 
@@ -835,6 +889,57 @@ impl Ui {
         if first || prev_focus != Some(s.focus_tick) {
             self.term.view.grab_focus();
         }
+    }
+
+    /// Phím tắt tab, bắt ở pha capture của cửa sổ để chạy trước terminal (Ctrl+T / Ctrl+W nếu không sẽ thành mã điều khiển gửi vào CLI):
+    /// Ctrl+T tab mới, Ctrl+W đóng tab, Ctrl+1..9 chọn tab, Ctrl+Tab / Ctrl+Shift+Tab tab sau / trước.
+    fn attach_tab_shortcuts(ui: &Rc<Ui>) {
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let w = Rc::downgrade(ui);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let mods = state & (gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK);
+            let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+            let rest = mods - gdk::ModifierType::SHIFT_MASK;
+            if rest != gdk::ModifierType::CONTROL_MASK {
+                return glib::Propagation::Proceed;
+            }
+            let Some(ui) = w.upgrade() else { return glib::Propagation::Proceed };
+            let (count, active) = {
+                let e = ui.engine.borrow();
+                let s = e.snapshot();
+                (s.tabs.len(), s.active_tab)
+            };
+            let digit = key.to_unicode().and_then(|c| c.to_digit(10)).filter(|d| (1..=9).contains(d));
+            let mut e = ui.engine.borrow_mut();
+            match key {
+                gdk::Key::Tab | gdk::Key::ISO_Left_Tab => {
+                    let back = shift || key == gdk::Key::ISO_Left_Tab;
+                    e.select_tab(if back { (active + count - 1) % count } else { (active + 1) % count });
+                }
+                _ if shift => return glib::Propagation::Proceed,
+                gdk::Key::t | gdk::Key::T => e.new_tab(),
+                gdk::Key::w | gdk::Key::W => e.close_tab(active),
+                _ => match digit {
+                    Some(d) => e.select_tab(d as usize - 1),
+                    None => return glib::Propagation::Proceed,
+                },
+            }
+            drop(e);
+            ui.refresh();
+            glib::Propagation::Stop
+        });
+        ui.window.add_controller(keys);
+    }
+
+    /// Thanh tab: chấm xanh khi đang chạy, chấm cam khi cần chú ý, tên, gợi ý Ctrl+số / nút ×; nút + ở cuối tạo tab mới.
+    fn rebuild_tabs(self: &Rc<Self>, s: &Snapshot) {
+        let sig = format!("{}|{}|{:?}", s.settings.lang, s.active_tab, s.tabs.iter().map(|t| (&t.title, t.running, t.attention)).collect::<Vec<_>>());
+        if *self.tabs_sig.borrow() == sig {
+            return;
+        }
+        *self.tabs_sig.borrow_mut() = sig;
+        self.tabs.update(&s.tabs, s.active_tab, &self.tr("Đóng tab (Ctrl+W)", "Close tab (Ctrl+W)"), &self.tr("Tab mới (Ctrl+T)", "New tab (Ctrl+T)"));
     }
 
     fn rebuild_agents(self: &Rc<Self>, s: &Snapshot) {

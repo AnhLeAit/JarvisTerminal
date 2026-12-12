@@ -30,18 +30,6 @@ window.jarvis headerbar {
   border: 1px solid alpha(currentColor, 0.12);
 }
 
-/* Nhãn phiên bản ở góc trên bên phải. */
-.edition {
-  padding: 5px 10px;
-  margin-right: 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  opacity: 0.75;
-  background: alpha(currentColor, 0.06);
-  border: 1px solid alpha(currentColor, 0.12);
-}
-
 .dot {
   min-width: 8px;
   min-height: 8px;
@@ -54,10 +42,46 @@ window.jarvis headerbar {
   background: #30d158;
 }
 
-/* Khung terminal: nền đặt động theo độ trong suốt (ui.rs). */
+.dot.attn {
+  background: #ff9f0a;
+}
+
+/* Thanh tab kiểu Chrome: nền tab vẽ bằng Cairo (tabs.rs); ở đây chỉ có chữ và nút. Bóng chữ đặt động trong ui.rs. */
+.tab-title {
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.9;
+}
+
+.tab-item.active .tab-title {
+  font-weight: 600;
+  opacity: 1;
+}
+
+.tab-hint {
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.55;
+}
+
+button.tab-close,
+button.tab-add {
+  min-height: 0;
+  min-width: 0;
+  padding: 3px;
+  margin: 0;
+  border-radius: 999px;
+}
+
+button.tab-close image {
+  -gtk-icon-size: 10px;
+}
+
+/* Khung terminal: nền đặt động theo độ trong suốt (ui.rs). Góc trên nhỏ (12) để tab nằm sát và liền với nó, không viền trên. */
 .term-panel {
-  border-radius: 22px;
+  border-radius: 12px 12px 22px 22px;
   border: 1px solid alpha(currentColor, 0.12);
+  border-top-width: 0;
 }
 
 .term-panel scrolledwindow,
@@ -141,9 +165,16 @@ menubutton.glass.pill > button {
   padding: 0 14px;
 }
 
+/* VI/EN dạng viên thuốc cao 44 px như các nút tròn bên cạnh. */
+.lang-seg {
+  border-radius: 22px;
+  border: 1px solid alpha(currentColor, 0.14);
+}
 .lang-seg button {
-  min-width: 40px;
-  min-height: 28px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 4px;
+  border-radius: 0;
   font-size: 13px;
   font-weight: 500;
 }
@@ -348,3 +379,11 @@ button.fp-back:disabled { background: transparent; opacity: 0.3; }
 .fp-badge.git-a, .fp-badge.git-u { color: #30d158; background: alpha(#30d158, 0.18); }
 .fp-badge.git-d { color: #ff453a; background: alpha(#ff453a, 0.18); }
 .fp-footer { padding: 7px 12px; font-size: 11px; opacity: 0.65; }
+
+/* Coffee thu về icon: đúng 44x44 tròn như các nút bên cạnh, không đệm thừa. */
+menubutton.glass.circular-coffee > button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 22px;
+}

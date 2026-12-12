@@ -140,6 +140,7 @@ str_fn!(jb_set_theme, set_theme);
 str_fn!(jb_set_default_agent, set_default_agent);
 str_fn!(jb_delete_agent, delete_agent);
 unit_fn!(jb_close_session, close);
+unit_fn!(jb_new_tab, new_tab);
 unit_fn!(jb_orb_tapped, orb_tapped);
 unit_fn!(jb_request_pick_folder, request_pick_folder);
 unit_fn!(jb_speech_ended, speech_ended);
@@ -164,6 +165,39 @@ pub unsafe extern "C" fn jb_save_agent(e: *mut JbEngine, id: *const c_char, titl
 #[no_mangle]
 pub unsafe extern "C" fn jb_terminal_click(e: *mut JbEngine, row: i32, col: i32) {
     eng!(e).terminal_click(row.max(0) as usize, col.max(0) as usize);
+}
+
+/// Đóng tab `index` (tính từ 0). Chỉ số sai thì bỏ qua.
+///
+/// # Safety
+/// Như `jb_tick`.
+#[no_mangle]
+pub unsafe extern "C" fn jb_close_tab(e: *mut JbEngine, index: i32) {
+    if index >= 0 {
+        eng!(e).close_tab(index as usize);
+    }
+}
+
+/// Chọn tab `index` (tính từ 0). Chỉ số sai thì bỏ qua.
+///
+/// # Safety
+/// Như `jb_tick`.
+#[no_mangle]
+pub unsafe extern "C" fn jb_select_tab(e: *mut JbEngine, index: i32) {
+    if index >= 0 {
+        eng!(e).select_tab(index as usize);
+    }
+}
+
+/// Chuyển tab `from` sang vị trí `to` (tính từ 0); tab đang chọn giữ nguyên. Chỉ số sai thì bỏ qua.
+///
+/// # Safety
+/// Như `jb_tick`.
+#[no_mangle]
+pub unsafe extern "C" fn jb_move_tab(e: *mut JbEngine, from: i32, to: i32) {
+    if from >= 0 && to >= 0 {
+        eng!(e).move_tab(from as usize, to as usize);
+    }
 }
 
 fn named_key(code: i32) -> Option<NamedKey> {

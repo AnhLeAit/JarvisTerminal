@@ -27,6 +27,13 @@ internal static class Native
     [DllImport(Dll)] public static extern void jb_save_agent(IntPtr e, [MarshalAs(U8)] string id, [MarshalAs(U8)] string title, [MarshalAs(U8)] string command, [MarshalAs(U8)] string voice);
 
     [DllImport(Dll)] public static extern void jb_close_session(IntPtr e);
+    /// <summary>Tab mới (mở ở thư mục của tab đang chọn, chưa chạy trợ lý) và chọn nó.</summary>
+    [DllImport(Dll)] public static extern void jb_new_tab(IntPtr e);
+    /// <summary>Đóng tab `index` (từ 0), dừng PTY của nó. Đóng tab cuối thì còn lại một tab trống.</summary>
+    [DllImport(Dll)] public static extern void jb_close_tab(IntPtr e, int index);
+    [DllImport(Dll)] public static extern void jb_select_tab(IntPtr e, int index);
+    /// <summary>Chuyển tab `from` sang vị trí `to` (từ 0); tab đang chọn vẫn là tab đó. Chỉ số sai thì bỏ qua.</summary>
+    [DllImport(Dll)] public static extern void jb_move_tab(IntPtr e, int from, int to);
     [DllImport(Dll)] public static extern void jb_orb_tapped(IntPtr e);
     [DllImport(Dll)] public static extern void jb_request_pick_folder(IntPtr e);
     [DllImport(Dll)] public static extern void jb_speech_ended(IntPtr e);

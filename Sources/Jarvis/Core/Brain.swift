@@ -65,9 +65,15 @@ final class Brain {
     var level: Float = 0
     var partial = ""
     var messages: [Message] = []
-    var screenText = ""
-    var styledRuns: [ANSI.Run] = []
-    var sessionRunning = false
+    // MARK: Tab
+    /// Các tab terminal (luôn có ít nhất một). Thuộc tính phiên bên dưới đọc / ghi qua tab đang mở.
+    var tabs: [TerminalTab]
+    private(set) var activeTab = 0
+    var tab: TerminalTab { tabs[min(activeTab, tabs.count - 1)] }
+    @ObservationIgnored private var genCounter = 0
+    var screenText: String { get { tab.screenText } set { tab.screenText = newValue } }
+    var styledRuns: [ANSI.Run] { get { tab.styledRuns } set { tab.styledRuns = newValue } }
+    var sessionRunning: Bool { get { tab.sessionRunning } set { tab.sessionRunning = newValue } }
     var errorText: String?
     var offlineLangs: Set<Lang> = [.en]   // ngôn ngữ đã có model nhận dạng offline
     var dictationOff = false  // Siri & Đọc chính tả của macOS đang tắt (lỗi 201)
@@ -94,7 +100,7 @@ final class Brain {
     var composing = ""         // chữ bộ gõ (Telex/VNI) đang soạn, chưa gửi vào terminal
     var focusTick = 0          // tăng để đưa focus về terminal
     private var tapCount = 0
-    private var sessionGen = 0   // bỏ qua sự kiện muộn của phiên cũ
+    private var sessionGen: Int { tab.gen }
     private var cmdArmed = false
     private var talkHolding = false
     private var holdTask: Task<Void, Never>?
@@ -106,9 +112,9 @@ final class Brain {
     private(set) var typingMode = false
     @ObservationIgnored private var typingAt = Date.distantPast
     private var awaitChoice = false            // đọc xong câu hỏi thì nghe câu trả lời ngay (không cần "Jarvis")
-    @ObservationIgnored private var termCursor: (line: Int, col: Int, visible: Bool)?   // con trỏ thật của terminal
+    private var termCursor: (line: Int, col: Int, visible: Bool)? { get { tab.termCursor } set { tab.termCursor = newValue } }   // con trỏ thật của terminal
     @ObservationIgnored private var seekTask: Task<Void, Never>?
-    private var typed = 0      // số ký tự đang gõ dở ở dòng lệnh (0 = dòng trống / đang ở menu)
+    private var typed: Int { get { tab.typed } set { tab.typed = newValue } }      // số ký tự đang gõ dở ở dòng lệnh (0 = dòng trống / đang ở menu)
 
     // MARK: Cài đặt (lưu UserDefaults)
     var lang: Lang {
@@ -123,7 +129,7 @@ final class Brain {
     @ObservationIgnored private var autoLang = false
     /// Đọc xong câu trả lời thì nghe lệnh tiếp ngay, không cần "Jarvis" (vd sau "nói gì đi").
     @ObservationIgnored private var listenAfterSpeech = false
-    var agent: Agent { didSet { defaults.set(agent.id, forKey: "agent") } }
+    var agent: Agent { get { tab.agent } set { tab.agent = newValue; defaults.set(newValue.id, forKey: "agent") } }
     var customAgents: [Agent] {
         didSet {
             defaults.set(try? JSONEncoder().encode(customAgents), forKey: "customAgents")
@@ -139,10 +145,7 @@ final class Brain {
     var bargeIn: Bool { didSet { defaults.set(bargeIn, forKey: "bargeIn") } }
     /// Tự báo (chuông + đọc) khi CLI hỏi xác nhận hoặc xong việc dài, kể cả khi không vừa gửi lệnh.
     /// Khi Kiro hỏi quyền: tự chọn "Create allow rule" rồi "Trust entire tool". Được lưu.
-    var autoApprove = false { didSet { defaults.set(autoApprove, forKey: "autoApprove"); if autoApprove { scheduleAutoApprove(delay: 0) } else { approveTask?.cancel(); approveTask = nil } } }
-    @ObservationIgnored private var approveTask: Task<Void, Never>?
-    @ObservationIgnored private var lastApproveAt = Date.distantPast
-    @ObservationIgnored private var approveMove: (at: Date, screen: String)?
+    var autoApprove = false { didSet { defaults.set(autoApprove, forKey: "autoApprove"); for t in tabs { if autoApprove { scheduleAutoApprove(t, delay: 0) } else { t.approveTask?.cancel(); t.approveTask = nil } } } }
     var alertPrompts: Bool { didSet { defaults.set(alertPrompts, forKey: "alertPrompts") } }
     /// Hiện hiệu ứng phím vừa nhấn (↑ ↓ ⏎ ⌘ ⌃ ...) giữa cửa sổ. Các gợi ý dạng chữ dài vẫn hiện. Được lưu.
     var showKeyFlash: Bool { didSet { defaults.set(showKeyFlash, forKey: "showKeyFlash") } }
@@ -150,13 +153,13 @@ final class Brain {
     var localVoice: String { didSet { defaults.set(localVoice, forKey: "localVoice"); VoiceServer.voice = localVoice } }
     var voicePitch: Double { didSet { defaults.set(voicePitch, forKey: "voicePitch"); speaker.pitch = Float(voicePitch) } }
     var rate: Double { didSet { defaults.set(rate, forKey: "rate"); speaker.rate = Float(rate) } }
-    var workingDir: String { didSet { defaults.set(workingDir, forKey: "cwd") } }
+    var workingDir: String { get { tab.workingDir } set { tab.workingDir = newValue; defaults.set(newValue, forKey: "cwd") } }
 
     private let defaults = UserDefaults.standard
     private let listener = SpeechListener()
     private let speaker = Speaker()
     private let voiceServer = VoiceServer()
-    private var session: PTYSession?
+    private var session: PTYSession? { get { tab.session } set { tab.session = newValue } }
     private var pendingSpeech: [String] = []
     private var lastAgentText = ""
     private var ackIndex = 0
@@ -181,14 +184,15 @@ final class Brain {
     private var replyDeadline = Date.distantPast
     private var lastReplyAll: [String] = []      // toàn bộ câu trả lời gần nhất ("đọc hết")
     // Tự báo khi CLI hỏi xác nhận / xong việc dài (xem `watchScreen`).
-    private var watchTask: Task<Void, Never>?
-    private var alertedPrompt = ""               // câu hỏi đã báo: không báo lại cùng một câu
-    private var watchFinish = false              // đã đọc lúc CLI còn bận (hết hạn chờ): báo khi CLI xong
+    // `alertedPrompt`: câu hỏi đã báo, không báo lại cùng một câu. `watchFinish`: đã đọc lúc CLI còn bận, báo khi CLI xong.
+    private var watchTask: Task<Void, Never>? { get { tab.watchTask } set { tab.watchTask = newValue } }
+    private var alertedPrompt: String { get { tab.alertedPrompt } set { tab.alertedPrompt = newValue } }
+    private var watchFinish: Bool { get { tab.watchFinish } set { tab.watchFinish = newValue } }
     private var decay: Timer?
     /// Việc chờ người dùng nói "có / không" (xem `askConfirm`).
     @ObservationIgnored private var pendingConfirm: (() -> Void)?
     @ObservationIgnored private var lastCtrlC = Date.distantPast
-    @ObservationIgnored private var lastScreenAt = Date.distantPast
+    private var lastScreenAt: Date { get { tab.lastScreenAt } set { tab.lastScreenAt = newValue } }
     /// Câu lệnh chờ gửi sau khi mở trợ lý (nói lệnh lúc chưa có phiên).
     @ObservationIgnored private var queuedSend: Task<Void, Never>?
 
@@ -234,9 +238,9 @@ final class Brain {
         let custom = (defaults.data(forKey: "customAgents").flatMap { try? JSONDecoder().decode([Agent].self, from: $0) }) ?? []
         customAgents = custom
         let savedID = defaults.string(forKey: "agent") ?? "kiro"
-        agent = ([Agent.kiro, .claude] + custom).first { $0.id == savedID } ?? .kiro
+        tabs = [TerminalTab(agent: ([Agent.kiro, .claude] + custom).first { $0.id == savedID } ?? .kiro,
+                            workingDir: defaults.string(forKey: "cwd") ?? NSHomeDirectory())]
         rate = defaults.object(forKey: "rate") as? Double ?? 0.5
-        workingDir = defaults.string(forKey: "cwd") ?? NSHomeDirectory()
         let wasManual = defaults.bool(forKey: "manualMode")
         manualMode = wasManual
         autoApprove = defaults.bool(forKey: "autoApprove")
@@ -274,15 +278,6 @@ final class Brain {
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshOfflineLangs() }
         }
-        // Nhiều cửa sổ JarvisTerminal (mỗi cửa sổ một tiến trình, xem `openNewWindow`): chỉ cửa sổ dùng gần nhất giữ micro,
-        // để một câu "Jarvis, …" không bị mọi cửa sổ cùng làm.
-        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.claimVoice() }
-        }
-        DistributedNotificationCenter.default().addObserver(forName: Self.voiceOwnerNote, object: nil, queue: .main) { [weak self] n in
-            let pid = n.object as? String
-            MainActor.assumeIsolated { if pid != Self.pidString { self?.yieldVoice() } }
-        }
         voiceStatus = voiceServer.status
         WakeWord.learned = personalPhrases["wake"] ?? []      // tên gọi đã dạy
         // Hai máy chủ cục bộ (PhoWhisper, giọng đọc VieNeu) có thể tắt ngoài ý muốn: kiểm tra mỗi 5 giây, tắt thì chạy lại.
@@ -316,7 +311,12 @@ final class Brain {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 // ⌘ + phím khác (⌘C, ⌘V, ⌘Tab…): không phải chạm ⌘ riêng.
-                if e.type == .keyDown, e.modifierFlags.contains(.command) { self.commandChord() }
+                if e.type == .keyDown, e.modifierFlags.contains(.command) {
+                    self.commandChord()
+                    // Mọi tổ hợp ⌘ (⌘C, ⌘T, ⌘←…) đều hiện hiệu ứng phím; giữ phím thì chỉ hiện một lần.
+                    if !e.isARepeat, e.window?.canBecomeMain == true { self.flash(Self.chordLabel(e)) }
+                }
+                if e.type == .keyDown, e.window != nil, e.window === self.mainWindow, self.tabShortcut(e) { swallow = true; return }
                 // Đang nghe lệnh: Enter = gửi lệnh ngay, không chờ im lặng (không gửi Enter vào terminal).
                 if e.type == .keyDown, e.keyCode == 36 || e.keyCode == 76, self.phase == .capturing,
                    e.window?.canBecomeMain == true, e.modifierFlags.intersection([.command, .control, .option]).isEmpty {
@@ -675,13 +675,15 @@ final class Brain {
     func launch(_ a: Agent, announce: String? = nil) {
         session?.stop()
         resetTerminalState()
-        sessionGen += 1
-        let gen = sessionGen
+        let t = tab
+        genCounter += 1
+        t.gen = genCounter
+        let gen = t.gen
         agent = a
         messages.append(Message(role: .system, text: tr("Mở terminal và chạy \(a.command)…", "Opening terminal and running \(a.command)…")))
         let trusted = isWorkingDirTrusted
         if trusted && a.id == "claude" { setClaudeTrust(canon(workingDir), trusted: true) }
-        let s = PTYSession(command: "\"$SHELL\" -i", cwd: workingDir) { [weak self] ev in self?.onPTY(ev, gen: gen) }
+        let s = PTYSession(command: "\"$SHELL\" -i", cwd: workingDir) { [weak self, weak t] ev in if let t { self?.onPTY(ev, tab: t, gen: gen) } }
         session = s
         sessionRunning = s != nil
         guard let s else { errorText = tr("Không mở được terminal", "Could not start terminal"); return }
@@ -704,9 +706,9 @@ final class Brain {
     func deleteAgent(_ a: Agent) { customAgents.removeAll { $0.id == a.id } }
 
     func closeSession() {
-        session?.stop(); session = nil
-        sessionGen += 1
-        sessionRunning = false
+        tab.stop()
+        genCounter += 1
+        tab.gen = genCounter
         resetTerminalState()
     }
 
@@ -728,14 +730,15 @@ final class Brain {
         watchFinish = false
     }
 
-    private func onPTY(_ ev: PTYSession.Event, gen: Int) {
-        guard gen == sessionGen else { return }
+    private func onPTY(_ ev: PTYSession.Event, tab t: TerminalTab, gen: Int) {
+        guard gen == t.gen else { return }
+        guard t === tab else { onBackgroundPTY(ev, tab: t); return }
         switch ev {
         case .screen(let s):
             screenText = s
             lastScreenAt = Date()
             armWorkingTimeout()
-            scheduleAutoApprove()
+            scheduleAutoApprove(t)
             watchScreen()
         case .styled(let t):
             styledRuns = ANSI.parse(t)
@@ -771,6 +774,13 @@ final class Brain {
             return "❯>›▸▶".contains(c)
         }
         let tail = Array(screen.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.suffix(16))
+        // Subagent chờ duyệt ("N tool approval pending"): chọn "(a) Approve all pending" (không chọn "(f)" tự duyệt về sau).
+        if let h = tail.lastIndex(where: { $0.lowercased().contains("approval pending") }) {
+            let opts = Array(tail[(h + 1)..<min(tail.count, h + 6)])
+            guard let a = opts.firstIndex(where: { $0.contains("(a)") && $0.contains("Approve all pending") }),
+                  let sel = opts.firstIndex(where: selected) else { return nil }
+            return a == sel ? .enter : .move(a - sel)
+        }
         if let t = tail.firstIndex(where: { label($0).hasPrefix("Trust entire tool") }) {
             let range = max(0, t - 4)..<min(tail.count, t + 5)
             guard let sel = range.filter({ selected(tail[$0]) }).min(by: { abs($0 - t) < abs($1 - t) }) else { return nil }
@@ -789,33 +799,154 @@ final class Brain {
 
     /// Màn hình đổi thì hẹn xét lại sau 0,4s (không dời mốc khi màn hình đổi liên tục, ví dụ spinner).
     /// Enter tối đa một lần mỗi 0,8s; sau khi gửi ↑/↓ thì chờ màn hình vẽ lại (tối đa 1,5s) rồi mới xét tiếp.
-    private func scheduleAutoApprove(delay: Int = 400) {
-        guard autoApprove, sessionRunning else { approveTask?.cancel(); approveTask = nil; return }
-        if delay > 0, approveTask != nil { return }
-        approveTask?.cancel()
-        approveTask = Task { @MainActor [weak self] in
+    private func scheduleAutoApprove(_ t: TerminalTab? = nil, delay: Int = 400) {
+        let t = t ?? tab
+        guard autoApprove, t.sessionRunning else { t.approveTask?.cancel(); t.approveTask = nil; return }
+        if delay > 0, t.approveTask != nil { return }
+        t.approveTask?.cancel()
+        t.approveTask = Task { @MainActor [weak self, weak t] in
             if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
-            guard !Task.isCancelled, let self else { return }
-            self.approveTask = nil
-            guard self.autoApprove, self.sessionRunning, let step = Self.approvalStep(self.screenText) else { return }
-            if let m = self.approveMove, m.screen == self.screenText, Date().timeIntervalSince(m.at) < 1.5 {
-                self.scheduleAutoApprove(delay: 300); return
+            guard !Task.isCancelled, let self, let t else { return }
+            t.approveTask = nil
+            guard self.autoApprove, t.sessionRunning, let step = Self.approvalStep(t.screenText) else { return }
+            if let m = t.approveMove, m.screen == t.screenText, Date().timeIntervalSince(m.at) < 1.5 {
+                self.scheduleAutoApprove(t, delay: 300); return
             }
+            let shown = t === self.tab      // tab nền: vẫn duyệt, nhưng không hiện hiệu ứng phím
             switch step {
             case .enter:
-                let since = Date().timeIntervalSince(self.lastApproveAt)
-                guard since > 0.8 else { self.scheduleAutoApprove(delay: Int((0.85 - since) * 1000)); return }
-                self.lastApproveAt = Date()
-                self.approveMove = nil
-                self.session?.sendKey([13])
-                self.flash("⏎")
+                let since = Date().timeIntervalSince(t.lastApproveAt)
+                guard since > 0.8 else { self.scheduleAutoApprove(t, delay: Int((0.85 - since) * 1000)); return }
+                t.lastApproveAt = Date()
+                t.approveMove = nil
+                t.session?.sendKey([13])
+                if shown { self.flash("⏎") }
             case .move(let d):
-                for _ in 0..<abs(d) { self.session?.sendKey(d > 0 ? [27, 91, 66] : [27, 91, 65]) }
-                self.flash(d > 0 ? "↓" : "↑")
-                self.approveMove = (Date(), self.screenText)
-                self.scheduleAutoApprove()
+                for _ in 0..<abs(d) { t.session?.sendKey(d > 0 ? [27, 91, 66] : [27, 91, 65]) }
+                if shown { self.flash(d > 0 ? "↓" : "↑") }
+                t.approveMove = (Date(), t.screenText)
+                self.scheduleAutoApprove(t)
             }
         }
+    }
+
+    // MARK: Tab
+    /// Sự kiện của phiên ở tab nền: cập nhật tab đó, tự duyệt, và báo khi CLI hỏi / xong việc.
+    private func onBackgroundPTY(_ ev: PTYSession.Event, tab t: TerminalTab) {
+        switch ev {
+        case .screen(let s):
+            t.screenText = s
+            t.lastScreenAt = Date()
+            scheduleAutoApprove(t)
+            watchBackground(t)
+        case .styled(let x): t.styledRuns = ANSI.parse(x)
+        case .cursor(let line, let col, let visible): t.termCursor = (line, col, visible)
+        case .speak: break
+        case .exit: t.stop(); t.attention = true
+        }
+    }
+
+    private func watchBackground(_ t: TerminalTab) {
+        guard alertPrompts else { return }
+        t.watchTask?.cancel()
+        t.watchTask = Task { @MainActor [weak self, weak t] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled, let self, let t, t !== self.tab, t.sessionRunning else { return }
+            let vi = self.lang == .vi
+            let q = Core.cliQuestion(t.screenText, vi: vi)
+            if q == nil { t.alertedPrompt = "" }
+            let n = (self.tabs.firstIndex { $0 === t } ?? 0) + 1
+            var line: String?
+            if let q, fold(q) != fold(t.alertedPrompt) {
+                t.alertedPrompt = q
+                t.watchFinish = false
+                line = self.tr("Tab \(n): \(t.agent.title) đang hỏi:", "Tab \(n): \(t.agent.title) is asking:") + "\n" + q
+            } else if t.watchFinish, q == nil, !Core.cliBusy(t.screenText) {
+                t.watchFinish = false
+                line = self.tr("Tab \(n): \(t.agent.title) đã xong.", "Tab \(n): \(t.agent.title) is done.")
+            }
+            guard let line else { return }
+            // Đang tự duyệt hộp hỏi quyền này thì không báo.
+            if self.autoApprove, Self.approvalStep(t.screenText) != nil { return }
+            t.attention = true
+            guard !self.muted, self.phase == .listening || self.phase == .working else { return }
+            NSSound(named: "Ping")?.play()
+            self.say(line)
+        }
+    }
+
+    /// Panel file bên phải và bảng phím tắt (bật từ nút hoặc từ thanh menu).
+    var showFiles = false
+    var showHelp = false
+
+    /// Phóng / thu chữ terminal (pinch, ⌘+ / ⌘-).
+    func zoom(by k: Double) { terminalZoom = min(4, max(0.5, terminalZoom * k)) }
+
+    /// Cửa sổ chính (gắn từ ContentView): phím tắt tab chỉ dùng ở đây, không ở cửa sổ Cài đặt / Giới thiệu.
+    @ObservationIgnored weak var mainWindow: NSWindow?
+
+    /// ⌘W đóng tab, ⌘1…⌘9 chọn tab (⌘9 = tab cuối như trình duyệt), ⌃Tab / ⌃⇧Tab tab sau / trước.
+    /// ⌘T / ⌘N đi qua menu app (JarvisApp).
+    private func tabShortcut(_ e: NSEvent) -> Bool {
+        let f = e.modifierFlags.intersection([.command, .control, .option, .shift])
+        if f == .command, let c = e.charactersIgnoringModifiers {
+            if c == "w" { closeTab(); return true }
+            if let n = Int(c), (1...9).contains(n) { selectTab(n == 9 ? tabs.count - 1 : n - 1); return true }
+        }
+        if e.keyCode == 48, f == .control { nextTab(1); return true }
+        if e.keyCode == 48, f == [.control, .shift] { nextTab(-1); return true }
+        return false
+    }
+
+    /// Mở tab mới ở thư mục của tab đang mở, chưa chạy trợ lý nào.
+    func newTab() {
+        tabs.append(TerminalTab(agent: agent, workingDir: workingDir))
+        selectTab(tabs.count - 1)
+    }
+
+    func selectTab(_ i: Int) {
+        guard tabs.indices.contains(i) else { return }
+        if i != activeTab {
+            let old = tab
+            // Rời tab đang bận: báo khi nó xong việc.
+            old.watchFinish = old.sessionRunning && Core.cliBusy(old.screenText)
+            old.alertedPrompt = Core.cliQuestion(old.screenText, vi: lang == .vi) ?? ""
+            speaker.stop()
+            pendingSpeech.removeAll()
+            cancelReply()
+            queuedSend?.cancel()
+            activeTab = i
+            defaults.set(tab.workingDir, forKey: "cwd")
+        }
+        tab.attention = false
+        tab.alertedPrompt = cliQuestion ?? ""
+        focusTick += 1
+    }
+
+    /// Đóng tab (dừng phiên của nó). Đóng tab cuối thì còn lại một tab trống.
+    func closeTab(_ i: Int? = nil) {
+        let i = i ?? activeTab
+        guard tabs.indices.contains(i) else { return }
+        if tabs.count == 1 { closeSession(); return }
+        let wasActive = i == activeTab
+        if wasActive { speaker.stop(); pendingSpeech.removeAll(); cancelReply(); queuedSend?.cancel() }
+        tabs[i].stop()
+        tabs.remove(at: i)
+        if i < activeTab || activeTab >= tabs.count { activeTab = max(0, activeTab - 1) }
+        if wasActive { selectTab(activeTab); defaults.set(tab.workingDir, forKey: "cwd") }
+        focusTick += 1
+    }
+
+    /// Kéo đổi thứ tự tab: tab đang mở vẫn là tab đó.
+    func moveTab(_ from: Int, to: Int) {
+        guard tabs.indices.contains(from), tabs.indices.contains(to), from != to else { return }
+        let current = tab.id
+        tabs.insert(tabs.remove(at: from), at: to)
+        activeTab = tabs.firstIndex { $0.id == current } ?? 0
+    }
+
+    func nextTab(_ step: Int) {
+        selectTab(((activeTab + step) % tabs.count + tabs.count) % tabs.count)
     }
 
     private func armWorkingTimeout() {
@@ -1114,6 +1245,20 @@ final class Brain {
     }
 
     /// Chỉ các phím cơ bản mới có hiệu ứng: ↑ ↓ ⏎ ⌫ esc (⌘ và ⌃ xử lý riêng ở flagsChanged / Ctrl+chữ).
+    /// Nhãn tổ hợp phím kiểu macOS: ⌃⌥⇧⌘ + phím (vd "⇧⌘T", "⌘←").
+    static func chordLabel(_ e: NSEvent) -> String {
+        let f = e.modifierFlags
+        var s = ""
+        if f.contains(.control) { s += "⌃" }
+        if f.contains(.option) { s += "⌥" }
+        if f.contains(.shift) { s += "⇧" }
+        if f.contains(.command) { s += "⌘" }
+        let named: [UInt16: String] = [123: "←", 124: "→", 125: "↓", 126: "↑", 36: "⏎", 76: "⏎", 51: "⌫", 117: "⌦",
+                                       48: "⇥", 53: "esc", 49: "Space", 115: "↖", 119: "↘", 116: "⇞", 121: "⇟"]
+        if let n = named[e.keyCode] { return s + n }
+        return s + (e.charactersIgnoringModifiers ?? "").uppercased()
+    }
+
     static func keyLabel(_ b: [UInt8]) -> String? {
         switch b {
         case [13]: return "⏎"
@@ -1146,7 +1291,6 @@ final class Brain {
             if e.keyCode == 123 || e.keyCode == 124 {
                 let start = e.keyCode == 123
                 session.sendKey([start ? 1 : 5])
-                if !e.isARepeat { flash(start ? "⌘←" : "⌘→") }
                 if start { typed = 0 }
                 return
             }
@@ -2071,41 +2215,10 @@ final class Brain {
     func cancelVoiceInstall() { voiceServer.cancelInstall() }
 
     /// Dọn sạch khi thoát: dừng mic, giọng đọc, terminal (cả nhóm tiến trình con) và server giọng nói.
-    // MARK: Nhiều cửa sổ
-    private static let voiceOwnerNote = Notification.Name("dev.local.jarvis.voiceOwner")
-    private static let pidString = String(ProcessInfo.processInfo.processIdentifier)
-    /// Đã tạm tắt micro vì cửa sổ JarvisTerminal khác đang được dùng: quay lại cửa sổ này thì bật lại.
-    @ObservationIgnored private var voiceYielded = false
-
-    /// ⌘N: mở thêm một cửa sổ JarvisTerminal đầy đủ tính năng (một tiến trình app mới, phiên terminal riêng).
-    func openNewWindow() {
-        let cfg = NSWorkspace.OpenConfiguration()
-        cfg.createsNewApplicationInstance = true
-        cfg.arguments = ["--secondary"]
-        cfg.activates = true
-        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: cfg) { _, err in
-            if let err { DispatchQueue.main.async { NSSound.beep(); NSLog("open new window: \(err)") } }
-        }
-    }
-
-    private func claimVoice() {
-        DistributedNotificationCenter.default().postNotificationName(Self.voiceOwnerNote, object: Self.pidString, userInfo: nil, deliverImmediately: true)
-        if voiceYielded {
-            voiceYielded = false
-            if !manualMode, !listeningEnabled { startListening() }
-        }
-    }
-
-    private func yieldVoice() {
-        guard !manualMode, listeningEnabled else { return }
-        voiceYielded = true
-        toggleListening()
-    }
-
     func shutdown() {
         listener.stop()
         speaker.stop()
-        session?.stop(); session = nil
+        for t in tabs { t.stop() }
         voiceServer.stop()
         voiceServer.cancelInstall()
         sttServer.stop()

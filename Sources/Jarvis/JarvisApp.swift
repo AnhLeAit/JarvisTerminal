@@ -12,8 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             Brain.shared.applyTheme()
             // Biểu tượng trên thanh menu: thấy ở mọi Desktop, xem trạng thái và đổi cài đặt nhanh.
-            // Cửa sổ mở thêm bằng ⌘N (tiến trình phụ) không tạo thêm biểu tượng trên thanh menu.
-            if !AppInfo.isSecondary { statusBar = StatusBarController(brain: Brain.shared) }
+            statusBar = StatusBarController(brain: Brain.shared)
         }
         // Luôn đặt cửa sổ chính ở giữa màn hình khi mở app (SwiftUI dựng cửa sổ hơi trễ nên thử vài lần).
         for t in [0.05, 0.3, 0.8] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { Self.centerMainWindow() } }
@@ -33,11 +32,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let win = NSApp.windows.first(where: { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized }),
               !win.styleMask.contains(.fullScreen) else { return }
         win.center()
-        // Cửa sổ mở thêm: xếp lệch theo số cửa sổ JarvisTerminal đang chạy để không chồng khít lên nhau.
-        if AppInfo.isSecondary, let id = Bundle.main.bundleIdentifier {
-            let n = CGFloat(max(0, NSRunningApplication.runningApplications(withBundleIdentifier: id).count - 1) % 8) * 28
-            win.setFrameOrigin(NSPoint(x: win.frame.minX + n, y: win.frame.minY - n))
-        }
     }
 
     private func scheduleTrim() {
@@ -59,7 +53,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                           #selector(NSText.selectAll(_:)), Selector(("undo:")), Selector(("redo:"))]
         func isEdit(_ m: NSMenu?) -> Bool { m?.items.contains { $0.action == #selector(NSText.paste(_:)) } ?? false }
 
-        for item in Array(main.items.dropFirst()) where !isEdit(item.submenu) { main.removeItem(item) }
+        for item in Array(main.items.dropFirst()) where !isEdit(item.submenu) && !MainActor.assumeIsolated({ AppMenus.shared.owns(item) }) {
+            main.removeItem(item)
+        }
+        MainActor.assumeIsolated { AppMenus.shared.install(into: main) }
 
         if let app = main.items.first?.submenu {
             for i in Array(app.items) {
@@ -95,12 +92,11 @@ enum AppInfo {
 
     static func aboutTitle(_ lang: Lang) -> String { lang == .vi ? "Giới thiệu JarvisTerminal" : "About JarvisTerminal" }
     static func settingsTitle(_ lang: Lang) -> String { lang == .vi ? "Cài đặt…" : "Settings…" }
-    /// Tiến trình mở bằng ⌘N (`Brain.openNewWindow`).
-    static let isSecondary = CommandLine.arguments.contains("--secondary")
-    static func newWindowTitle(_ lang: Lang) -> String { lang == .vi ? "Cửa sổ mới" : "New Window" }
+    static func newWindowTitle(_ lang: Lang) -> String { lang == .vi ? "Tab mới" : "New Tab" }
 
     /// Đổi tiêu đề mục About trực tiếp trên NSMenu (không qua SwiftUI để tránh dựng lại menu).
     @MainActor static func localizeMenu() {
+        AppMenus.shared.localize()
         let lang = Brain.shared.lang
         for (titleFor, want) in [(aboutTitle, aboutTitle(lang)), (settingsTitle, settingsTitle(lang)), (newWindowTitle, newWindowTitle(lang))] {
             let titles = Set(Lang.allCases.map(titleFor))
@@ -236,8 +232,8 @@ struct JarvisApp: App {
             CommandGroup(replacing: .appSettings) {
                 Button(AppInfo.settingsTitle(.en)) { Brain.shared.openSettings() }
                     .keyboardShortcut(",")
-                // ⌘N nằm ở menu app (menu File bị trimMenus() bỏ đi): mở thêm cửa sổ JarvisTerminal.
-                Button(AppInfo.newWindowTitle(.en)) { Brain.shared.openNewWindow() }
+                // ⌘N: tab mới (⌘T và các menu Tab / Xem / Phiên / Giọng nói ở `AppMenus`).
+                Button(AppInfo.newWindowTitle(.en)) { Brain.shared.newTab() }
                     .keyboardShortcut("n")
             }
         }

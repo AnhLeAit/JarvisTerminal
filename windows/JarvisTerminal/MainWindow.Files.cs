@@ -60,9 +60,10 @@ public sealed partial class MainWindow
             }
         }
 
-        // Vô lăng: bật thì nền cam, icon trắng, ẩn mic và âm lượng.
+        // Vô lăng: bật thì nền cam, icon trắng, ẩn âm lượng.
         bool manual = s.Settings.ManualMode;
-        MicButton.Visibility = VolumeButton.Visibility = manual ? Visibility.Collapsed : Visibility.Visible;
+        VolumeButton.Visibility = manual ? Visibility.Collapsed : Visibility.Visible;
+        if (manual != _lastManual) { _lastManual = manual; UpdateCoffeeLayout(); } // nút âm lượng ẩn / hiện đổi chỗ trống của hàng
         if (manual)
         {
             SteeringButton.Background = new SolidColorBrush(Visuals.Hex(0xff9f0a));
@@ -95,6 +96,8 @@ public sealed partial class MainWindow
     }
 
     // ---------- Nút Vô lăng ----------
+    bool _lastManual;
+
     void SteeringButton_Click(object sender, RoutedEventArgs e)
     {
         Native.jb_set_manual_mode(E, Snap.Settings.ManualMode ? 0 : 1);

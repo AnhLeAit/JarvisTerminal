@@ -87,6 +87,15 @@ public sealed class DirListing
     public string Summary { get; set; } = "";
 }
 
+/// <summary>Một tab trên thanh tab (TabView trong engine.rs).</summary>
+public sealed class TabView
+{
+    public string Title { get; set; } = "";
+    public string DirLabel { get; set; } = "";
+    public bool Running { get; set; }
+    public bool Attention { get; set; }
+}
+
 public sealed class Snapshot
 {
     public string Phase { get; set; } = "ready";
@@ -104,6 +113,8 @@ public sealed class Snapshot
     public string WorkDirLabel { get; set; } = "";
     public List<CmdView> Commands { get; set; } = new();
     public int FocusTick { get; set; }
+    public List<TabView> Tabs { get; set; } = new();
+    public int ActiveTab { get; set; }
 }
 
 /// <summary>Việc app làm hộ backend (HostAction trong engine.rs).</summary>

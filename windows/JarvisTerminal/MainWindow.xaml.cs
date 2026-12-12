@@ -38,7 +38,15 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(DragArea);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
-        AppWindow.Resize(new SizeInt32(1000, 800));
+        // Bề rộng tối thiểu (DIP) để hàng nút dưới, Coffee đã co về icon, không bị cắt:
+        // 5 nút tròn 44 (vô lăng, âm lượng, lệnh, trợ lý, Coffee) + cài đặt 44 = 6×44 = 264
+        // + thư mục (đệm 14+14, icon 19, cách 8, nhãn tối đa 170) = 225
+        // + VI/EN 2×46 = 92 + 8 khoảng cách × 12 = 96 + lề Root 2×16 = 32  → 709;
+        // cộng ~16 viền cửa sổ, làm tròn 740.
+        const int MinWidthDip = 740;
+        double scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
+        if (AppWindow.Presenter is OverlappedPresenter op) op.PreferredMinimumWidth = (int)Math.Ceiling(MinWidthDip * scale);
+        AppWindow.Resize(new SizeInt32((int)Math.Ceiling(Math.Max(1000, MinWidthDip) * scale), (int)(800 * scale)));
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
 
         Aurora.Draw += (s, e) => { _tint.Step(); Visuals.DrawAurora(e.DrawingSession, (float)s.ActualWidth, (float)s.ActualHeight, Snap.Dark, _tint); };
@@ -76,14 +84,9 @@ public sealed partial class MainWindow : Window
         Term.OnPaste = t => { Native.jb_paste(E, t); Refresh(); };
         Term.OnClick = (r, c) => { Native.jb_terminal_click(E, r, c); Refresh(); };
 
-        foreach (var (label, id) in new[] { ("↑", "up"), ("↓", "down"), ("⏎", "enter"), ("Esc", "esc"), ("y", "yes"), ("n", "no"), ("^C", "ctrl-c") })
-        {
-            var b = new Button { Content = label, Style = (Style)Application.Current.Resources["KeyButton"] };
-            b.Click += (_, _) => { Native.jb_press_key(E, id); Refresh(); };
-            KeysPanel.Children.Add(b);
-        }
-
         InitExtras();
+        // Phím tắt tab bắt ở gốc (pha tunneling) để chạy trước terminal: Ctrl+T / Ctrl+W nếu không sẽ thành mã điều khiển gửi vào CLI.
+        Root.PreviewKeyDown += Root_PreviewKeyDown;
 
         Speech.Ended += () => DispatcherQueue.TryEnqueue(() => { Native.jb_speech_ended(E); Refresh(); });
 
@@ -202,7 +205,9 @@ public sealed partial class MainWindow : Window
         AlphaSlider.Value = s.Settings.TermAlpha;
         ToolTipService.SetToolTip(AlphaSlider, Tr("Độ trong suốt của terminal", "Terminal opacity"));
         var bg = s.Dark ? Colors.Black : Colors.White;
-        Panel.Background = new SolidColorBrush(Windows.UI.Color.FromArgb((byte)(s.Settings.TermAlpha * 255), bg.R, bg.G, bg.B));
+        // Cùng một brush với tab đang mở (xem UpdateTabs) nên tab luôn cùng màu nền với khung terminal.
+        _panelBrush.Color = Windows.UI.Color.FromArgb((byte)(s.Settings.TermAlpha * 255), bg.R, bg.G, bg.B);
+        Panel.Background = _panelBrush;
 
         FolderText.Text = s.WorkDirLabel;
         ToolTipService.SetToolTip(FolderButton, $"{s.Settings.WorkDir}\n{Tr("Chọn thư mục làm việc", "Choose working folder")}");
@@ -217,7 +222,6 @@ public sealed partial class MainWindow : Window
 
         ViButton.IsChecked = s.Settings.Lang == "vi";
         EnButton.IsChecked = s.Settings.Lang == "en";
-        ToolTipService.SetToolTip(MicButton, Tr("Nhận dạng giọng nói trên Windows: đang phát triển. Hiện gõ lệnh ở ô bên trên.", "Voice input on Windows: in progress. Type commands in the box above for now."));
         ToolTipService.SetToolTip(HelpButton, Tr("Các lệnh", "Commands"));
         ToolTipService.SetToolTip(AgentsButton, Tr("Trợ lý AI", "AI agents"));
         ToolTipService.SetToolTip(SettingsButton, Tr("Cài đặt", "Settings"));
@@ -247,6 +251,7 @@ public sealed partial class MainWindow : Window
         Badges.Invalidate();
 
         RebuildHelp(s);
+        UpdateTabs(s);
         UpdateExtras(s);
         SettingsWindow.RefreshIfOpen();
         _updating = false;
@@ -326,6 +331,30 @@ public sealed partial class MainWindow : Window
     }
 
     void SettingsButton_Click(object sender, RoutedEventArgs e) => _ = Dialogs.ShowSettings(this);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    // Coffee tự co: đủ chỗ thì “icon + Coffee”, thiếu thì chỉ icon tròn 44×44 (bỏ nhãn khỏi layout, không đệm, không cách).
+    void BottomRow_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateCoffeeLayout();
+
+    void UpdateCoffeeLayout()
+    {
+        if (BottomRow.ActualWidth <= 0) return;
+        SetCoffeeFull(true);
+        BottomRow.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        if (BottomRow.DesiredSize.Width > BottomRow.ActualWidth) SetCoffeeFull(false);
+    }
+
+    void SetCoffeeFull(bool full)
+    {
+        CoffeeLabel.Visibility = full ? Visibility.Visible : Visibility.Collapsed;
+        CoffeeContent.Spacing = full ? 6 : 0;
+        if (full) { CoffeeButton.ClearValue(FrameworkElement.WidthProperty); CoffeeButton.Padding = new Thickness(14, 0, 14, 0); }
+        else { CoffeeButton.Width = 44; CoffeeButton.Padding = new Thickness(0); }
+        CoffeeButton.HorizontalContentAlignment = HorizontalAlignment.Center;
+        CoffeeButton.VerticalAlignment = VerticalAlignment.Center;
+    }
 
     void CoffeeButton_Click(object sender, RoutedEventArgs e) => Dialogs.ShowCoffee(this);
 

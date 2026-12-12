@@ -105,6 +105,17 @@ pub struct SettingsView {
     pub default_agent: String,
 }
 
+/// Một tab trên thanh tab.
+#[derive(Serialize, Clone, Debug)]
+pub struct TabView {
+    /// "Tên trợ lý • tên thư mục" khi đang chạy, không thì tên thư mục.
+    pub title: String,
+    pub dir_label: String,
+    pub running: bool,
+    /// Tab nền có trợ lý đang hỏi hoặc vừa xong việc.
+    pub attention: bool,
+}
+
 /// Mọi thứ app cần để vẽ một khung hình.
 #[derive(Serialize, Clone, Debug)]
 pub struct Snapshot {
@@ -128,6 +139,8 @@ pub struct Snapshot {
     pub commands: Vec<CmdView>,
     /// Tăng mỗi khi app nên đưa focus về terminal.
     pub focus_tick: i32,
+    pub tabs: Vec<TabView>,
+    pub active_tab: usize,
 }
 
 /// Phím không phải chữ, đã chuẩn hoá giữa các hệ điều hành.
@@ -183,20 +196,18 @@ enum Pending {
     SeekColumn { row: usize, col: usize },
 }
 
-pub struct Engine {
-    cfg: Settings,
-    agents: Vec<Agent>,
+/// Một tab: mỗi tab có phiên terminal (PTY, màn hình, trợ lý) và thư mục làm việc riêng.
+pub struct Tab {
     agent: usize,
+    /// Thư mục làm việc của tab.
+    dir: String,
     pty: Option<Arc<Pty>>,
     rx: Option<Receiver<Event>>,
     screen: String,
     lines: Vec<Vec<Run>>,
     cursor: Option<(usize, usize, bool)>,
     typed: usize,
-    phase: Phase,
-    heard: String,
     last_change: Instant,
-    speaking_until: Option<Instant>,
     watch_due: Option<Instant>,
     approve_due: Option<Instant>,
     last_approve: Option<Instant>,
@@ -207,20 +218,68 @@ pub struct Engine {
     reply: Option<Reply>,
     last_agent_text: String,
     last_reply_all: Vec<String>,
-    flashes: Vec<(i32, String, bool, Instant)>,
-    flash_id: i32,
     dir_choices: Vec<String>,
-    atx: Sender<Async>,
-    arx: Receiver<Async>,
-    actions: Vec<HostAction>,
     pending: Vec<(Instant, Pending)>,
-    system_dark: bool,
-    dirty: bool,
-    focus_tick: i32,
     confirm: Option<Confirm>,
     last_ctrl_c: Option<Instant>,
     /// Câu nói lúc chưa có phiên: mở trợ lý rồi gửi khi nó sẵn sàng (câu, lúc bắt đầu chờ).
     queued: Option<(String, Instant)>,
+    /// Tab nền có trợ lý đang hỏi hoặc vừa xong việc; xoá khi chọn tab.
+    attention: bool,
+}
+
+impl Tab {
+    fn new(agent: usize, dir: String) -> Tab {
+        Tab {
+            agent,
+            dir,
+            pty: None,
+            rx: None,
+            screen: String::new(),
+            lines: vec![],
+            cursor: None,
+            typed: 0,
+            last_change: Instant::now(),
+            watch_due: None,
+            approve_due: None,
+            last_approve: None,
+            approve_move: None,
+            watch_finish: false,
+            alerted: String::new(),
+            reply: None,
+            last_agent_text: String::new(),
+            last_reply_all: vec![],
+            dir_choices: vec![],
+            pending: vec![],
+            confirm: None,
+            last_ctrl_c: None,
+            queued: None,
+            attention: false,
+        }
+    }
+}
+
+/// Tên thư mục (phần cuối của đường dẫn) để hiện trên giao diện.
+fn dir_name(dir: &str) -> String {
+    std::path::Path::new(dir).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dir.to_string())
+}
+
+pub struct Engine {
+    cfg: Settings,
+    agents: Vec<Agent>,
+    tabs: Vec<Tab>,
+    active: usize,
+    phase: Phase,
+    heard: String,
+    speaking_until: Option<Instant>,
+    flashes: Vec<(i32, String, bool, Instant)>,
+    flash_id: i32,
+    atx: Sender<Async>,
+    arx: Receiver<Async>,
+    actions: Vec<HostAction>,
+    system_dark: bool,
+    dirty: bool,
+    focus_tick: i32,
 }
 
 const FLASH_MS: u64 = 1150;
@@ -239,42 +298,23 @@ impl Engine {
 
     pub fn with_settings(cfg: Settings) -> Engine {
         let (atx, arx) = channel();
+        let dir = cfg.work_dir.clone();
         let mut e = Engine {
             cfg,
             agents: vec![],
-            agent: 0,
-            pty: None,
-            rx: None,
-            screen: String::new(),
-            lines: vec![],
-            cursor: None,
-            typed: 0,
+            tabs: vec![Tab::new(0, dir)],
+            active: 0,
             phase: Phase::Ready,
             heard: String::new(),
-            last_change: Instant::now(),
             speaking_until: None,
-            watch_due: None,
-            approve_due: None,
-            last_approve: None,
-            approve_move: None,
-            watch_finish: false,
-            alerted: String::new(),
-            reply: None,
-            last_agent_text: String::new(),
-            last_reply_all: vec![],
             flashes: vec![],
             flash_id: 0,
-            dir_choices: vec![],
             atx,
             arx,
             actions: vec![],
-            pending: vec![],
             system_dark: true,
             dirty: true,
             focus_tick: 0,
-            confirm: None,
-            last_ctrl_c: None,
-            queued: None,
         };
         e.reload_agents();
         e
@@ -287,10 +327,10 @@ impl Engine {
         if self.vi() { vi } else { en }.to_string()
     }
     fn agent(&self) -> &Agent {
-        &self.agents[self.agent]
+        &self.agents[self.tabs[self.active].agent]
     }
     fn running(&self) -> bool {
-        self.pty.is_some()
+        self.tabs[self.active].pty.is_some()
     }
     fn is_dark(&self) -> bool {
         match self.cfg.theme.as_str() {
@@ -301,14 +341,16 @@ impl Engine {
     }
 
     fn reload_agents(&mut self) {
-        let current = self.agents.get(self.agent).map(|a| a.id.clone());
+        let current: Vec<Option<String>> = self.tabs.iter().map(|t| self.agents.get(t.agent).map(|a| a.id.clone())).collect();
         self.agents = Agent::builtin();
         self.agents.extend(self.cfg.custom_agents.iter().cloned().map(|mut a| {
             a.builtin = false;
             a
         }));
-        let want = current.unwrap_or_else(|| self.cfg.default_agent.clone());
-        self.agent = self.agents.iter().position(|a| a.id == want).unwrap_or(0);
+        for (t, cur) in self.tabs.iter_mut().zip(current) {
+            let want = cur.unwrap_or_else(|| self.cfg.default_agent.clone());
+            t.agent = self.agents.iter().position(|a| a.id == want).unwrap_or(0);
+        }
         self.dirty = true;
     }
 
@@ -360,7 +402,10 @@ impl Engine {
     /// Bật / tắt tự duyệt. Bật: xem ngay màn hình, đang có hộp hỏi quyền thì chọn "Create allow rule" luôn.
     pub fn set_auto_approve(&mut self, v: bool) {
         self.cfg.auto_approve = v;
-        self.approve_due = if v { Some(Instant::now()) } else { None };
+        // Tự duyệt áp dụng cho mọi tab, kể cả tab nền.
+        for t in &mut self.tabs {
+            t.approve_due = if v { Some(Instant::now()) } else { None };
+        }
         self.save();
     }
 
@@ -381,39 +426,53 @@ impl Engine {
         self.save();
     }
 
-    /// Hộp hỏi quyền: đưa lựa chọn tới "Create allow rule" (↓/↑) rồi Enter; không có mục đó thì Enter trên "Allow once".
+    /// Hộp hỏi quyền của tab `i` (kể cả tab nền): đưa lựa chọn tới "Create allow rule" (↓/↑) rồi Enter; không có mục đó thì Enter trên "Allow once".
     /// Enter tối đa một lần mỗi 0,8 giây; sau khi gửi ↑/↓ thì chờ màn hình vẽ lại (tối đa 1,5 giây) rồi mới xét tiếp.
-    fn auto_approve_now(&mut self, now: Instant) {
-        if !self.cfg.auto_approve || !self.running() {
+    fn auto_approve_now(&mut self, i: usize, now: Instant) {
+        if !self.cfg.auto_approve || self.tabs[i].pty.is_none() {
             return;
         }
-        let Some(step) = approval_step(&self.screen) else { return };
-        if let Some((t, ref scr)) = self.approve_move {
-            if *scr == self.screen && now.duration_since(t) < Duration::from_millis(1500) {
-                self.approve_due = Some(now + Duration::from_millis(300));
+        let Some(step) = approval_step(&self.tabs[i].screen) else { return };
+        if let Some((t, ref scr)) = self.tabs[i].approve_move {
+            if *scr == self.tabs[i].screen && now.duration_since(t) < Duration::from_millis(1500) {
+                self.tabs[i].approve_due = Some(now + Duration::from_millis(300));
                 return;
             }
         }
+        let bg = i != self.active;
         match step {
             ApprovalStep::Enter => {
-                if let Some(t) = self.last_approve.filter(|t| now.duration_since(*t) < Duration::from_millis(800)) {
-                    self.approve_due = Some(t + Duration::from_millis(850));
+                if let Some(t) = self.tabs[i].last_approve.filter(|t| now.duration_since(*t) < Duration::from_millis(800)) {
+                    self.tabs[i].approve_due = Some(t + Duration::from_millis(850));
                     return;
                 }
-                self.last_approve = Some(now);
-                self.approve_move = None;
-                self.press("enter");
-                self.flash("⏎", false);
+                self.tabs[i].last_approve = Some(now);
+                self.tabs[i].approve_move = None;
+                self.press_tab(i, "enter");
+                if !bg {
+                    self.flash("⏎", false);
+                }
             }
             ApprovalStep::Move(d) => {
                 let id = if d > 0 { "down" } else { "up" };
                 for _ in 0..d.unsigned_abs() {
-                    self.press(id);
+                    self.press_tab(i, id);
                 }
-                self.flash(if d > 0 { "↓" } else { "↑" }, false);
-                self.approve_move = Some((now, self.screen.clone()));
-                self.approve_due = Some(now + Duration::from_millis(400));
+                if !bg {
+                    self.flash(if d > 0 { "↓" } else { "↑" }, false);
+                }
+                self.tabs[i].approve_move = Some((now, self.tabs[i].screen.clone()));
+                self.tabs[i].approve_due = Some(now + Duration::from_millis(400));
             }
+        }
+    }
+
+    /// Nhấn phím cho tab `i`. Tab đang chọn đi qua `press` (có theo dõi câu trả lời); tab nền chỉ gửi phím.
+    fn press_tab(&mut self, i: usize, id: &str) {
+        if i == self.active {
+            self.press(id);
+        } else if let (Some(k), Some(p)) = (keys::key_bytes(id), &self.tabs[i].pty) {
+            p.send_raw(&k);
         }
     }
 
@@ -445,8 +504,9 @@ impl Engine {
     pub fn set_default_agent(&mut self, id: &str) {
         if self.agents.iter().any(|a| a.id == id) {
             self.cfg.default_agent = id.into();
-            if !self.running() {
-                self.agent = self.agents.iter().position(|a| a.id == id).unwrap_or(0);
+            let idx = self.agents.iter().position(|a| a.id == id).unwrap_or(0);
+            for t in self.tabs.iter_mut().filter(|t| t.pty.is_none()) {
+                t.agent = idx;
             }
             self.save();
         }
@@ -470,14 +530,21 @@ impl Engine {
     }
 
     pub fn delete_agent(&mut self, id: &str) {
-        if self.running() && self.agent().id == id {
-            self.close_session(false);
+        for i in 0..self.tabs.len() {
+            if self.tabs[i].pty.is_some() && self.agents[self.tabs[i].agent].id == id {
+                self.close_session_at(i, false);
+            }
         }
         self.cfg.custom_agents.retain(|a| a.id != id);
         if self.cfg.default_agent == id {
             self.cfg.default_agent = "kiro".into();
         }
-        self.agent = 0;
+        // Tab đang dùng trợ lý bị xoá quay về trợ lý đầu; tab khác giữ nguyên (reload_agents tìm lại theo id).
+        for t in &mut self.tabs {
+            if self.agents.get(t.agent).is_some_and(|a| a.id == id) {
+                t.agent = 0;
+            }
+        }
         self.reload_agents();
         self.save();
     }
@@ -492,10 +559,91 @@ impl Engine {
         self.actions.push(HostAction::PickFolder { initial: self.cfg.work_dir.clone() });
     }
 
+    // ---------- Tab ----------
+
+    /// Tab mới: mở ở thư mục của tab đang chọn, chưa chạy trợ lý (như lúc vừa mở app), rồi chọn nó.
+    pub fn new_tab(&mut self) {
+        let agent = self.agents.iter().position(|a| a.id == self.cfg.default_agent).unwrap_or(0);
+        let dir = self.tabs[self.active].dir.clone();
+        self.tabs.push(Tab::new(agent, dir));
+        self.select_tab(self.tabs.len() - 1);
+    }
+
+    /// Đóng tab `i` (dừng PTY của nó, không hỏi lại). Đóng tab cuối cùng thì để lại một tab trống.
+    pub fn close_tab(&mut self, i: usize) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        self.close_session_at(i, false);
+        let dir = self.tabs[i].dir.clone();
+        let agent = self.tabs[i].agent;
+        self.tabs.remove(i);
+        if self.tabs.is_empty() {
+            self.tabs.push(Tab::new(agent, dir));
+        }
+        if i < self.active {
+            self.active -= 1;
+        } else if self.active >= self.tabs.len() {
+            self.active = self.tabs.len() - 1;
+        }
+        if i == self.active || self.tabs.len() == 1 {
+            // Tab được chọn đã đổi: nạp lại trạng thái chung theo tab mới.
+            self.activate();
+        }
+        self.dirty = true;
+    }
+
+    /// Kéo đổi thứ tự tab: chuyển tab `from` sang vị trí `to`; tab đang chọn vẫn là tab đó. Chỉ số sai thì bỏ qua.
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+            return;
+        }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        // Vị trí mới của tab đang chọn sau khi chuyển.
+        self.active = if self.active == from {
+            to
+        } else if from < self.active && self.active <= to {
+            self.active - 1
+        } else if to <= self.active && self.active < from {
+            self.active + 1
+        } else {
+            self.active
+        };
+        self.dirty = true;
+    }
+
+    pub fn select_tab(&mut self, i: usize) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        self.active = i;
+        self.activate();
+    }
+
+    /// Đồng bộ trạng thái chung với tab đang chọn: thư mục làm việc, cờ chú ý, trạng thái xử lý.
+    fn activate(&mut self) {
+        let t = &mut self.tabs[self.active];
+        t.attention = false;
+        let dir = t.dir.clone();
+        if self.phase == Phase::Working {
+            self.phase = Phase::Ready;
+        }
+        if self.tabs[self.active].reply.is_some() {
+            self.phase = Phase::Working;
+        }
+        if self.cfg.work_dir != dir {
+            self.cfg.work_dir = dir;
+            self.save();
+        }
+        self.focus_tick += 1;
+        self.dirty = true;
+    }
+
     pub fn open_agent(&mut self, id: &str) {
         if let Some(i) = self.agents.iter().position(|a| a.id == id) {
             // Trợ lý này đang chạy: không tắt rồi mở lại, chỉ đọc tình hình.
-            if self.running() && self.agent == i {
+            if self.running() && self.tabs[self.active].agent == i {
                 self.read_status();
             } else {
                 self.launch(i);
@@ -541,8 +689,8 @@ impl Engine {
             typing: false,
             has_session: self.running(),
             agent_asking: self.running() && self.cli_question().is_some(),
-            confirm_pending: self.confirm.is_some(),
-            dir_choices: self.dir_choices.len(),
+            confirm_pending: self.tabs[self.active].confirm.is_some(),
+            dir_choices: self.tabs[self.active].dir_choices.len(),
             agents: self.agents.iter().map(|a| RouteAgent { id: a.id.clone(), title: a.title.clone(), voice: a.voice.clone() }).collect(),
             personal: self.cfg.personal.clone(),
         };
@@ -552,11 +700,11 @@ impl Engine {
             return;
         }
         // Đang chờ "có / không" mà gõ câu khác: bỏ câu hỏi đó, chạy câu mới như bình thường.
-        if self.confirm.take().is_some() {
+        if self.tabs[self.active].confirm.take().is_some() {
             let m = self.tr("Đã bỏ qua câu hỏi xác nhận.", "Confirmation dismissed.");
             self.flash(&m, true);
         }
-        let choices = std::mem::take(&mut self.dir_choices);
+        let choices = std::mem::take(&mut self.tabs[self.active].dir_choices);
         match route {
             Route::None | Route::Confirm { .. } => {}
             Route::ChooseDir { index } => self.request_switch_dir(choices[index - 1].clone()),
@@ -610,14 +758,14 @@ impl Engine {
         self.raw(b);
         match b {
             [13] => {
-                self.typed = 0;
+                self.tabs[self.active].typed = 0;
                 self.arm_reply("");
             }
             [27] => {
-                self.typed = 0;
-                self.reply = None;
+                self.tabs[self.active].typed = 0;
+                self.tabs[self.active].reply = None;
             }
-            [127] => self.typed = self.typed.saturating_sub(1),
+            [127] => self.tabs[self.active].typed = self.tabs[self.active].typed.saturating_sub(1),
             _ => {}
         }
         true
@@ -634,8 +782,8 @@ impl Engine {
             let b = [first.to_ascii_lowercase() as u8 & 0x1f];
             self.raw(&b);
             if b[0] == 3 {
-                self.typed = 0;
-                self.reply = None;
+                self.tabs[self.active].typed = 0;
+                self.tabs[self.active].reply = None;
             }
             return true;
         }
@@ -643,18 +791,18 @@ impl Engine {
             return false;
         }
         let s = if alt { format!("\x1b{text}") } else { text.to_string() };
-        if let Some(p) = &self.pty {
+        if let Some(p) = &self.tabs[self.active].pty {
             p.send(&s, false);
         }
-        self.typed += text.chars().count();
+        self.tabs[self.active].typed += text.chars().count();
         true
     }
 
     /// Dán chữ (Ctrl+Shift+V): gửi nguyên văn, không nhấn Enter.
     pub fn paste(&mut self, text: &str) {
-        if let Some(p) = self.pty.clone() {
+        if let Some(p) = self.tabs[self.active].pty.clone() {
             let t = text.replace("\r\n", "\n");
-            self.typed += t.chars().count();
+            self.tabs[self.active].typed += t.chars().count();
             std::thread::spawn(move || p.send(&t, false));
         }
     }
@@ -662,18 +810,18 @@ impl Engine {
     /// Bấm chuột vào ô (dòng `row` trong `snapshot().rows`, cột ô `col`): gửi ←/→ (và ↑/↓ trong ô nhập nhiều dòng)
     /// để con trỏ soạn tới đó.
     pub fn terminal_click(&mut self, row: usize, col: usize) {
-        if !self.running() || self.lines.is_empty() {
+        if !self.running() || self.tabs[self.active].lines.is_empty() {
             return;
         }
         let Some((cl, cc)) = self.cursor_position() else { return };
         let row = row + self.row_offset();
         if row != cl {
             // Chỉ đi khi cả hai dòng cùng nằm trong ô nhập (không vắt qua viền ─), để ↑/↓ không mở lịch sử lệnh.
-            if row.abs_diff(cl) > 12 || row >= self.lines.len() {
+            if row.abs_diff(cl) > 12 || row >= self.tabs[self.active].lines.len() {
                 return;
             }
             let (a, b) = (row.min(cl), row.max(cl));
-            if (a..=b).any(|i| screen::is_border(&ansi::plain(&self.lines[i]))) {
+            if (a..=b).any(|i| screen::is_border(&ansi::plain(&self.tabs[self.active].lines[i]))) {
                 return;
             }
             let up = row < cl;
@@ -681,11 +829,11 @@ impl Engine {
                 self.send_bytes(if up { keys::UP } else { keys::DOWN });
             }
             self.flash(if up { "↑" } else { "↓" }, false);
-            self.pending.push((Instant::now() + Duration::from_millis(300), Pending::SeekColumn { row, col }));
+            self.tabs[self.active].pending.push((Instant::now() + Duration::from_millis(300), Pending::SeekColumn { row, col }));
         } else {
             self.move_column(row, cc, col);
         }
-        self.typed = 0; // không còn biết chắc con trỏ ở cuối dòng: "xoá đi" dùng ⌃U
+        self.tabs[self.active].typed = 0; // không còn biết chắc con trỏ ở cuối dòng: "xoá đi" dùng ⌃U
         self.focus_tick += 1;
     }
 
@@ -694,7 +842,7 @@ impl Engine {
         let dark = self.is_dark();
         let (dfg, dbg) = if dark { ((0xeb, 0xeb, 0xeb), (0x00, 0x00, 0x00)) } else { ((0x14, 0x14, 0x14), (0xff, 0xff, 0xff)) };
         let hex = |c: (u8, u8, u8)| ((c.0 as u32) << 16) | ((c.1 as u32) << 8) | c.2 as u32;
-        let rows = self.lines[skip..]
+        let rows = self.tabs[self.active].lines[skip..]
             .iter()
             .map(|line| {
                 line.iter()
@@ -715,14 +863,11 @@ impl Engine {
             })
             .collect();
         let cursor = match self.cursor_position() {
-            Some((line, col)) if line >= skip && line < self.lines.len() => Some(CursorView { row: line - skip, col }),
+            Some((line, col)) if line >= skip && line < self.tabs[self.active].lines.len() => Some(CursorView { row: line - skip, col }),
             _ => None,
         };
         let vi = self.vi();
-        let work_dir_label = std::path::Path::new(&self.cfg.work_dir)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.cfg.work_dir.clone());
+        let work_dir_label = dir_name(&self.cfg.work_dir);
         Snapshot {
             phase: self.phase,
             status: self.status_text(),
@@ -739,7 +884,7 @@ impl Engine {
                     command: a.command.clone(),
                     voice: a.voice.clone(),
                     builtin: a.builtin,
-                    running: self.running() && i == self.agent,
+                    running: self.running() && i == self.tabs[self.active].agent,
                     default: a.id == self.cfg.default_agent,
                 })
                 .collect(),
@@ -781,20 +926,33 @@ impl Engine {
             .chain(catalog::COMMANDS.iter().map(|c| CmdView { say: if vi { c.vi } else { c.en }.into(), what: if vi { c.what_vi } else { c.what_en }.into() }))
             .collect(),
             focus_tick: self.focus_tick,
+            tabs: self
+                .tabs
+                .iter()
+                .map(|t| {
+                    let dir_label = dir_name(&t.dir);
+                    let running = t.pty.is_some();
+                    TabView { title: if running { format!("{} • {}", self.agents[t.agent].title, dir_label) } else { dir_label.clone() }, dir_label, running, attention: t.attention }
+                })
+                .collect(),
+            active_tab: self.active,
         }
     }
 
     /// Gọi ~30 lần/giây. Trả về true nếu có gì đổi (app nên vẽ lại theo `snapshot()`).
     pub fn tick(&mut self) -> bool {
         let now = Instant::now();
-        let mut events = vec![];
-        if let Some(rx) = &self.rx {
-            while let Ok(e) = rx.try_recv() {
-                events.push(e);
+        // Mọi tab đều được rút sự kiện PTY, kể cả tab nền.
+        for i in 0..self.tabs.len() {
+            let mut events = vec![];
+            if let Some(rx) = &self.tabs[i].rx {
+                while let Ok(e) = rx.try_recv() {
+                    events.push(e);
+                }
             }
-        }
-        for e in events {
-            self.on_pty(e, now);
+            for e in events {
+                self.on_pty(i, e, now);
+            }
         }
         while let Ok(a) = self.arx.try_recv() {
             match a {
@@ -803,42 +961,47 @@ impl Engine {
         }
 
         // Đọc khi CLI đã im ~2,5 giây và không còn báo bận ("esc to interrupt"…).
-        if self.reply.as_ref().is_some_and(|r| now >= r.due) {
-            let wait = self.cli_busy() && self.cli_question().is_none() && self.reply.as_ref().is_some_and(|r| now < r.deadline);
+        if self.tabs[self.active].reply.as_ref().is_some_and(|r| now >= r.due) {
+            let wait = self.cli_busy() && self.cli_question().is_none() && self.tabs[self.active].reply.as_ref().is_some_and(|r| now < r.deadline);
             if wait {
-                self.reply.as_mut().unwrap().due = now + Duration::from_millis(2500);
+                self.tabs[self.active].reply.as_mut().unwrap().due = now + Duration::from_millis(2500);
             } else {
                 self.read_reply();
             }
         }
         // Câu nói lúc chưa có phiên: gửi khi trợ lý đã mở xong (màn hình đứng yên, không bận, không hỏi gì).
-        if let Some((text, since)) = self.queued.clone() {
+        if let Some((text, since)) = self.tabs[self.active].queued.clone() {
             if !self.running() {
-                self.queued = None;
+                self.tabs[self.active].queued = None;
             } else if now.duration_since(since) > Duration::from_secs(4)
-                && now.duration_since(self.last_change) > Duration::from_millis(1500)
-                && !self.screen.is_empty()
+                && now.duration_since(self.tabs[self.active].last_change) > Duration::from_millis(1500)
+                && !self.tabs[self.active].screen.is_empty()
                 && !self.cli_busy()
                 && self.cli_question().is_none()
             {
-                self.queued = None;
+                self.tabs[self.active].queued = None;
                 self.send_to_cli(&text);
             } else if now.duration_since(since) > Duration::from_secs(90) {
-                self.queued = None;
+                self.tabs[self.active].queued = None;
                 let title = self.agent().title.clone();
                 let m = self.tr(&format!("{title} chưa sẵn sàng, chưa gửi được: {text}"), &format!("{title} isn't ready, not sent: {text}"));
                 self.say(&m);
             }
         }
-        if self.watch_due.is_some_and(|d| now >= d) {
-            self.watch_due = None;
-            self.check_attention();
+        for i in 0..self.tabs.len() {
+            if i != self.active {
+                self.settle_background_reply(i, now);
+            }
+            if self.tabs[i].watch_due.is_some_and(|d| now >= d) {
+                self.tabs[i].watch_due = None;
+                self.check_attention(i);
+            }
+            if self.tabs[i].approve_due.is_some_and(|d| now >= d) {
+                self.tabs[i].approve_due = None;
+                self.auto_approve_now(i, now);
+            }
         }
-        if self.approve_due.is_some_and(|d| now >= d) {
-            self.approve_due = None;
-            self.auto_approve_now(now);
-        }
-        if self.phase == Phase::Working && self.reply.is_none() && now.duration_since(self.last_change) > Duration::from_secs(4) {
+        if self.phase == Phase::Working && self.tabs[self.active].reply.is_none() && now.duration_since(self.tabs[self.active].last_change) > Duration::from_secs(4) {
             self.phase = Phase::Ready;
             self.dirty = true;
         }
@@ -851,9 +1014,9 @@ impl Engine {
         if self.flashes.len() != before {
             self.dirty = true;
         }
-        let due: Vec<usize> = (0..self.pending.len()).filter(|i| now >= self.pending[*i].0).collect();
+        let due: Vec<usize> = (0..self.tabs[self.active].pending.len()).filter(|i| now >= self.tabs[self.active].pending[*i].0).collect();
         for i in due.into_iter().rev() {
-            let (_, p) = self.pending.remove(i);
+            let (_, p) = self.tabs[self.active].pending.remove(i);
             match p {
                 Pending::SendText(t) => {
                     if self.running() {
@@ -863,13 +1026,13 @@ impl Engine {
                 Pending::EnterAfterTab => {
                     if self.running() {
                         self.raw(&[13]);
-                        self.typed = 0;
+                        self.tabs[self.active].typed = 0;
                         self.arm_reply("");
                     }
                 }
                 Pending::SeekColumn { row, col } => {
                     if let Some((l, c)) = self.cursor_position() {
-                        if l == row && row < self.lines.len() {
+                        if l == row && row < self.tabs[self.active].lines.len() {
                             self.move_column(row, c, col);
                         }
                     }
@@ -887,7 +1050,7 @@ impl Engine {
     }
 
     fn row_offset(&self) -> usize {
-        self.lines.len().saturating_sub(MAX_ROWS)
+        self.tabs[self.active].lines.len().saturating_sub(MAX_ROWS)
     }
 
     fn status_text(&self) -> String {
@@ -904,7 +1067,7 @@ impl Engine {
 
     /// Cột ô của vị trí UTF-16 `utf16` trong dòng `line` (lõi báo con trỏ theo UTF-16).
     fn cell_col(&self, line: usize, utf16: usize) -> usize {
-        let plain = self.lines.get(line).map(|l| ansi::plain(l)).unwrap_or_default();
+        let plain = self.tabs[self.active].lines.get(line).map(|l| ansi::plain(l)).unwrap_or_default();
         let (mut taken, mut w) = (0, 0);
         for ch in plain.chars() {
             if taken >= utf16 {
@@ -919,18 +1082,18 @@ impl Engine {
     /// Vị trí con trỏ đang soạn (dòng, cột ô): con trỏ thật nếu đang hiện; Claude Code ẩn con trỏ thật
     /// và tự vẽ một ô đảo màu, nên khi bị ẩn thì lấy ô đảo màu 1 ký tự cuối cùng trên màn hình.
     fn cursor_position(&self) -> Option<(usize, usize)> {
-        if let Some((l, c, true)) = self.cursor {
+        if let Some((l, c, true)) = self.tabs[self.active].cursor {
             return Some((l, self.cell_col(l, c)));
         }
         let mut found = None;
-        for (li, line) in self.lines.iter().enumerate() {
+        for (li, line) in self.tabs[self.active].lines.iter().enumerate() {
             for r in line {
                 if r.style.inverse && r.text.chars().count() == 1 {
                     found = Some((li, r.col));
                 }
             }
         }
-        found.or_else(|| self.cursor.map(|(l, c, _)| (l, self.cell_col(l, c))))
+        found.or_else(|| self.tabs[self.active].cursor.map(|(l, c, _)| (l, self.cell_col(l, c))))
     }
 
     /// Gửi ←/→ theo số ký tự giữa hai cột ô trên dòng `row`.
@@ -942,7 +1105,7 @@ impl Engine {
         let mut w = 0;
         let mut n = 0;
         let mut width = 0;
-        for r in &self.lines[row] {
+        for r in &self.tabs[self.active].lines[row] {
             for ch in r.text.chars() {
                 if w >= a && w < b {
                     n += 1;
@@ -966,33 +1129,42 @@ impl Engine {
         self.flash(&format!("{} {d}", if to > from { "→" } else { "←" }), true);
     }
 
-    fn on_pty(&mut self, e: Event, now: Instant) {
+    /// Sự kiện từ PTY của tab `i` (tab nền cũng được xử lý, trừ việc đọc to câu trả lời).
+    fn on_pty(&mut self, i: usize, e: Event, now: Instant) {
+        let is_active = i == self.active;
         match e {
             Event::Screen(s) => {
-                self.screen = s;
-                self.last_change = now;
+                let (auto, alert) = (self.cfg.auto_approve, self.cfg.alert_prompts);
+                let t = &mut self.tabs[i];
+                t.screen = s;
+                t.last_change = now;
                 // Không dời mốc nếu đã hẹn: màn hình đổi liên tục (spinner) thì vẫn kiểm tra sau 0,4s.
-                if self.cfg.auto_approve && self.approve_due.is_none() {
-                    self.approve_due = Some(now + Duration::from_millis(400));
+                if auto && t.approve_due.is_none() {
+                    t.approve_due = Some(now + Duration::from_millis(400));
                 }
-                if self.cfg.alert_prompts {
-                    self.watch_due = Some(now + Duration::from_millis(1500));
+                // Tab nền luôn được xem để đánh dấu "cần chú ý", dù có đọc to hay không.
+                if alert || !is_active {
+                    t.watch_due = Some(now + Duration::from_millis(1500));
                 }
             }
             Event::Styled(t) => {
-                self.lines = ansi::parse_lines(&t);
-                self.dirty = true;
+                self.tabs[i].lines = ansi::parse_lines(&t);
+                self.dirty |= is_active;
             }
             Event::Cursor { line, col, visible } => {
-                self.cursor = Some((line, col, visible));
-                self.dirty = true;
+                self.tabs[i].cursor = Some((line, col, visible));
+                self.dirty |= is_active;
             }
             Event::Speak(t) => {
-                self.last_agent_text = t.clone();
-                if self.reply.is_some() {
-                    let echo = fold(&self.reply.as_ref().unwrap().sent);
+                self.tabs[i].last_agent_text = t.clone();
+                // Tab nền không theo dõi câu trả lời để đọc to.
+                if !is_active {
+                    return;
+                }
+                if self.tabs[i].reply.is_some() {
+                    let echo = fold(&self.tabs[i].reply.as_ref().unwrap().sent);
                     let new: Vec<String> = self.clean_lines(&t, false).into_iter().filter(|l| !(echo.len() > 3 && fold(l).contains(&echo))).collect();
-                    let r = self.reply.as_mut().unwrap();
+                    let r = self.tabs[i].reply.as_mut().unwrap();
                     for l in new {
                         if r.lines.last() != Some(&l) {
                             r.lines.push(l);
@@ -1009,34 +1181,37 @@ impl Engine {
                 }
             }
             Event::Exit => {
-                self.pty = None;
-                self.rx = None;
-                self.reply = None;
-                if self.phase == Phase::Working {
-                    self.phase = Phase::Ready;
-                }
-                let m = self.tr("Phiên đã kết thúc.", "Session ended.");
-                self.flash(&m, true);
+                let t = &mut self.tabs[i];
+                t.pty = None;
+                t.rx = None;
+                t.reply = None;
                 self.dirty = true;
+                if is_active {
+                    if self.phase == Phase::Working {
+                        self.phase = Phase::Ready;
+                    }
+                    let m = self.tr("Phiên đã kết thúc.", "Session ended.");
+                    self.flash(&m, true);
+                }
             }
         }
     }
 
     fn launch(&mut self, idx: usize) {
         self.close_session(false);
-        self.agent = idx;
+        self.tabs[self.active].agent = idx;
         let (tx, rx) = channel();
         let a = self.agent().clone();
-        match Pty::start(&a.command, &self.cfg.work_dir, tx) {
+        match Pty::start(&a.command, &self.tabs[self.active].dir, tx) {
             Some(p) => {
-                self.pty = Some(Arc::new(p));
-                self.rx = Some(rx);
-                self.screen.clear();
-                self.lines.clear();
-                self.cursor = None;
-                self.typed = 0;
-                self.alerted.clear();
-                self.last_change = Instant::now();
+                self.tabs[self.active].pty = Some(Arc::new(p));
+                self.tabs[self.active].rx = Some(rx);
+                self.tabs[self.active].screen.clear();
+                self.tabs[self.active].lines.clear();
+                self.tabs[self.active].cursor = None;
+                self.tabs[self.active].typed = 0;
+                self.tabs[self.active].alerted.clear();
+                self.tabs[self.active].last_change = Instant::now();
                 self.phase = Phase::Working;
                 self.focus_tick += 1;
                 let m = self.tr(&format!("Đang mở {}.", a.title), &format!("Opening {}.", a.title));
@@ -1055,21 +1230,30 @@ impl Engine {
     }
 
     fn close_session(&mut self, announce: bool) {
-        let had = self.pty.take().is_some();
-        self.rx = None;
-        self.reply = None;
-        self.watch_due = None;
-        self.pending.clear();
-        self.queued = None;
-        self.typed = 0;
+        self.close_session_at(self.active, announce);
+    }
+
+    /// Dừng phiên của tab `i` (PTY dừng khi bỏ). Chỉ cập nhật trạng thái chung / đọc to khi là tab đang chọn.
+    fn close_session_at(&mut self, i: usize, announce: bool) {
+        let is_active = i == self.active;
+        let t = &mut self.tabs[i];
+        let had = t.pty.take().is_some();
+        t.rx = None;
+        t.reply = None;
+        t.watch_due = None;
+        t.approve_due = None;
+        t.pending.clear();
+        t.queued = None;
+        t.typed = 0;
+        t.attention = false;
         if had {
-            self.lines.clear();
-            self.screen.clear();
-            self.cursor = None;
-            if self.phase == Phase::Working {
+            t.lines.clear();
+            t.screen.clear();
+            t.cursor = None;
+            if is_active && self.phase == Phase::Working {
                 self.phase = Phase::Ready;
             }
-            if announce {
+            if is_active && announce {
                 let m = self.tr("Vâng, đã đóng phiên.", "Okay, session closed.");
                 self.say(&m);
             }
@@ -1081,11 +1265,13 @@ impl Engine {
         if !std::path::Path::new(&path).is_dir() {
             return;
         }
+        // Thư mục là của tab đang chọn; cfg.work_dir đi theo tab đang chọn.
+        self.tabs[self.active].dir = path.clone();
         self.cfg.work_dir = path.clone();
         self.save();
-        let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(path);
+        let name = dir_name(&path);
         if self.running() {
-            let idx = self.agent;
+            let idx = self.tabs[self.active].agent;
             self.launch(idx);
         }
         let m = self.tr(&format!("Đã chuyển sang thư mục {name}."), &format!("Switched to the {name} folder."));
@@ -1093,7 +1279,7 @@ impl Engine {
     }
 
     fn send_bytes(&mut self, bytes: &[u8]) {
-        if let Some(p) = &self.pty {
+        if let Some(p) = &self.tabs[self.active].pty {
             p.send_raw(bytes);
         }
     }
@@ -1139,8 +1325,8 @@ impl Engine {
             "status" => self.read_status(),
             "read-all" => {
                 self.stop_speaking();
-                let t = if !self.last_reply_all.is_empty() {
-                    self.last_reply_all.join("\n")
+                let t = if !self.tabs[self.active].last_reply_all.is_empty() {
+                    self.tabs[self.active].last_reply_all.join("\n")
                 } else if self.running() {
                     let t = self.screen_tail(20);
                     if t.is_empty() { self.tr("Màn hình chưa có gì.", "Nothing on screen yet.") } else { t }
@@ -1150,9 +1336,9 @@ impl Engine {
                 self.say(&t);
             }
             "repeat" => {
-                if !self.last_agent_text.is_empty() {
+                if !self.tabs[self.active].last_agent_text.is_empty() {
                     self.stop_speaking();
-                    let t = self.last_agent_text.clone();
+                    let t = self.tabs[self.active].last_agent_text.clone();
                     self.say(&t);
                 }
             }
@@ -1217,14 +1403,14 @@ impl Engine {
             "close" => self.request_close(),
             "clear-line" => {
                 if self.running() {
-                    if self.typed > 0 {
-                        let n = self.typed;
+                    if self.tabs[self.active].typed > 0 {
+                        let n = self.tabs[self.active].typed;
                         self.raw(&vec![127u8; n]);
                         self.flash("⌫", false);
                     } else {
                         self.send_bytes(&[21]); // ⌃U: xoá cả dòng khi không rõ đã gõ bao nhiêu
                     }
-                    self.typed = 0;
+                    self.tabs[self.active].typed = 0;
                 }
             }
             "ping" => {
@@ -1255,7 +1441,7 @@ impl Engine {
     // ---------- Hỏi xác nhận ----------
     /// Hỏi "có / không" trước khi làm việc khó quay lại. Người dùng trả lời bằng cách gõ / nói "có" hoặc "không".
     fn ask_confirm(&mut self, question: String, action: Confirm) {
-        self.confirm = Some(action);
+        self.tabs[self.active].confirm = Some(action);
         self.stop_speaking();
         let m = format!("{question} {}", self.tr("Nói có hoặc không.", "Say yes or no."));
         self.heard = m.clone();
@@ -1265,7 +1451,7 @@ impl Engine {
     }
 
     fn resolve_confirm(&mut self, yes: bool) {
-        let Some(action) = self.confirm.take() else { return };
+        let Some(action) = self.tabs[self.active].confirm.take() else { return };
         if !yes {
             let m = self.tr("Vâng, tôi huỷ.", "Okay, cancelled.");
             self.say(&m);
@@ -1279,7 +1465,7 @@ impl Engine {
             Confirm::DismissAndSend(text) => {
                 if self.running() {
                     self.press("esc");
-                    self.pending.push((Instant::now() + Duration::from_millis(500), Pending::SendText(text)));
+                    self.tabs[self.active].pending.push((Instant::now() + Duration::from_millis(500), Pending::SendText(text)));
                 }
             }
         }
@@ -1288,7 +1474,7 @@ impl Engine {
     /// Mở trợ lý. Đang chạy đúng trợ lý đó: đọc tình hình. Đang chạy trợ lý khác: hỏi trước khi đóng nó.
     fn request_open(&mut self, id: &str) {
         let Some(i) = self.agents.iter().position(|a| a.id == id) else { return };
-        if self.running() && self.agent == i {
+        if self.running() && self.tabs[self.active].agent == i {
             self.read_status();
         } else if self.running() {
             let (cur, next) = (self.agent().title.clone(), self.agents[i].title.clone());
@@ -1333,7 +1519,7 @@ impl Engine {
             return;
         }
         let ctrl_c = ids.iter().filter(|i| *i == "ctrl-c").count();
-        let recent = self.last_ctrl_c.is_some_and(|t| t.elapsed() < Duration::from_secs(5));
+        let recent = self.tabs[self.active].last_ctrl_c.is_some_and(|t| t.elapsed() < Duration::from_secs(5));
         if ids.iter().any(|i| i == "ctrl-d") || ctrl_c >= 2 || (ctrl_c == 1 && recent) {
             let t = self.agent().title.clone();
             let q = self.tr(&format!("Lệnh này có thể thoát {t}. Bạn chắc chứ?"), &format!("This may quit {t}. Are you sure?"));
@@ -1357,11 +1543,11 @@ impl Engine {
         };
         match screen::answer(&q, yes) {
             Answer::Text { text } => {
-                if let Some(p) = self.pty.clone() {
+                if let Some(p) = self.tabs[self.active].pty.clone() {
                     let t = text.clone();
                     std::thread::spawn(move || p.send(&t, true));
                     self.flash(&format!("{text} ⏎"), true);
-                    self.typed = 0;
+                    self.tabs[self.active].typed = 0;
                     self.arm_reply("");
                 }
             }
@@ -1373,13 +1559,13 @@ impl Engine {
     /// (nếu cứ gõ câu + Enter vào menu thì Enter sẽ chọn mục đang sáng, thường là "Yes").
     fn send_command(&mut self, text: &str) {
         if !self.running() {
-            let idx = self.agents.iter().position(|a| a.id == self.cfg.default_agent).unwrap_or(self.agent);
+            let idx = self.agents.iter().position(|a| a.id == self.cfg.default_agent).unwrap_or(self.tabs[self.active].agent);
             self.launch(idx);
             if self.running() {
                 let t = self.agent().title.clone();
                 let m = self.tr(&format!("Chưa có phiên. Tôi mở {t} rồi gửi lệnh của bạn."), &format!("No session yet. Opening {t}, then I'll send your command."));
                 self.say(&m);
-                self.queued = Some((text.to_string(), Instant::now()));
+                self.tabs[self.active].queued = Some((text.to_string(), Instant::now()));
             }
             return;
         }
@@ -1399,28 +1585,28 @@ impl Engine {
         let Some(k) = keys::key_bytes(id) else { return };
         self.raw(&k);
         if ["esc", "enter", "ctrl-c"].contains(&id) {
-            self.typed = 0;
+            self.tabs[self.active].typed = 0;
         }
         if id == "ctrl-c" {
-            self.last_ctrl_c = Some(Instant::now());
+            self.tabs[self.active].last_ctrl_c = Some(Instant::now());
         }
         // Chọn / xác nhận trên menu của CLI: cũng đọc phản hồi. Esc / Ctrl+C: thôi chờ.
         if id == "enter" || id.starts_with("digit:") || id == "yes" || id == "no" {
             self.arm_reply("");
         }
         if id == "esc" || id == "ctrl-c" {
-            self.reply = None;
+            self.tabs[self.active].reply = None;
         }
     }
 
     fn send_to_cli(&mut self, text: &str) {
-        let Some(p) = self.pty.clone() else {
+        let Some(p) = self.tabs[self.active].pty.clone() else {
             let m = self.tr("Chưa có phiên nào. Hãy gõ: mở Kiro, hoặc mở Claude.", "No session yet. Type: open Kiro, or open Claude.");
             self.say(&m);
             return;
         };
         self.arm_reply(text);
-        self.typed = 0;
+        self.tabs[self.active].typed = 0;
         let t = text.to_string();
         std::thread::spawn(move || p.send(&t, true));
         self.flash("⏎", false);
@@ -1431,12 +1617,12 @@ impl Engine {
 
     // ---------- Dừng / làm theo gợi ý ----------
     fn stop(&mut self, interrupt: bool) {
-        self.reply = None;
+        self.tabs[self.active].reply = None;
         self.stop_speaking();
         // "Dừng" lúc trợ lý đang chạy: gửi Esc để nó dừng làm việc.
         if interrupt && self.running() && self.cli_busy() {
             self.raw(&[27]);
-            self.typed = 0;
+            self.tabs[self.active].typed = 0;
             let t = self.agent().title.clone();
             let m = self.tr(&format!("Đã dừng {t}."), &format!("Stopped {t}."));
             self.say(&m);
@@ -1446,7 +1632,7 @@ impl Engine {
     /// Gợi ý đang hiện trong ô nhập (chữ mờ sau con trỏ, nhấn Tab để nhận). None nếu không có.
     fn suggestion_text(&self) -> Option<String> {
         let (line, col) = self.cursor_position()?;
-        let l = self.lines.get(line)?;
+        let l = self.tabs[self.active].lines.get(line)?;
         let mut w = 0;
         let mut out = String::new();
         for r in l {
@@ -1472,7 +1658,7 @@ impl Engine {
             return;
         };
         self.raw(&[9]);
-        self.pending.push((Instant::now() + Duration::from_millis(150), Pending::EnterAfterTab));
+        self.tabs[self.active].pending.push((Instant::now() + Duration::from_millis(150), Pending::EnterAfterTab));
         let shown = if s.chars().count() > 200 { format!("{}…", s.chars().take(200).collect::<String>()) } else { s };
         let m = self.tr(&format!("Đã làm theo gợi ý của {title} {shown}"), &format!("Followed {title}'s suggestion: {shown}"));
         self.say(&m);
@@ -1481,31 +1667,40 @@ impl Engine {
     // ---------- Đọc kết quả ----------
     fn arm_reply(&mut self, text: &str) {
         let now = Instant::now();
-        self.reply = Some(Reply { lines: vec![], sent: text.to_string(), due: now + Duration::from_millis(2500), deadline: now + Duration::from_secs(300) });
+        self.tabs[self.active].reply = Some(Reply { lines: vec![], sent: text.to_string(), due: now + Duration::from_millis(2500), deadline: now + Duration::from_secs(300) });
         self.phase = Phase::Working;
-        self.last_change = now;
+        self.tabs[self.active].last_change = now;
         self.dirty = true;
     }
 
     // Đọc hiểu màn hình: dùng chung với bản macOS (core/src/brain/screen.rs).
     fn cli_busy(&self) -> bool {
-        screen::cli_busy(&self.screen)
+        self.cli_busy_at(self.active)
+    }
+    fn cli_busy_at(&self, i: usize) -> bool {
+        screen::cli_busy(&self.tabs[i].screen)
     }
     fn clean_lines(&self, text: &str, keep_auto: bool) -> Vec<String> {
         screen::clean_lines(text, keep_auto, self.vi())
     }
     fn screen_tail(&self, n: usize) -> String {
-        screen::screen_tail(&self.screen, n, self.vi())
+        screen::screen_tail(&self.tabs[self.active].screen, n, self.vi())
     }
     fn status_tail(&self, n: usize) -> String {
-        screen::status_tail(&self.screen, n, self.vi())
+        self.status_tail_at(self.active, n)
+    }
+    fn status_tail_at(&self, i: usize, n: usize) -> String {
+        screen::status_tail(&self.tabs[i].screen, n, self.vi())
     }
     fn cli_question(&self) -> Option<String> {
-        screen::cli_question(&self.screen, self.vi())
+        self.cli_question_at(self.active)
+    }
+    fn cli_question_at(&self, i: usize) -> Option<String> {
+        screen::cli_question(&self.tabs[i].screen, self.vi())
     }
 
     fn read_reply(&mut self) {
-        let Some(r) = self.reply.take() else { return };
+        let Some(r) = self.tabs[self.active].reply.take() else { return };
         if self.phase == Phase::Working {
             self.phase = Phase::Ready;
         }
@@ -1514,14 +1709,14 @@ impl Engine {
             return;
         }
         if !r.lines.is_empty() {
-            self.last_reply_all = r.lines.clone();
+            self.tabs[self.active].last_reply_all = r.lines.clone();
         }
         let title = self.agent().title.clone();
         // Hết hạn chờ mà CLI vẫn bận: đọc tạm, khi CLI xong sẽ báo thêm.
-        self.watch_finish = self.cli_busy() && self.cli_question().is_none();
+        self.tabs[self.active].watch_finish = self.cli_busy() && self.cli_question().is_none();
         if let Some(q) = self.cli_question() {
-            self.alerted = q.clone();
-            self.last_agent_text = q.clone();
+            self.tabs[self.active].alerted = q.clone();
+            self.tabs[self.active].last_agent_text = q.clone();
             let m = format!("{}\n{}", self.tr(&format!("{title} hỏi:"), &format!("{title} asks:")), q);
             self.say(&m);
             return;
@@ -1530,43 +1725,74 @@ impl Engine {
         if t.is_empty() {
             return;
         }
-        self.last_agent_text = t.clone();
+        self.tabs[self.active].last_agent_text = t.clone();
         let m = format!("{}\n{}", self.tr(&format!("{title} trả lời:"), &format!("{title} says:")), t);
         self.say(&m);
     }
 
-    /// Màn hình đứng yên 1,5 giây: CLI có đang hỏi / vừa xong việc không.
-    fn check_attention(&mut self) {
-        if !self.cfg.alert_prompts || !self.running() || self.reply.is_some() {
+    /// Tab nền đang chờ câu trả lời: khi CLI im và hết bận thì coi như đã xong, để `check_attention` báo.
+    /// (Tab nền không đọc to câu trả lời, nhưng vẫn phải báo khi trợ lý làm xong việc vừa giao.)
+    fn settle_background_reply(&mut self, i: usize, now: Instant) {
+        let Some(r) = self.tabs[i].reply.as_ref().filter(|r| now >= r.due) else { return };
+        if self.cli_busy_at(i) && self.cli_question_at(i).is_none() && now < r.deadline {
+            self.tabs[i].reply.as_mut().unwrap().due = now + Duration::from_millis(2500);
+        } else {
+            let t = &mut self.tabs[i];
+            t.reply = None;
+            t.watch_finish = true;
+            t.watch_due = Some(now);
+        }
+    }
+
+    /// Màn hình tab `i` đứng yên 1,5 giây: CLI có đang hỏi / vừa xong việc không.
+    /// Tab nền: đánh dấu `attention`, và nếu bật nhắc thì đọc to kèm "Tab N: ".
+    fn check_attention(&mut self, i: usize) {
+        let bg = i != self.active;
+        if self.tabs[i].pty.is_none() || (!bg && (!self.cfg.alert_prompts || self.tabs[i].reply.is_some())) {
             return;
         }
-        let q = self.cli_question();
+        let q = self.cli_question_at(i);
         if q.is_none() {
-            self.alerted.clear();
+            self.tabs[i].alerted.clear();
         }
-        if self.cfg.muted || self.phase == Phase::Speaking {
+        if !bg && (self.cfg.muted || self.phase == Phase::Speaking) {
             return;
         }
-        let title = self.agent().title.clone();
+        // Chỉ đọc to / kêu khi bật nhắc, không tắt tiếng, và loa đang rảnh.
+        let speak = self.cfg.alert_prompts && !self.cfg.muted && self.phase != Phase::Speaking;
+        let title = self.agents[self.tabs[i].agent].title.clone();
+        let prefix = if bg { format!("Tab {}: ", i + 1) } else { String::new() };
         if let Some(q) = q {
-            if fold(&q) != fold(&self.alerted) {
-                self.alerted = q.clone();
-                self.watch_finish = false;
-                self.last_agent_text = q.clone();
-                self.actions.push(HostAction::Sound { name: "ping".into() });
-                let m = format!("{}\n{}", self.tr(&format!("{title} đang hỏi:"), &format!("{title} is asking:")), q);
-                self.say(&m);
+            if fold(&q) != fold(&self.tabs[i].alerted) {
+                self.tabs[i].alerted = q.clone();
+                self.tabs[i].watch_finish = false;
+                self.tabs[i].last_agent_text = q.clone();
+                if bg {
+                    self.tabs[i].attention = true;
+                    self.dirty = true;
+                }
+                if speak {
+                    self.actions.push(HostAction::Sound { name: "ping".into() });
+                    let m = format!("{prefix}{}\n{}", self.tr(&format!("{title} đang hỏi:"), &format!("{title} is asking:")), q);
+                    self.say(&m);
+                }
             }
             return;
         }
-        if self.watch_finish && !self.cli_busy() {
-            self.watch_finish = false;
-            self.actions.push(HostAction::Sound { name: "done".into() });
-            let t = self.status_tail(5);
-            self.last_agent_text = t.clone();
-            let head = self.tr(&format!("{title} đã xong."), &format!("{title} is done."));
-            let m = if t.is_empty() { head } else { format!("{head}\n{t}") };
-            self.say(&m);
+        if self.tabs[i].watch_finish && !self.cli_busy_at(i) {
+            self.tabs[i].watch_finish = false;
+            if bg {
+                self.tabs[i].attention = true;
+                self.dirty = true;
+            }
+            if speak {
+                self.actions.push(HostAction::Sound { name: "done".into() });
+                let t = self.status_tail_at(i, 5);
+                self.tabs[i].last_agent_text = t.clone();
+                let head = self.tr(&format!("{title} đã xong."), &format!("{title} is done."));
+                let m = if t.is_empty() { format!("{prefix}{head}") } else { format!("{prefix}{head}\n{t}") };
+                self.say(&m);
+            }
         }
     }
 
@@ -1584,7 +1810,7 @@ impl Engine {
         } else {
             format!("{}\n{}", self.tr(&format!("Đang chạy {title}, tình hình là:"), &format!("{title} is running, here's where it stands:")), t)
         };
-        self.last_agent_text = t;
+        self.tabs[self.active].last_agent_text = t;
         self.say(&m);
     }
 
@@ -1611,7 +1837,7 @@ impl Engine {
 
     // ---------- Chuyển thư mục ----------
     fn find_folders(&mut self, name: &str) {
-        self.dir_choices.clear();
+        self.tabs[self.active].dir_choices.clear();
         let tx = self.atx.clone();
         let name = name.to_string();
         std::thread::spawn(move || {
@@ -1637,7 +1863,7 @@ impl Engine {
                     &format!("I found {} folders named {name}, in: {list}. Which number?", found.len()),
                 );
                 self.heard = found.iter().enumerate().map(|(i, p)| format!("{}. {}", i + 1, p)).collect::<Vec<_>>().join("   ");
-                self.dir_choices = found;
+                self.tabs[self.active].dir_choices = found;
                 self.say(&m);
             }
         }
@@ -1666,6 +1892,13 @@ pub fn approval_step(screen: &str) -> Option<ApprovalStep> {
     }
     let lines: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
     let tail = &lines[lines.len().saturating_sub(16)..];
+    // Subagent chờ duyệt ("N tool approval pending"): chọn "(a) Approve all pending" (không chọn "(f)" tự duyệt về sau).
+    if let Some(h) = tail.iter().rposition(|l| l.to_lowercase().contains("approval pending")) {
+        let opts = &tail[h + 1..(h + 6).min(tail.len())];
+        let a = opts.iter().position(|l| l.contains("(a)") && l.contains("Approve all pending"))?;
+        let sel = opts.iter().position(|l| selected(l))?;
+        return Some(if a == sel { ApprovalStep::Enter } else { ApprovalStep::Move(a as i32 - sel as i32) });
+    }
     // Bước 2 (sau "Create allow rule"): menu chọn phạm vi luật, chọn "Trust entire tool (...)".
     if let Some(t) = tail.iter().position(|l| label(l).starts_with("Trust entire tool")) {
         let lo = t.saturating_sub(4);
@@ -1798,13 +2031,13 @@ mod tests {
         assert!(e.running());
         // "dùng" không phải "dừng": chuyển cho trợ lý, không dừng.
         e.submit("dùng Redis đi");
-        assert!(e.reply.is_some(), "câu phải được gửi cho trợ lý");
+        assert!(e.tabs[e.active].reply.is_some(), "câu phải được gửi cho trợ lý");
         e.submit("đóng phiên");
-        assert!(e.running() && e.confirm.is_some(), "phải hỏi trước khi đóng");
+        assert!(e.running() && e.tabs[e.active].confirm.is_some(), "phải hỏi trước khi đóng");
         e.submit("không");
-        assert!(e.running() && e.confirm.is_none());
+        assert!(e.running() && e.tabs[e.active].confirm.is_none());
         e.submit("mở Kiro");
-        assert!(matches!(e.confirm, Some(Confirm::Open(_))), "đang chạy Cat: hỏi trước khi mở Kiro");
+        assert!(matches!(e.tabs[e.active].confirm, Some(Confirm::Open(_))), "đang chạy Cat: hỏi trước khi mở Kiro");
         e.submit("thôi");
         assert!(e.running() && e.agent().id == "cat");
         e.submit("đóng phiên");
@@ -1837,8 +2070,8 @@ mod tests {
     #[test]
     fn suggestion_is_text_after_cursor() {
         let mut e = engine();
-        e.lines = ansi::parse_lines("│ > \x1b[7mw\x1b[0mrite tests      │");
-        e.cursor = Some((0, 0, false));
+        e.tabs[e.active].lines = ansi::parse_lines("│ > \x1b[7mw\x1b[0mrite tests      │");
+        e.tabs[e.active].cursor = Some((0, 0, false));
         assert_eq!(e.suggestion_text().as_deref(), Some("write tests"));
     }
 
@@ -1877,6 +2110,10 @@ mod tests {
         assert_eq!(approval_step("Create allow rule\n❯ Trust path /tmp/*\n  Trust entire tool (Read)\n  Cancel\n"), Some(ApprovalStep::Move(1)));
         assert_eq!(approval_step("Create allow rule\n  Trust path /tmp/*\n❯ Trust entire tool (Read)\n  Cancel\n"), Some(ApprovalStep::Enter));
         assert_eq!(approval_step("Trust entire tool (Read)\n"), None);
+        let sub = "⚠ 1 tool approval pending\n❯ (a) Approve all pending\n  (f) Approve all pending and auto-approve future subagent requests\n  (c) Configure individually (agent monitor)\n  (x) Exit (cancel subagents)\n";
+        assert_eq!(approval_step(sub), Some(ApprovalStep::Enter));
+        let sub2 = "⚠ 2 tools approval pending\n  (a) Approve all pending\n❯ (f) Approve all pending and auto-approve future subagent requests\n  (c) Configure individually (agent monitor)\n";
+        assert_eq!(approval_step(sub2), Some(ApprovalStep::Move(-1)));
         let diff: String = (0..30).map(|i| format!("+ line {i}\n")).collect();
         assert_eq!(approval_step(&format!("Write File requires approval\n{diff}\n❯ Allow once\n  Deny once\n  Create allow rule\n")), Some(ApprovalStep::Move(2)));
         assert_eq!(quote_paths("/a b/c.png\n/it's"), " '/a b/c.png' '/it'\\''s'");
@@ -1901,5 +2138,149 @@ mod tests {
         assert!(e.snapshot().settings.auto_approve);
         e.submit("tắt tự duyệt");
         assert!(!e.snapshot().settings.auto_approve);
+    }
+
+    #[cfg(unix)]
+    fn cat_engine() -> Engine {
+        let mut e = engine();
+        e.cfg.custom_agents.push(Agent { id: "cat".into(), title: "Cat".into(), voice: "Open Cat".into(), command: "cat".into(), builtin: false });
+        e.reload_agents();
+        e
+    }
+
+    #[test]
+    fn tab_create_select_close() {
+        let mut e = engine();
+        e.tabs[0].dir = std::env::temp_dir().to_string_lossy().into_owned();
+        e.cfg.work_dir = e.tabs[0].dir.clone();
+        assert_eq!((e.snapshot().tabs.len(), e.snapshot().active_tab), (1, 0));
+        e.new_tab();
+        e.new_tab();
+        let s = e.snapshot();
+        assert_eq!((s.tabs.len(), s.active_tab), (3, 2));
+        // Tab mới mở ở thư mục của tab đang chọn, chưa chạy trợ lý.
+        assert_eq!(e.tabs[2].dir, e.tabs[0].dir);
+        assert!(s.tabs.iter().all(|t| !t.running && !t.attention && t.title == t.dir_label));
+        e.select_tab(1);
+        assert_eq!(e.snapshot().active_tab, 1);
+        e.select_tab(9); // chỉ số sai: bỏ qua
+        assert_eq!(e.snapshot().active_tab, 1);
+        // Đóng tab trước tab đang chọn: tab đang chọn vẫn là cùng một tab.
+        e.close_tab(0);
+        assert_eq!((e.snapshot().tabs.len(), e.snapshot().active_tab), (2, 0));
+        e.close_tab(1);
+        assert_eq!((e.snapshot().tabs.len(), e.snapshot().active_tab), (1, 0));
+        // Đóng tab cuối: còn lại một tab trống, cùng thư mục.
+        let dir = e.tabs[0].dir.clone();
+        e.close_tab(0);
+        assert_eq!((e.snapshot().tabs.len(), e.snapshot().active_tab), (1, 0));
+        assert_eq!(e.tabs[0].dir, dir);
+    }
+
+    #[test]
+    fn tab_move_keeps_active_tab() {
+        let mut e = engine();
+        e.tabs[0].dir = "/a".into();
+        e.new_tab();
+        e.new_tab();
+        e.new_tab();
+        for (i, d) in ["/b", "/c", "/d"].iter().enumerate() {
+            e.tabs[i + 1].dir = (*d).into();
+        }
+        let dirs = |e: &Engine| e.tabs.iter().map(|t| t.dir.clone()).collect::<Vec<_>>().join("");
+        assert_eq!((dirs(&e), e.active), ("/a/b/c/d".to_string(), 3));
+        // Kéo tab đang chọn (d) về đầu: vẫn là d.
+        e.move_tab(3, 0);
+        assert_eq!((dirs(&e), e.active), ("/d/a/b/c".to_string(), 0));
+        // Kéo tab khác qua tab đang chọn: tab đang chọn vẫn là d, chỉ đổi chỉ số.
+        e.move_tab(2, 0);
+        assert_eq!((dirs(&e), e.active), ("/b/d/a/c".to_string(), 1));
+        e.move_tab(0, 3);
+        assert_eq!((dirs(&e), e.active), ("/d/a/c/b".to_string(), 0));
+        // Chỉ số sai hoặc không đổi chỗ: bỏ qua.
+        e.move_tab(0, 9);
+        e.move_tab(9, 0);
+        e.move_tab(1, 1);
+        assert_eq!((dirs(&e), e.active), ("/d/a/c/b".to_string(), 0));
+    }
+
+    #[test]
+    fn tab_directory_follows_active_tab() {
+        let mut e = engine();
+        let tmp = std::env::temp_dir().to_string_lossy().into_owned();
+        let first = e.cfg.work_dir.clone();
+        e.new_tab();
+        e.set_work_dir(&tmp);
+        assert_eq!(e.cfg.work_dir, tmp);
+        assert_eq!(e.tabs[0].dir, first, "tab cũ giữ thư mục của nó");
+        e.select_tab(0);
+        assert_eq!(e.cfg.work_dir, first);
+        e.select_tab(1);
+        assert_eq!(e.cfg.work_dir, tmp);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn tab_state_is_isolated() {
+        let mut e = cat_engine();
+        e.open_agent("cat");
+        e.tabs[0].screen = "tab một".into();
+        e.tabs[0].lines = ansi::parse_lines("tab một");
+        e.new_tab();
+        let s = e.snapshot();
+        assert!(s.rows.is_empty() && !s.session_running, "tab mới trống");
+        assert_eq!(s.tabs.iter().map(|t| t.running).collect::<Vec<_>>(), vec![true, false]);
+        assert_eq!(s.tabs[0].title, format!("Cat • {}", s.tabs[0].dir_label));
+        assert!(!e.key_text("x", false, false), "tab mới chưa có phiên: không nhận phím");
+        e.select_tab(0);
+        let s = e.snapshot();
+        assert!(s.session_running);
+        assert_eq!(s.rows[0][0].text, "tab một");
+        e.close_tab(0);
+        assert!(!e.snapshot().session_running);
+        assert!(e.tabs[0].screen.is_empty());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn auto_approve_runs_for_background_tab() {
+        let mut e = cat_engine();
+        e.open_agent("cat");
+        e.new_tab(); // tab 0 thành tab nền
+        assert_eq!(e.active, 1);
+        e.set_auto_approve(true);
+        assert!(e.tabs.iter().all(|t| t.approve_due.is_some()), "tự duyệt áp dụng cho mọi tab");
+        e.tabs[0].screen = "Read File requires approval\n\n❯ Allow once\n  Deny once\n  Create allow rule\n".into();
+        e.tick();
+        assert!(e.tabs[0].approve_move.is_some(), "tab nền phải được chọn Create allow rule");
+        assert!(e.tabs[0].reply.is_none(), "tab nền không theo dõi câu trả lời");
+        assert!(e.tabs[1].approve_move.is_none());
+        e.set_auto_approve(false);
+        assert!(e.tabs.iter().all(|t| t.approve_due.is_none()));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn background_tab_question_marks_attention() {
+        let mut e = cat_engine();
+        e.cfg.alert_prompts = true;
+        e.cfg.muted = false;
+        e.open_agent("cat");
+        e.new_tab();
+        e.speech_ended(); // lời "Đang mở Cat" đã đọc xong
+        e.take_actions();
+        e.tabs[0].screen = "Run this command?\n(y/n)".into();
+        e.tabs[0].watch_due = Some(Instant::now());
+        e.tick();
+        assert!(e.snapshot().tabs[0].attention);
+        assert!(!e.snapshot().tabs[1].attention);
+        let spoken = e.take_actions().into_iter().find_map(|a| match a {
+            HostAction::Speak { text, .. } => Some(text),
+            _ => None,
+        });
+        assert!(spoken.is_some_and(|t| t.starts_with("Tab 1: ")));
+        // Chọn tab thì xoá cờ chú ý.
+        e.select_tab(0);
+        assert!(!e.snapshot().tabs[0].attention);
     }
 }

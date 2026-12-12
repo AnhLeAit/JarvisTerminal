@@ -7,6 +7,7 @@ mod icons;
 mod icons_extra;
 mod settings_window;
 mod speech;
+mod tabs;
 mod terminal;
 mod ui;
 mod visuals;
