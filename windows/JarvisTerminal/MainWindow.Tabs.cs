@@ -30,6 +30,7 @@ public sealed partial class MainWindow
         public TextBlock Title = new();
         public TextBlock Hint = new();
         public Button Close = new();
+        public bool CloseHover;
         public TranslateTransform Move = new();
         public string Text = "";
         /// <summary>Vị trí Canvas.Left hiện tại; độ lệch còn lại (đang trượt về ô của tab) nằm trong Move.X.</summary>
@@ -91,23 +92,26 @@ public sealed partial class MainWindow
 
     bool _closeAsking;
 
-    /// Hỏi trước khi đóng một tab (nút × trên tab, Ctrl+W).
+    /// Đóng một tab (nút × trên tab, Ctrl+W): tab đang chạy trợ lý thì hỏi trước, không thì đóng luôn.
     async System.Threading.Tasks.Task ConfirmCloseTab(int i)
     {
         if (_closeAsking || i < 0 || i >= Snap.Tabs.Count) return;
         var t = Snap.Tabs[i];
+        if (!t.Running) { Native.jb_close_tab(E, i); Refresh(); return; }
         var dlg = new ContentDialog
         {
             XamlRoot = Content.XamlRoot,
             Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
             Title = Tr($"Đóng tab “{t.Title}”?", $"Close tab “{t.Title}”?"),
-            Content = t.Running
-                ? Tr("Phiên trợ lý đang chạy trong tab này sẽ bị dừng.", "The assistant session running in this tab will be stopped.")
-                : Tr("Terminal trong tab này sẽ bị đóng.", "The terminal in this tab will be closed."),
+            Content = Tr("Phiên trợ lý đang chạy trong tab này sẽ bị dừng.", "The assistant session running in this tab will be stopped."),
             PrimaryButtonText = Tr("Đóng tab", "Close Tab"),
             CloseButtonText = Tr("Huỷ", "Cancel"),
-            DefaultButton = ContentDialogButton.Primary,
+            // Chỉ chữ đỏ, không nền nhấn mạnh: không đặt nút mặc định (nút mặc định được tô màu accent).
+            DefaultButton = ContentDialogButton.None,
         };
+        var red = new Style(typeof(Button)) { BasedOn = (Style)Application.Current.Resources["DefaultButtonStyle"] };
+        red.Setters.Add(new Setter(Control.ForegroundProperty, new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 0xE8, 0x11, 0x23))));
+        dlg.PrimaryButtonStyle = red;
         _closeAsking = true;
         try
         {
@@ -167,15 +171,16 @@ public sealed partial class MainWindow
         it.Hint.Opacity = 0.7;
         it.Hint.HorizontalAlignment = HorizontalAlignment.Right;
         it.Hint.VerticalAlignment = VerticalAlignment.Center;
-        it.Close.Content = new IconView { Icon = "xmark", Size = 9 };
-        it.Close.Width = it.Close.Height = 20;
+        it.Close.Content = new IconView { Icon = "xmark", Size = 8 };
+        it.Close.Template = FlatButtonTemplate.Value;
+        it.Close.Width = it.Close.Height = 18;
         it.Close.Padding = new Thickness(0);
         it.Close.CornerRadius = new CornerRadius(10);
         it.Close.HorizontalAlignment = HorizontalAlignment.Right;
         it.Close.VerticalAlignment = VerticalAlignment.Center;
-        it.Close.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        it.Close.BorderThickness = new Thickness(0);
         it.Close.IsTabStop = false;
+        it.Close.PointerEntered += (_, _) => { it.CloseHover = true; StyleTabs(); };
+        it.Close.PointerExited += (_, _) => { it.CloseHover = false; StyleTabs(); };
         it.Close.AllowFocusOnInteraction = false;
         it.Close.Click += (_, _) => _ = ConfirmCloseTab(_tabItems.IndexOf(it));
 
@@ -218,17 +223,22 @@ public sealed partial class MainWindow
         if (sig == _tabSig) return;
         _tabSig = sig;
         _tabFg = fg;
+        _tabDark = s.Dark;
 
         if (_tabAdd == null)
         {
+            // Nút + kiểu kính (như macOS): nền mờ theo màu khung terminal, viền sáng mảnh; rê chuột thì đậm hơn.
             _tabAdd = new Button
             {
-                Content = new IconView { Icon = "plus-circle", Size = 16 },
-                Width = TabPlus, Height = TabPlus, Padding = new Thickness(0), CornerRadius = new CornerRadius(TabPlus / 2),
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
+                Content = new IconView { Icon = "plus", Size = 13 },
+                Template = FlatButtonTemplate.Value,
+                Width = TabPlus - 2, Height = TabPlus - 2, Padding = new Thickness(0), CornerRadius = new CornerRadius((TabPlus - 2) / 2),
+                BorderThickness = new Thickness(1),
                 IsTabStop = false, AllowFocusOnInteraction = false,
             };
             _tabAdd.Click += (_, _) => { Native.jb_new_tab(E); Refresh(); };
+            _tabAdd.PointerEntered += (_, _) => { _plusHover = true; StyleTabs(); };
+            _tabAdd.PointerExited += (_, _) => { _plusHover = false; StyleTabs(); };
             TabBar.Children.Add(_tabAdd);
             TabBar.SizeChanged += (_, _) => LayoutTabs(false);
         }
@@ -268,12 +278,30 @@ public sealed partial class MainWindow
     }
 
     Windows.UI.Color _tabFg = Microsoft.UI.Colors.White;
+    bool _tabDark, _plusHover;
+
+    /// <summary>Nút không có hiệu ứng rê chuột / nhấn của WinUI: màu nền, chữ do code đặt (StyleTabs).</summary>
+    static readonly Lazy<ControlTemplate> FlatButtonTemplate = new(() => (ControlTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+        "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'>" +
+        "<ContentPresenter Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' " +
+        "BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='{TemplateBinding CornerRadius}' Padding='{TemplateBinding Padding}' " +
+        "Foreground='{TemplateBinding Foreground}' Content='{TemplateBinding Content}' " +
+        "HorizontalContentAlignment='Center' VerticalContentAlignment='Center' /></ControlTemplate>"));
+
+    static SolidColorBrush Argb(byte a, Windows.UI.Color c) => new(Windows.UI.Color.FromArgb(a, c.R, c.G, c.B));
 
     /// <summary>Trạng thái hiển thị từng tab: đang mở / rê chuột / vạch ngăn / chữ.</summary>
     void StyleTabs()
     {
         int n = _tabItems.Count;
         var fg = _tabFg;
+        if (_tabAdd != null)
+        {
+            var glass = _tabDark ? Microsoft.UI.Colors.Black : Microsoft.UI.Colors.White;
+            _tabAdd.Background = Argb(_plusHover ? (byte)0xC0 : (byte)0x73, glass);
+            _tabAdd.BorderBrush = Argb(_tabDark ? (byte)0x33 : (byte)0x80, Microsoft.UI.Colors.White);
+            _tabAdd.Foreground = Argb(_plusHover ? (byte)0xFF : (byte)0xD9, fg);
+        }
         for (int k = 0; k < n; k++)
         {
             var it = _tabItems[k];
@@ -290,6 +318,14 @@ public sealed partial class MainWindow
             it.Title.FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Medium;
             it.Hint.Visibility = active || hovered ? Visibility.Collapsed : Visibility.Visible;
             it.Close.Visibility = active || hovered ? Visibility.Visible : Visibility.Collapsed;
+            // Nút đóng: tab đang mở màu đỏ, tab không mở màu xanh (viền sáng như kính vì nằm trên nền cực quang);
+            // rê chuột vào nút thì nền đậm, dấu × trắng.
+            // Đỏ / xanh theo theme sáng / tối, như màu hệ thống của macOS.
+            var tint = active ? Visuals.Hex(_tabDark ? 0xff453au : 0xff3b30u) : Visuals.Hex(_tabDark ? 0x0a84ffu : 0x007affu);
+            it.Close.Background = Argb(it.CloseHover ? (byte)0xE6 : (byte)0x24, tint);
+            it.Close.Foreground = it.CloseHover ? new SolidColorBrush(Microsoft.UI.Colors.White) : Argb(0xFF, tint);
+            it.Close.BorderThickness = new Thickness(active ? 0 : 1);
+            it.Close.BorderBrush = Argb(_tabDark ? (byte)0x40 : (byte)0x80, Microsoft.UI.Colors.White);
             Canvas.SetZIndex(it.Root, _tabDrag is { Started: true } d && d.Item == it ? 2 : active ? 1 : 0);
             FitTitle(it);
         }

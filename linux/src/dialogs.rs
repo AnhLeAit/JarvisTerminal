@@ -383,14 +383,15 @@ pub fn edit_agent(ui: &Rc<Ui>, agent: Option<&AgentView>) {
     dlg.present(Some(&ui.window));
 }
 
-/// Hỏi trước khi đóng một tab (nút × trên tab, Ctrl+W).
+/// Đóng một tab (nút × trên tab, Ctrl+W): tab đang chạy trợ lý thì hỏi trước, không thì đóng luôn.
 pub fn confirm_close_tab(ui: &Rc<Ui>, i: usize) {
     let Some(t) = ui.engine.borrow().snapshot().tabs.into_iter().nth(i) else { return };
-    let body = if t.running {
-        ui.tr("Phiên trợ lý đang chạy trong tab này sẽ bị dừng.", "The assistant session running in this tab will be stopped.")
-    } else {
-        ui.tr("Terminal trong tab này sẽ bị đóng.", "The terminal in this tab will be closed.")
-    };
+    if !t.running {
+        ui.engine.borrow_mut().close_tab(i);
+        ui.refresh_force();
+        return;
+    }
+    let body = ui.tr("Phiên trợ lý đang chạy trong tab này sẽ bị dừng.", "The assistant session running in this tab will be stopped.");
     let dlg = adw::AlertDialog::builder()
         .heading(ui.tr(&format!("Đóng tab “{}”?", t.title), &format!("Close tab “{}”?", t.title)))
         .body(body)

@@ -62,11 +62,26 @@ button.tab-add {
   padding: 3px;
   margin: 0;
   border-radius: 999px;
+  transition: background 120ms ease, color 120ms ease;
 }
 
 button.tab-close image {
-  -gtk-icon-size: 10px;
+  -gtk-icon-size: 9px;
 }
+
+/* Nút + kiểu kính (như macOS): nền mờ sáng, viền sáng mảnh, bóng nhẹ; rê chuột thì sáng hơn. */
+button.tab-add {
+  padding: 5px;
+  background: alpha(@window_bg_color, 0.45);
+  border: 1px solid alpha(white, 0.3);
+  box-shadow: inset 0 1px alpha(white, 0.35), 0 1px 3px alpha(black, 0.15);
+}
+button.tab-add image { -gtk-icon-size: 13px; }
+button.tab-add:hover { background: alpha(@window_bg_color, 0.75); }
+button.tab-add:active { background: alpha(@window_bg_color, 0.9); }
+
+/* Nút đóng: tab đang mở màu đỏ, tab không mở màu xanh. Màu theo theme sáng / tối đặt động trong ui.rs. */
+.tab-item:not(.active) button.tab-close { box-shadow: inset 0 0 0 1px alpha(white, 0.25); }
 
 /* Khung terminal: nền đặt động theo độ trong suốt (ui.rs). Góc trên nhỏ (12) để tab nằm sát và liền với nó, không viền trên. */
 .term-panel {
@@ -318,10 +333,13 @@ button.files-toggle:checked { background: alpha(@accent_bg_color, 0.25); color: 
 /* Khung terminal: viền kéo thả file. */
 textview.jarvis-term.drop-hover { box-shadow: inset 0 0 0 2px alpha(@accent_bg_color, 0.8); }
 
-/* Panel file bên phải terminal: bo 12 px (nhỏ hơn khung terminal), nền đặt động cùng độ trong suốt (ui.rs). */
+/* Panel file bên phải terminal: bo 12 px (nhỏ hơn khung terminal). Nền luôn tối (như macOS) nên chữ luôn sáng,
+   cả khi app ở light mode. */
 .file-panel {
   border-radius: 12px;
   border: 1px solid alpha(currentColor, 0.12);
+  background-color: rgba(0, 0, 0, 0.35);
+  color: #ebebeb;
 }
 .file-panel scrolledwindow { background: transparent; }
 

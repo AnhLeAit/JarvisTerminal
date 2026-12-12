@@ -924,19 +924,21 @@ final class Brain {
     }
 
     /// Đóng tab (dừng phiên của nó). Đóng tab cuối thì còn lại một tab trống.
-    /// Đóng tab từ giao diện (nút ×, ⌘W, menu): hỏi xác nhận trước.
+    /// Đóng tab từ giao diện (nút ×, ⌘W, menu): tab đang chạy trợ lý thì hỏi xác nhận trước, không thì đóng luôn.
     func confirmCloseTab(_ i: Int? = nil) {
         let i = i ?? activeTab
         guard tabs.indices.contains(i) else { return }
         let t = tabs[i]
+        guard t.sessionRunning else { closeTab(i); return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = tr("Đóng tab “\(t.title)”?", "Close tab “\(t.title)”?")
-        alert.informativeText = t.sessionRunning
-            ? tr("Phiên \(t.agent.title) đang chạy trong tab này sẽ bị dừng.", "The \(t.agent.title) session running in this tab will be stopped.")
-            : tr("Terminal trong tab này sẽ bị đóng.", "The terminal in this tab will be closed.")
+        alert.informativeText = tr("Phiên \(t.agent.title) đang chạy trong tab này sẽ bị dừng.", "The \(t.agent.title) session running in this tab will be stopped.")
         let ok = alert.addButton(withTitle: tr("Đóng tab", "Close Tab"))
         ok.hasDestructiveAction = true
+        // Chỉ chữ đỏ, không nền: bỏ vai trò nút mặc định (nút mặc định được tô nền màu).
+        ok.keyEquivalent = ""
+        ok.contentTintColor = .systemRed
         alert.addButton(withTitle: tr("Huỷ", "Cancel"))
         // Tab có thể đã đổi chỗ khi hộp thoại đang mở: tìm lại theo id.
         let done: (NSApplication.ModalResponse) -> Void = { [weak self] r in

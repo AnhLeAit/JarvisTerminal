@@ -135,8 +135,7 @@ impl TabBar {
         // Hai bên thụt 6 px so với khung terminal để chân loe của tab đầu / cuối không đè lên góc bo của khung.
         widget.set_margin_start(6);
         widget.set_margin_end(6);
-        let add = gtk::Button::from_icon_name("jarvis-plus-circle-symbolic");
-        add.add_css_class("flat");
+        let add = gtk::Button::from_icon_name("jarvis-plus-symbolic");
         add.add_css_class("tab-add");
         add.set_focusable(false);
         add.set_size_request(PLUS as i32, PLUS as i32);

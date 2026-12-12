@@ -94,10 +94,11 @@
             </Border>
 
             <!-- Panel file bên phải (như FilePanel.swift): đầu panel, danh sách, chân panel là tóm tắt. -->
+            <!-- Luôn theme tối (như macOS): nền panel tối nên chữ luôn sáng, cả khi app ở light mode. -->
             <Border x:Name="FilesPanel" Grid.Column="1" Width="270" Margin="12,0,0,0" CornerRadius="12" BorderThickness="1"
-                    Visibility="Collapsed"
+                    Visibility="Collapsed" RequestedTheme="Dark"
                     BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                    Background="#59000000">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />

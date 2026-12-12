@@ -786,8 +786,14 @@ impl Ui {
         let base = if s.dark { "0,0,0" } else { "255,255,255" };
         // Chữ tab không mở nằm trên nền cực quang: đổ bóng màu nền để chữ nổi lên.
         let halo = if s.dark { "rgba(0,0,0,0.45)" } else { "rgba(255,255,255,0.6)" };
+        // Đỏ / xanh của nút đóng tab: bản sáng / tối như màu hệ thống của macOS.
+        let (red, blue) = if s.dark { ("#ff453a", "#0a84ff") } else { ("#ff3b30", "#007aff") };
         let panel = format!(
-            ".term-panel, .file-panel {{ background-color: rgba({base},{:.2}); }} .tab-title, .tab-hint {{ text-shadow: 0 0 2px {halo}; }} .tab-item.active .tab-title {{ text-shadow: none; }}",
+            ".term-panel {{ background-color: rgba({base},{:.2}); }} .tab-title, .tab-hint {{ text-shadow: 0 0 2px {halo}; }} .tab-item.active .tab-title {{ text-shadow: none; }} \
+             .tab-item.active button.tab-close {{ color: {red}; background: alpha({red}, 0.14); }} \
+             .tab-item.active button.tab-close:hover {{ color: white; background: alpha({red}, 0.9); }} \
+             .tab-item:not(.active) button.tab-close {{ color: {blue}; background: alpha({blue}, 0.14); }} \
+             .tab-item:not(.active) button.tab-close:hover {{ color: white; background: alpha({blue}, 0.9); }}",
             s.settings.term_alpha
         );
         let c = if s.dark { 0.0 } else { 1.0 };
