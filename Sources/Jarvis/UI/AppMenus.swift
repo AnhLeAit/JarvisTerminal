@@ -54,7 +54,7 @@ import AppKit
         let b = { Brain.shared }
         let tab = menu("Tab", "Tab", [
             item("Tab mới", "New Tab", "t") { b().newTab() },
-            item("Đóng tab", "Close Tab", "w") { b().closeTab() },
+            item("Đóng tab", "Close Tab", "w") { b().confirmCloseTab() },
             .separator(),
             item("Tab sau", "Next Tab", "\t", .control) { b().nextTab(1) },
             item("Tab trước", "Previous Tab", "\t", [.control, .shift]) { b().nextTab(-1) },

@@ -382,3 +382,31 @@ pub fn edit_agent(ui: &Rc<Ui>, agent: Option<&AgentView>) {
     });
     dlg.present(Some(&ui.window));
 }
+
+/// Hỏi trước khi đóng một tab (nút × trên tab, Ctrl+W).
+pub fn confirm_close_tab(ui: &Rc<Ui>, i: usize) {
+    let Some(t) = ui.engine.borrow().snapshot().tabs.into_iter().nth(i) else { return };
+    let body = if t.running {
+        ui.tr("Phiên trợ lý đang chạy trong tab này sẽ bị dừng.", "The assistant session running in this tab will be stopped.")
+    } else {
+        ui.tr("Terminal trong tab này sẽ bị đóng.", "The terminal in this tab will be closed.")
+    };
+    let dlg = adw::AlertDialog::builder()
+        .heading(ui.tr(&format!("Đóng tab “{}”?", t.title), &format!("Close tab “{}”?", t.title)))
+        .body(body)
+        .build();
+    dlg.add_response("cancel", &ui.tr("Huỷ", "Cancel"));
+    dlg.add_response("close", &ui.tr("Đóng tab", "Close Tab"));
+    dlg.set_response_appearance("close", adw::ResponseAppearance::Destructive);
+    dlg.set_default_response(Some("close"));
+    dlg.set_close_response("cancel");
+    let w = Rc::downgrade(ui);
+    dlg.connect_response(None, move |_, r| {
+        let Some(ui) = w.upgrade() else { return };
+        if r == "close" {
+            ui.engine.borrow_mut().close_tab(i);
+        }
+        ui.refresh_force();
+    });
+    dlg.present(Some(&ui.window));
+}

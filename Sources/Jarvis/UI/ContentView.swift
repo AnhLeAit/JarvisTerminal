@@ -53,8 +53,6 @@ struct ContentView: View {
                 Button(brain.tr("Thử lại", "Retry")) { brain.startListening() }
                     .buttonStyle(.glass)
             }
-            GlassButton(symbol: "plus.square.on.square", active: false) { brain.newTab() }
-                .help(brain.tr("Tab mới (⌘T): terminal riêng, cùng thư mục với tab đang mở", "New tab (⌘T): its own terminal, in the current tab's folder"))
             GlassButton(symbol: "sidebar.right", active: brain.showFiles) { brain.showFiles.toggle(); brain.focusTick += 1 }
                 .help(brain.tr("Duyệt file trong thư mục hiện tại", "Browse files in the current folder"))
         }
@@ -1240,6 +1238,8 @@ struct TabStrip: View {
     let fg: Color
     let fill: Color             // nền tab đang mở = nền khung terminal
     @State private var hover: UUID?
+    @State private var hoverClose: UUID?
+    @State private var hoverPlus = false
     // Kéo đổi chỗ tab (chỉ theo chiều ngang, kiểu Chrome): tab đang kéo, độ lệch hiện tại, phần đã "tiêu" khi đổi chỗ.
     @State private var dragID: UUID?
     @State private var dragOffset: CGFloat = 0
@@ -1257,13 +1257,18 @@ struct TabStrip: View {
             ForEach(Array(brain.tabs.enumerated()), id: \.element.id) { i, t in
                 cell(i, t).zIndex(dragID == t.id ? 2 : (i == brain.activeTab ? 1 : 0))
             }
+            // Nút + kiểu liquid glass: kính nhuộm nhẹ màu nền terminal, rê chuột thì sáng hơn.
             Button { brain.newTab() } label: {
-                Image(systemName: "plus").font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(fg.opacity(0.7))
-                    .frame(width: 28, height: 28)
+                Image(systemName: "plus").font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(fg.opacity(hoverPlus ? 1 : 0.85))
+                    .frame(width: 26, height: 26)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .glassEffect(.regular.tint(fill.opacity(hoverPlus ? 0.75 : 0.45)).interactive(), in: .circle)
+            .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+            .onHover { hoverPlus = $0 }
+            .animation(.easeOut(duration: 0.15), value: hoverPlus)
             .padding(.leading, flare + 4)
             .help(brain.tr("Tab mới (⌘T)", "New tab (⌘T)"))
             Spacer(minLength: 0)
@@ -1319,13 +1324,22 @@ struct TabStrip: View {
                         .foregroundStyle(fg.opacity(0.55))
                         .shadow(color: halo, radius: 2)
                 }
-                Button { brain.closeTab(i) } label: {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                // Nút đóng: tab đang mở màu đỏ, tab không mở màu xanh (kính trong vì nằm trên nền aurora);
+                // rê chuột vào nút thì nền đậm, chữ trắng.
+                let onClose = hoverClose == t.id
+                Button { brain.confirmCloseTab(i) } label: {
+                    Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(onClose ? Color.white : (active ? Color.red : Color.blue))
                         .frame(width: 18, height: 18)
+                        .background {
+                            Circle().fill((active ? Color.red : Color.blue).opacity(onClose ? 0.9 : 0.14))
+                        }
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(fg.opacity(0.75))
+                .glassEffect(active ? .identity : .clear.interactive(), in: .circle)
+                .onHover { hoverClose = $0 ? t.id : (hoverClose == t.id ? nil : hoverClose) }
+                .animation(.easeOut(duration: 0.12), value: onClose)
                 .opacity(active || hovered ? 1 : 0)
                 .help(brain.tr("Đóng tab (⌘W)", "Close tab (⌘W)"))
             }

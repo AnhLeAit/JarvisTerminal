@@ -59,6 +59,8 @@ struct FilePanel: View {
         .background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.12)))
         .clipShape(RoundedRectangle(cornerRadius: 12))
+        // Nền panel luôn tối (đen 18% trên aurora): giữ bộ màu dark mode cả khi app ở light mode để chữ dễ đọc.
+        .environment(\.colorScheme, .dark)
         .onAppear { reload() }
         .onChange(of: brain.workingDir) { browse = nil; reload() }
     }

@@ -890,7 +890,7 @@ final class Brain {
     private func tabShortcut(_ e: NSEvent) -> Bool {
         let f = e.modifierFlags.intersection([.command, .control, .option, .shift])
         if f == .command, let c = e.charactersIgnoringModifiers {
-            if c == "w" { closeTab(); return true }
+            if c == "w" { confirmCloseTab(); return true }
             if let n = Int(c), (1...9).contains(n) { selectTab(n == 9 ? tabs.count - 1 : n - 1); return true }
         }
         if e.keyCode == 48, f == .control { nextTab(1); return true }
@@ -924,6 +924,29 @@ final class Brain {
     }
 
     /// Đóng tab (dừng phiên của nó). Đóng tab cuối thì còn lại một tab trống.
+    /// Đóng tab từ giao diện (nút ×, ⌘W, menu): hỏi xác nhận trước.
+    func confirmCloseTab(_ i: Int? = nil) {
+        let i = i ?? activeTab
+        guard tabs.indices.contains(i) else { return }
+        let t = tabs[i]
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = tr("Đóng tab “\(t.title)”?", "Close tab “\(t.title)”?")
+        alert.informativeText = t.sessionRunning
+            ? tr("Phiên \(t.agent.title) đang chạy trong tab này sẽ bị dừng.", "The \(t.agent.title) session running in this tab will be stopped.")
+            : tr("Terminal trong tab này sẽ bị đóng.", "The terminal in this tab will be closed.")
+        let ok = alert.addButton(withTitle: tr("Đóng tab", "Close Tab"))
+        ok.hasDestructiveAction = true
+        alert.addButton(withTitle: tr("Huỷ", "Cancel"))
+        // Tab có thể đã đổi chỗ khi hộp thoại đang mở: tìm lại theo id.
+        let done: (NSApplication.ModalResponse) -> Void = { [weak self] r in
+            guard let self else { return }
+            if r == .alertFirstButtonReturn, let j = self.tabs.firstIndex(where: { $0.id == t.id }) { self.closeTab(j) }
+            self.focusTick += 1
+        }
+        if let w = mainWindow { alert.beginSheetModal(for: w, completionHandler: done) } else { done(alert.runModal()) }
+    }
+
     func closeTab(_ i: Int? = nil) {
         let i = i ?? activeTab
         guard tabs.indices.contains(i) else { return }

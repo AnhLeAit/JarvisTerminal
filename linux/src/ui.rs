@@ -345,11 +345,15 @@ impl Ui {
             let uc = ui_cell.clone();
             TabBar::new(move |action| {
                 let Some(ui) = uc.borrow().as_ref().and_then(|w| w.upgrade()) else { return };
+                if let TabAction::Close(i) = action {
+                    crate::dialogs::confirm_close_tab(&ui, i);
+                    return;
+                }
                 {
                     let mut e = ui.engine.borrow_mut();
                     match action {
                         TabAction::Select(i) => e.select_tab(i),
-                        TabAction::Close(i) => e.close_tab(i),
+                        TabAction::Close(_) => {}
                         TabAction::New => e.new_tab(),
                         TabAction::Move(from, to) => e.move_tab(from, to),
                     }
@@ -900,7 +904,11 @@ impl Ui {
                 }
                 _ if shift => return glib::Propagation::Proceed,
                 gdk::Key::t | gdk::Key::T => e.new_tab(),
-                gdk::Key::w | gdk::Key::W => e.close_tab(active),
+                gdk::Key::w | gdk::Key::W => {
+                    drop(e);
+                    crate::dialogs::confirm_close_tab(&ui, active);
+                    return glib::Propagation::Stop;
+                }
                 _ => match digit {
                     Some(d) => e.select_tab(d as usize - 1),
                     None => return glib::Propagation::Proceed,

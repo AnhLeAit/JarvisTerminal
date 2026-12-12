@@ -76,8 +76,9 @@ public sealed partial class MainWindow
                 Native.jb_new_tab(E);
                 break;
             case VirtualKey.W when !shift:
-                Native.jb_close_tab(E, cur);
-                break;
+                e.Handled = true;
+                _ = ConfirmCloseTab(cur);
+                return;
             case var k when !shift && k >= VirtualKey.Number1 && k <= VirtualKey.Number9:
                 Native.jb_select_tab(E, (int)(k - VirtualKey.Number1));
                 break;
@@ -85,6 +86,34 @@ public sealed partial class MainWindow
                 return;
         }
         e.Handled = true;
+        Refresh();
+    }
+
+    bool _closeAsking;
+
+    /// Hỏi trước khi đóng một tab (nút × trên tab, Ctrl+W).
+    async System.Threading.Tasks.Task ConfirmCloseTab(int i)
+    {
+        if (_closeAsking || i < 0 || i >= Snap.Tabs.Count) return;
+        var t = Snap.Tabs[i];
+        var dlg = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+            Title = Tr($"Đóng tab “{t.Title}”?", $"Close tab “{t.Title}”?"),
+            Content = t.Running
+                ? Tr("Phiên trợ lý đang chạy trong tab này sẽ bị dừng.", "The assistant session running in this tab will be stopped.")
+                : Tr("Terminal trong tab này sẽ bị đóng.", "The terminal in this tab will be closed."),
+            PrimaryButtonText = Tr("Đóng tab", "Close Tab"),
+            CloseButtonText = Tr("Huỷ", "Cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        _closeAsking = true;
+        try
+        {
+            if (await dlg.ShowAsync() == ContentDialogResult.Primary) Native.jb_close_tab(E, i);
+        }
+        finally { _closeAsking = false; }
         Refresh();
     }
 
@@ -148,7 +177,7 @@ public sealed partial class MainWindow
         it.Close.BorderThickness = new Thickness(0);
         it.Close.IsTabStop = false;
         it.Close.AllowFocusOnInteraction = false;
-        it.Close.Click += (_, _) => { Native.jb_close_tab(E, _tabItems.IndexOf(it)); Refresh(); };
+        it.Close.Click += (_, _) => _ = ConfirmCloseTab(_tabItems.IndexOf(it));
 
         // Gợi ý Ctrl+1…9 và nút đóng cùng một ô 24 px; tab đang mở hoặc rê chuột thì hiện nút đóng.
         var slot = new Grid { Width = 24 };
