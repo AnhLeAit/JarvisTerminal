@@ -25,8 +25,6 @@ pub struct Ui {
     tint: Rc<RefCell<Tint>>,
     status: gtk::Label,
     heard: gtk::Label,
-    session_dot: gtk::Box,
-    session_label: gtk::Label,
     pub term: Rc<Terminal>,
     cmd_entry: gtk::Entry,
     quit_btn: gtk::Button,
@@ -135,21 +133,15 @@ impl Ui {
         status_col.append(&status);
         status_col.append(&heard_row);
         status_col.append(&bars);
-        let session_dot = gtk::Box::builder().css_classes(["dot"]).valign(gtk::Align::Center).build();
-        let session_label = gtk::Label::new(None);
-        let session_pill = gtk::Box::builder().spacing(7).css_classes(["session-pill"]).valign(gtk::Align::Center).build();
-        session_pill.append(&session_dot);
-        session_pill.append(&session_label);
 
         let header = adw::HeaderBar::builder().show_title(false).build();
         let top_left = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         top_left.append(&orb);
         top_left.append(&status_col);
         header.pack_start(&top_left);
-        // Nút mở / đóng panel file: góc trên bên phải, sau nhãn phiên.
+        // Nút mở / đóng panel file: góc trên bên phải.
         let files_btn = gtk::ToggleButton::builder().icon_name("jarvis-sidebar-right-symbolic").css_classes(["files-toggle"]).valign(gtk::Align::Center).focusable(false).build();
         header.pack_end(&files_btn);
-        header.pack_end(&session_pill);
 
         // ---------- Terminal ----------
         let ui_cell: Rc<RefCell<Option<std::rc::Weak<Ui>>>> = Rc::new(RefCell::new(None));
@@ -425,8 +417,6 @@ impl Ui {
             tint,
             status,
             heard,
-            session_dot,
-            session_label,
             term,
             cmd_entry,
             quit_btn,
@@ -772,15 +762,6 @@ impl Ui {
         self.tint.borrow_mut().phase = s.phase;
         self.status.set_text(&s.status);
         self.heard.set_text(&s.heard);
-
-        // Phiên
-        if s.session_running {
-            self.session_dot.add_css_class("on");
-            self.session_label.set_text(&s.agent_title);
-        } else {
-            self.session_dot.remove_css_class("on");
-            self.session_label.set_text(&self.tr("Chưa có phiên", "No session"));
-        }
 
         let accent = visuals::phase_colors(if s.phase == Phase::Off { Phase::Ready } else { s.phase })[0];
         self.term.update(&s, (accent.0, accent.1, accent.2));

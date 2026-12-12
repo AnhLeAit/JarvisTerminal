@@ -44,14 +44,6 @@
                     </StackPanel>
                 </Grid>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <Border VerticalAlignment="Center" CornerRadius="14" Padding="11,6"
-                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
-                    <StackPanel Orientation="Horizontal" Spacing="7">
-                        <Ellipse x:Name="SessionDot" Width="8" Height="8" Fill="#8e8e93" VerticalAlignment="Center" />
-                        <TextBlock x:Name="SessionText" FontSize="12" FontWeight="Medium" />
-                    </StackPanel>
-                </Border>
                 <!-- Bật / tắt panel duyệt file bên phải terminal. -->
                 <ToggleButton x:Name="FilesButton" Width="36" Height="32" Padding="0" CornerRadius="8" VerticalAlignment="Center"
                               Click="FilesButton_Click">

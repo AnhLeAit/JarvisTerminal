@@ -53,13 +53,6 @@ struct ContentView: View {
                 Button(brain.tr("Thử lại", "Retry")) { brain.startListening() }
                     .buttonStyle(.glass)
             }
-            HStack(spacing: 7) {
-                Circle().fill(brain.sessionRunning ? .green : .gray).frame(width: 8, height: 8)
-                Text(brain.sessionRunning ? brain.agent.title : brain.tr("Chưa có phiên", "No session"))
-                    .font(.system(size: 12, weight: .medium))
-            }
-            .padding(.horizontal, 11).padding(.vertical, 6)
-            .glassEffect(.regular, in: .capsule)
             GlassButton(symbol: "plus.square.on.square", active: false) { brain.newTab() }
                 .help(brain.tr("Tab mới (⌘T): terminal riêng, cùng thư mục với tab đang mở", "New tab (⌘T): its own terminal, in the current tab's folder"))
             GlassButton(symbol: "sidebar.right", active: brain.showFiles) { brain.showFiles.toggle(); brain.focusTick += 1 }

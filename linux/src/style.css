@@ -21,15 +21,6 @@ window.jarvis headerbar {
   font-size: 12px;
 }
 
-.session-pill {
-  padding: 6px 11px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 500;
-  background: alpha(currentColor, 0.08);
-  border: 1px solid alpha(currentColor, 0.12);
-}
-
 .dot {
   min-width: 8px;
   min-height: 8px;

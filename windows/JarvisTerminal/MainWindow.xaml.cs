@@ -190,8 +190,6 @@ public sealed partial class MainWindow : Window
         _tint.Phase = s.Phase;
         StatusText.Text = s.Status;
         HeardText.Text = s.Heard;
-        SessionDot.Fill = new SolidColorBrush(s.SessionRunning ? Visuals.Hex(0x30d158) : Visuals.Hex(0x8e8e93));
-        SessionText.Text = s.SessionRunning ? s.AgentTitle : Tr("Chưa có phiên", "No session");
 
         Term.Accent = Visuals.PhaseColors(s.Phase == "off" ? "ready" : s.Phase)[0];
         Term.Update(s);
