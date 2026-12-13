@@ -649,22 +649,10 @@ fn advanced(ui: &Rc<Ui>, page: &adw::PreferencesPage) {
 // ---------- Giới thiệu ----------
 fn about(ui: &Rc<Ui>, page: &adw::PreferencesPage) {
     let g = group(None);
-    let b = gtk::Box::builder().spacing(14).margin_top(6).margin_bottom(6).build();
-    let img = gtk::Image::from_icon_name("dev.jarvis.JarvisTerminal");
-    img.set_pixel_size(64);
-    b.append(&img);
-    let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).hexpand(true).valign(gtk::Align::Center).build();
-    col.append(&gtk::Label::builder().label("JarvisTerminal").xalign(0.0).css_classes(["title-2"]).build());
-    col.append(&gtk::Label::builder().label(format!("{} {} · Linux Edition", ui.tr("Phiên bản", "Version"), env!("CARGO_PKG_VERSION"))).xalign(0.0).css_classes(["dim-label"]).build());
-    b.append(&col);
-    let more = gtk::Button::builder().label(ui.tr("Xem thêm…", "More…")).valign(gtk::Align::Center).build();
-    let w = Rc::downgrade(ui);
-    more.connect_clicked(move |_| {
-        if let Some(ui) = w.upgrade() {
-            dialogs::show_about(&ui);
-        }
-    });
-    b.append(&more);
-    g.add(&b);
+    let c = crate::about::content(ui);
+    c.set_margin_top(6);
+    c.set_margin_bottom(6);
+    c.set_hexpand(true);
+    g.add(&c);
     page.add(&g);
 }

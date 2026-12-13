@@ -55,7 +55,7 @@ public sealed class AboutWindow : Window
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.Children.Add(titleBar);
-        var body = Body();
+        var body = AboutContent.Build(main, false);
         Grid.SetRow(body, 1);
         _root.Children.Add(body);
         _root.RequestedTheme = main.Snap.Settings.Theme switch { "dark" => ElementTheme.Dark, "light" => ElementTheme.Light, _ => ElementTheme.Default };
@@ -83,6 +83,18 @@ public sealed class AboutWindow : Window
         var m = _main.AppWindow;
         AppWindow.Move(new PointInt32(m.Position.X + (m.Size.Width - size.Width) / 2, m.Position.Y + (m.Size.Height - size.Height) / 2));
     }
+}
+
+/// <summary>Nội dung Giới thiệu, dùng cho cửa sổ Giới thiệu và mục Giới thiệu trong Cài đặt.</summary>
+sealed class AboutContent
+{
+    const double ContentWidth = 440;
+    readonly MainWindow _main;
+    string Tr(string vi, string en) => _main.Tr(vi, en);
+    AboutContent(MainWindow main) => _main = main;
+
+    /// <summary>embedded: nằm trong thẻ của Cài đặt (padding đều, không cố định bề rộng).</summary>
+    public static StackPanel Build(MainWindow main, bool embedded) => new AboutContent(main).Body(embedded);
 
     static T Res<T>(string key) => (T)Application.Current.Resources[key];
     static Color Rgb(double r, double g, double b, double a = 1) => ColorHelper.FromArgb((byte)(a * 255), (byte)(r * 255), (byte)(g * 255), (byte)(b * 255));
@@ -97,14 +109,16 @@ public sealed class AboutWindow : Window
 
     static TextBlock Text(string t, double size = 14, double opacity = 1) => new() { Text = t, FontSize = size, Opacity = opacity, TextWrapping = TextWrapping.Wrap };
 
-    StackPanel Body()
+    StackPanel Body(bool embedded)
     {
-        var col = new StackPanel { Spacing = 14, Padding = new Thickness(20, 0, 20, 20), Width = ContentWidth };
+        var col = embedded
+            ? new StackPanel { Spacing = 14, Padding = new Thickness(16), MaxWidth = 600, HorizontalAlignment = HorizontalAlignment.Left }
+            : new StackPanel { Spacing = 14, Padding = new Thickness(20, 0, 20, 20), Width = ContentWidth };
         col.Children.Add(Illustration());
 
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         head.Children.Add(new Image { Source = new BitmapImage(new Uri(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.png"))), Width = 56, Height = 56 });
-        var ver = typeof(AboutWindow).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+        var ver = typeof(AboutContent).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
         var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
         names.Children.Add(new TextBlock { Text = "JarvisTerminal", Style = Res<Style>("SubtitleTextBlockStyle") });
         names.Children.Add(new TextBlock { Text = $"{Tr("Phiên bản", "Version")} {ver} · Windows Edition", Style = Res<Style>("CaptionTextBlockStyle"), Opacity = 0.7 });

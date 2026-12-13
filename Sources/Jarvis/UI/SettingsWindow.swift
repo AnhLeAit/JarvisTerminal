@@ -459,17 +459,6 @@ private struct SettingsDetail: View {
     // MARK: Giới thiệu
 
     @ViewBuilder private var about: some View {
-        Section {
-            HStack(spacing: 14) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 64, height: 64)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("JarvisTerminal").font(.title2.bold())
-                    Text(brain.tr("Phiên bản", "Version") + " \(AppInfo.version) (\(AppInfo.build))").foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button(brain.tr("Xem thêm…", "More…")) { AppInfo.showAbout() }
-            }
-            .padding(.vertical, 6)
-        }
+        Section { AboutView(brain: brain, embedded: true) }
     }
 }

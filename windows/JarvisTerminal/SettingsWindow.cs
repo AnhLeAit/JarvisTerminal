@@ -565,28 +565,5 @@ public sealed class SettingsWindow : Window
     }
 
     // ---------- Giới thiệu ----------
-    void About(StackPanel page)
-    {
-        var ver = typeof(SettingsWindow).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
-        var head = new Grid { ColumnSpacing = 14, Padding = new Thickness(16, 12, 16, 12) };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.Children.Add(new Image
-        {
-            Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.png"))),
-            Width = 64,
-            Height = 64,
-        });
-        var col = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 3 };
-        col.Children.Add(new TextBlock { Text = "JarvisTerminal", Style = Res<Style>("SubtitleTextBlockStyle") });
-        col.Children.Add(new TextBlock { Text = $"{Tr("Phiên bản", "Version")} {ver} · Windows Edition", Opacity = 0.7 });
-        Grid.SetColumn(col, 1);
-        head.Children.Add(col);
-        var more = Btn(Tr("Xem thêm…", "More…"), () => AboutWindow.Show(_main));
-        more.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(more, 2);
-        head.Children.Add(more);
-        page.Children.Add(Card(head));
-    }
+    void About(StackPanel page) => page.Children.Add(Card(AboutContent.Build(_main, true)));
 }

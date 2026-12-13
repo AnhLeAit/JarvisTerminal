@@ -134,6 +134,8 @@ enum AppInfo {
 
 struct AboutView: View {
     let brain: Brain
+    /// Hiện trong mục Giới thiệu của Cài đặt: không padding / bề rộng cố định (Form lo phần đó).
+    var embedded = false
     @State private var copied = false
 
     var body: some View {
@@ -204,8 +206,10 @@ struct AboutView: View {
                 .controlSize(.small)
             }
         }
-        .padding(20)
-        .frame(width: 440)
+        .padding(embedded ? 0 : 20)
+        .padding(.vertical, embedded ? 8 : 0)
+        .frame(width: embedded ? nil : 440)
+        .frame(maxWidth: embedded ? 560 : nil, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
     }
 }

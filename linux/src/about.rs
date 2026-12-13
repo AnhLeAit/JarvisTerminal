@@ -111,13 +111,9 @@ fn small_button(ic: &str, text: &str) -> (gtk::Button, gtk::Label) {
     (b, l)
 }
 
-/// Mở (hoặc đưa lên) cửa sổ Giới thiệu.
-pub fn show(ui: &Rc<Ui>) {
-    if let Some(w) = OPEN.with(|o| o.borrow().clone()) {
-        w.present();
-        return;
-    }
-    let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).margin_start(20).margin_end(20).margin_bottom(20).margin_top(4).width_request(400).hexpand(false).build();
+/// Nội dung Giới thiệu (dùng cho cửa sổ Giới thiệu và mục Giới thiệu trong Cài đặt).
+pub fn content(ui: &Ui) -> gtk::Box {
+    let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).build();
     col.append(&illustration(ui));
 
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -171,9 +167,29 @@ pub fn show(ui: &Rc<Ui>) {
     });
     mail.append(&copy);
     let (send, _) = small_button("envelope", &ui.tr("Gửi mail", "Send mail"));
+    send.connect_clicked(move |b| {
+        let win = b.root().and_downcast::<gtk::Window>();
+        gtk::UriLauncher::new(&format!("mailto:{EMAIL}?subject=JarvisTerminal%20feedback")).launch(win.as_ref(), None::<&gio::Cancellable>, |_| {});
+    });
     mail.append(&send);
     author.append(&mail);
     col.append(&author);
+    col
+}
+
+/// Mở (hoặc đưa lên) cửa sổ Giới thiệu.
+pub fn show(ui: &Rc<Ui>) {
+    if let Some(w) = OPEN.with(|o| o.borrow().clone()) {
+        w.present();
+        return;
+    }
+    let col = content(ui);
+    col.set_margin_start(20);
+    col.set_margin_end(20);
+    col.set_margin_bottom(20);
+    col.set_margin_top(4);
+    col.set_width_request(400);
+    col.set_hexpand(false);
 
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
@@ -185,10 +201,6 @@ pub fn show(ui: &Rc<Ui>) {
         .content(&tv)
         .build();
     w.add_css_class("about-win");
-    let w2 = w.clone();
-    send.connect_clicked(move |_| {
-        gtk::UriLauncher::new(&format!("mailto:{EMAIL}?subject=JarvisTerminal%20feedback")).launch(Some(&w2), None::<&gio::Cancellable>, |_| {});
-    });
     let keys = gtk::EventControllerKey::new();
     let w3 = w.clone();
     keys.connect_key_pressed(move |_, k, _, _| {
