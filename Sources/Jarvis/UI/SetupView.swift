@@ -17,7 +17,7 @@ struct SetupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 48, height: 48)
+                Image(nsImage: AppInfo.iconImage).resizable().frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(brain.tr("Cài đặt một lần", "One-time setup")).font(.title2.bold())
                     Text(brain.tr("Tải mọi thứ một lần, sau đó JarvisTerminal chạy offline hoàn toàn trên máy.",

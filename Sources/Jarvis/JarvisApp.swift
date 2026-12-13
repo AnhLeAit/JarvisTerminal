@@ -108,6 +108,13 @@ enum AppInfo {
 
     private static var aboutWindow: NSWindow?
 
+    /// Icon app để hiện trong giao diện. Với icon Liquid Glass (Assets.car) NSApp.applicationIconImage
+    /// có lúc trả về icon trống, nên ưu tiên AppIcon.icns đóng kèm trong bundle.
+    @MainActor static let iconImage: NSImage = {
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"), let img = NSImage(contentsOf: url) { return img }
+        return NSApp.applicationIconImage
+    }()
+
     /// Cửa sổ About: hình demo bên trái, logo vô-lăng + lời giới thiệu bên phải.
     @MainActor static func showAbout() {
         if let w = aboutWindow {
@@ -143,7 +150,7 @@ struct AboutView: View {
             // Hình minh hoạ tự vẽ (không dùng ảnh có bản quyền).
             HandsFreeIllustration(vi: brain.lang == .vi)
             HStack(spacing: 12) {
-                Image(nsImage: NSApp.applicationIconImage)
+                Image(nsImage: AppInfo.iconImage)
                     .resizable().frame(width: 56, height: 56)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("JarvisTerminal").font(.title2.bold())

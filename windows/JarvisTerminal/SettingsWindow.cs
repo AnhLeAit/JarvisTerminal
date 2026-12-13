@@ -29,6 +29,9 @@ public sealed class SettingsWindow : Window
     readonly AutoSuggestBox _search;
     readonly TextBlock _titleText = new() { VerticalAlignment = VerticalAlignment.Center, Style = Res<Style>("CaptionTextBlockStyle") };
     Pane _pane;
+    // Lịch sử điều hướng giữa các mục, cho nút ‹ › như System Settings của macOS.
+    readonly Stack<Pane> _back = new(), _forward = new();
+    const double HeaderHeight = 56;
     string _lang = "", _theme = "";
     bool _building, _refreshQueued;
 
@@ -63,12 +66,10 @@ public sealed class SettingsWindow : Window
             w._refreshQueued = false;
             if (_open != w) return;
             var cur = w._main.Snap.Settings;
-            if (w._theme != cur.Theme) w.ApplyTheme();
-            if (w._lang != cur.Lang)
-            {
-                w.BuildSidebar();
-                w.Render();
-            }
+            bool themeChanged = w._theme != cur.Theme;
+            if (themeChanged) w.ApplyTheme();
+            if (w._lang != cur.Lang) w.BuildSidebar();
+            if (themeChanged || w._lang != cur.Lang) w.Render();   // header kính đổi màu theo giao diện
         });
     }
 
@@ -107,13 +108,13 @@ public sealed class SettingsWindow : Window
             IsSettingsVisible = false,
             IsPaneToggleButtonVisible = false,
             OpenPaneLength = 260,
-            AlwaysShowHeader = true,
+            AlwaysShowHeader = false,   // header tự vẽ (kính Acrylic) nằm đè lên nội dung, xem Render()
             AutoSuggestBox = _search,
         };
         _nav.SelectionChanged += (_, a) =>
         {
             if (_building || a.SelectedItemContainer?.Tag is not Pane p || p == _pane) return;
-            _pane = p;
+            Go(p);
             Render();
         };
 
@@ -132,6 +133,19 @@ public sealed class SettingsWindow : Window
             acc.Invoked += (_, e) => { e.Handled = true; Close(); };
             _root.KeyboardAccelerators.Add(acc);
         }
+        // Alt+← / Alt+→ và nút Back / Forward của chuột: quay lại / tiếp.
+        foreach (var (key, back) in new[] { (VirtualKey.Left, true), (VirtualKey.Right, false) })
+        {
+            var acc = new KeyboardAccelerator { Modifiers = VirtualKeyModifiers.Menu, Key = key };
+            acc.Invoked += (_, e) => { e.Handled = true; Step(back); };
+            _root.KeyboardAccelerators.Add(acc);
+        }
+        _root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            var pt = e.GetCurrentPoint(_root).Properties;
+            if (pt.IsXButton1Pressed) { e.Handled = true; Step(true); }
+            else if (pt.IsXButton2Pressed) { e.Handled = true; Step(false); }
+        }), true);
 
         Closed += (_, _) => { if (_open == this) _open = null; };
         ApplyTheme();
@@ -248,9 +262,30 @@ public sealed class SettingsWindow : Window
         _building = false;
     }
 
+    /// <summary>Chuyển sang mục `p` và ghi vào lịch sử (xoá nhánh "tiếp").</summary>
+    void Go(Pane p)
+    {
+        if (p == _pane) return;
+        _back.Push(_pane);
+        _forward.Clear();
+        _pane = p;
+    }
+
+    /// <summary>Nút ‹ (back = true) hoặc ›.</summary>
+    void Step(bool back)
+    {
+        var (from, to) = back ? (_back, _forward) : (_forward, _back);
+        if (from.Count == 0) return;
+        to.Push(_pane);
+        _pane = from.Pop();
+        if (!string.IsNullOrEmpty(_search.Text)) _search.Text = "";
+        BuildSidebar();
+        Render();
+    }
+
     void Select(Pane pane)
     {
-        _pane = pane;
+        Go(pane);
         if (!string.IsNullOrEmpty(_search.Text)) _search.Text = "";
         BuildSidebar();
         Render();
@@ -269,8 +304,71 @@ public sealed class SettingsWindow : Window
             case Pane.Advanced: Advanced(page); break;
             default: About(page); break;
         }
-        _nav.Header = PaneTitle(_pane);
-        _nav.Content = new ScrollViewer { Content = page, Padding = new Thickness(36, 4, 36, 0) };
+        // Nội dung bắt đầu dưới header; cuộn lên thì trượt xuống dưới lớp kính và bị làm mờ.
+        page.Margin = new Thickness(0, HeaderHeight + 4, 0, 0);
+        var area = new Grid();
+        area.Children.Add(new ScrollViewer { Content = page, Padding = new Thickness(36, 0, 36, 0) });
+        area.Children.Add(GlassHeader());
+        _nav.Content = area;
+    }
+
+    /// <summary>Header kính (Acrylic trong app, như header Liquid Glass của macOS): nút ‹ › + tên mục.</summary>
+    Grid GlassHeader()
+    {
+        bool dark = _theme == "dark" || (_theme != "light" && Application.Current.RequestedTheme == ApplicationTheme.Dark);
+        var header = new Grid
+        {
+            Height = HeaderHeight,
+            VerticalAlignment = VerticalAlignment.Top,
+            Padding = new Thickness(28, 0, 28, 0),
+            ColumnSpacing = 6,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            BorderBrush = Res<Brush>("DividerStrokeColorDefaultBrush"),
+            Background = new AcrylicBrush
+            {
+                TintColor = dark ? Rgb(0x2c2c2c) : Rgb(0xfcfcfc),
+                TintOpacity = dark ? 0.15 : 0.0,
+                TintLuminosityOpacity = dark ? 0.8 : 0.7,
+                FallbackColor = dark ? Rgb(0x2c2c2c) : Rgb(0xf9f9f9),
+            },
+        };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var items = new (string glyph, bool back, string tip, bool enabled)[]
+        {
+            ("\uE76B", true, Tr("Quay lại (Alt+←)", "Back (Alt+←)"), _back.Count > 0),
+            ("\uE76C", false, Tr("Tiếp (Alt+→)", "Forward (Alt+→)"), _forward.Count > 0),
+        };
+        for (int i = 0; i < items.Length; i++)
+        {
+            var (glyph, back, tip, enabled) = items[i];
+            var b = new Button
+            {
+                Content = new FontIcon { Glyph = glyph, FontSize = 12 },
+                Width = 32,
+                Height = 32,
+                Padding = new Thickness(0),
+                IsEnabled = enabled,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            ToolTipService.SetToolTip(b, tip);
+            // Để lúc rảnh mới dựng lại: Render() thay luôn header đang chứa nút vừa bấm.
+            b.Click += (_, _) => DispatcherQueue.TryEnqueue(() => Step(back));
+            Grid.SetColumn(b, i);
+            header.Children.Add(b);
+        }
+        var title = new TextBlock
+        {
+            Text = PaneTitle(_pane),
+            Style = Res<Style>("SubtitleTextBlockStyle"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        Grid.SetColumn(title, 2);
+        header.Children.Add(title);
+        return header;
     }
 
     // ---------- Khối dựng ----------

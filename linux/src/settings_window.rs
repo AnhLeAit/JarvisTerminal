@@ -89,6 +89,10 @@ struct Win {
     search: gtk::SearchEntry,
     pane: std::cell::Cell<Pane>,
     lang: RefCell<String>,
+    // Lịch sử điều hướng giữa các mục, cho nút ‹ › như System Settings của macOS.
+    back: RefCell<Vec<Pane>>,
+    forward: RefCell<Vec<Pane>>,
+    me: RefCell<Weak<Win>>,
 }
 
 thread_local! {
@@ -256,7 +260,11 @@ pub fn show(ui: &Rc<Ui>, pane: Pane) {
         search,
         pane: std::cell::Cell::new(pane),
         lang: RefCell::new(String::new()),
+        back: RefCell::new(Vec::new()),
+        forward: RefCell::new(Vec::new()),
+        me: RefCell::new(Weak::new()),
     });
+    *w.me.borrow_mut() = Rc::downgrade(&w);
     w.build_sidebar();
 
     let wk = Rc::downgrade(&w);
@@ -265,7 +273,7 @@ pub fn show(ui: &Rc<Ui>, pane: Pane) {
         let i = r.index();
         if let Some(p) = w.visible().get(i as usize).copied() {
             if p != w.pane.get() || w.content.child().is_none() {
-                w.pane.set(p);
+                w.go(p);
                 w.render();
             }
             w.split.set_show_content(true);
@@ -281,12 +289,19 @@ pub fn show(ui: &Rc<Ui>, pane: Pane) {
         OPEN.with(|o| o.borrow_mut().take());
         glib::Propagation::Proceed
     });
-    // Ctrl+W / Esc đóng cửa sổ như hộp thoại cài đặt thường thấy.
+    // Ctrl+W / Esc đóng cửa sổ như hộp thoại cài đặt thường thấy; Alt+← / Alt+→ quay lại / tiếp.
     let keys = gtk::EventControllerKey::new();
     let win2 = window.clone();
+    let wk = Rc::downgrade(&w);
     keys.connect_key_pressed(move |_, k, _, st| {
         if k == gtk::gdk::Key::Escape || (st.contains(gtk::gdk::ModifierType::CONTROL_MASK) && matches!(k, gtk::gdk::Key::w | gtk::gdk::Key::W)) {
             win2.close();
+            return glib::Propagation::Stop;
+        }
+        if st.contains(gtk::gdk::ModifierType::ALT_MASK) && matches!(k, gtk::gdk::Key::Left | gtk::gdk::Key::Right) {
+            if let Some(w) = wk.upgrade() {
+                w.step(k == gtk::gdk::Key::Left);
+            }
             return glib::Propagation::Stop;
         }
         glib::Propagation::Proceed
@@ -362,8 +377,31 @@ impl Win {
         }
     }
 
+    /// Chuyển sang mục `p` và ghi vào lịch sử (xoá nhánh "tiếp").
+    fn go(&self, p: Pane) {
+        if p == self.pane.get() {
+            return;
+        }
+        self.back.borrow_mut().push(self.pane.get());
+        self.forward.borrow_mut().clear();
+        self.pane.set(p);
+    }
+
+    /// Nút ‹ (back = true) hoặc ›.
+    fn step(&self, back: bool) {
+        let (from, to) = if back { (&self.back, &self.forward) } else { (&self.forward, &self.back) };
+        let Some(p) = from.borrow_mut().pop() else { return };
+        to.borrow_mut().push(self.pane.get());
+        self.pane.set(p);
+        if !self.search.text().is_empty() {
+            self.search.set_text("");
+        }
+        self.build_sidebar();
+        self.render();
+    }
+
     fn select(&self, pane: Pane) {
-        self.pane.set(pane);
+        self.go(pane);
         if !self.search.text().is_empty() {
             self.search.set_text("");
         }
@@ -375,6 +413,10 @@ impl Win {
         let Some(ui) = self.ui.upgrade() else { return };
         let pane = self.pane.get();
         let page = adw::PreferencesPage::new();
+        // Chừa chỗ cho header kính: nội dung bắt đầu dưới header, cuộn lên thì trượt xuống dưới nó.
+        let spacer = adw::PreferencesGroup::new();
+        spacer.set_height_request(16);
+        page.add(&spacer);
         match pane {
             Pane::General => general(&ui, &page, self),
             Pane::Voice => voice(&ui, &page),
@@ -384,8 +426,28 @@ impl Win {
             Pane::Advanced => advanced(&ui, &page),
             Pane::About => about(&ui, &page),
         }
+        let hb = adw::HeaderBar::builder().css_classes(["glass-header"]).build();
+        let nav = gtk::Box::builder().css_classes(["linked"]).build();
+        for (back, icon, tip) in [(true, "jarvis-chevron-left-symbolic", ui.tr("Quay lại (Alt+←)", "Back (Alt+←)")), (false, "jarvis-chevron-right-symbolic", ui.tr("Tiếp (Alt+→)", "Forward (Alt+→)"))] {
+            let b = gtk::Button::from_icon_name(icon);
+            b.set_tooltip_text(Some(&tip));
+            b.set_sensitive(!if back { self.back.borrow().is_empty() } else { self.forward.borrow().is_empty() });
+            let wk = self.me.borrow().clone();
+            // Để lúc rảnh mới dựng lại: render() thay luôn header đang chứa nút vừa bấm.
+            b.connect_clicked(move |_| {
+                let wk = wk.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(w) = wk.upgrade() {
+                        w.step(back);
+                    }
+                });
+            });
+            nav.append(&b);
+        }
+        hb.pack_start(&nav);
         let tv = adw::ToolbarView::new();
-        tv.add_top_bar(&adw::HeaderBar::new());
+        tv.add_top_bar(&hb);
+        tv.set_extend_content_to_top_edge(true);
         tv.set_content(Some(&page));
         self.content.set_title(&pane.title(&ui));
         self.content.set_child(Some(&tv));

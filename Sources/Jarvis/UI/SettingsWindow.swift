@@ -16,10 +16,12 @@ enum SettingsWindow {
         }
         let host = NSHostingController(rootView: SettingsRoot(brain: brain))
         host.sizingOptions = []
+        // Đưa tiêu đề + .toolbar của SwiftUI lên toolbar thật của cửa sổ: header Liquid Glass như System Settings.
+        host.sceneBridgingOptions = [.title, .toolbars]
         let w = NSWindow(contentViewController: host)
         w.title = brain.tr("Cài đặt", "Settings")
         w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-        w.titlebarAppearsTransparent = true
+        w.toolbar = NSToolbar(identifier: "JarvisSettingsToolbar")
         w.toolbarStyle = .unified
         w.isReleasedWhenClosed = false
         w.setContentSize(NSSize(width: 860, height: 600))
@@ -94,6 +96,24 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 private struct SettingsRoot: View {
     @Bindable var brain: Brain
     @State private var search = ""
+    // Lịch sử điều hướng giữa các mục, giống nút ‹ › của System Settings.
+    @State private var backStack: [SettingsPane] = []
+    @State private var forwardStack: [SettingsPane] = []
+    @State private var navigating = false
+
+    private func goBack() {
+        guard let p = backStack.popLast() else { return }
+        forwardStack.append(brain.settingsPane)
+        navigating = true
+        brain.settingsPane = p
+    }
+
+    private func goForward() {
+        guard let p = forwardStack.popLast() else { return }
+        backStack.append(brain.settingsPane)
+        navigating = true
+        brain.settingsPane = p
+    }
 
     private func visible(_ panes: [SettingsPane]) -> [SettingsPane] {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
@@ -123,6 +143,26 @@ private struct SettingsRoot: View {
         } detail: {
             SettingsDetail(brain: brain, pane: brain.settingsPane)
                 .navigationTitle(brain.settingsPane.title(brain))
+                .toolbar {
+                    ToolbarItem(placement: .navigation) {
+                        ControlGroup {
+                            Button(action: goBack) { Image(systemName: "chevron.left") }
+                                .disabled(backStack.isEmpty)
+                                .help(brain.tr("Quay lại", "Back"))
+                                .keyboardShortcut("[", modifiers: .command)
+                            Button(action: goForward) { Image(systemName: "chevron.right") }
+                                .disabled(forwardStack.isEmpty)
+                                .help(brain.tr("Tiếp", "Forward"))
+                                .keyboardShortcut("]", modifiers: .command)
+                        }
+                        .controlGroupStyle(.navigation)
+                    }
+                }
+        }
+        .onChange(of: brain.settingsPane) { old, _ in
+            if navigating { navigating = false; return }
+            backStack.append(old)
+            forwardStack.removeAll()
         }
     }
 }
@@ -184,6 +224,7 @@ private struct SettingsDetail: View {
             }
         }
         .formStyle(.grouped)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .toggleStyle(.switch)
         .sheet(item: $editingAgent) { a in AgentEditor(brain: brain, agent: a) { editingAgent = nil } }
     }
