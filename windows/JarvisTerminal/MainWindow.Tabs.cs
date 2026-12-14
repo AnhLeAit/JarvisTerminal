@@ -1,4 +1,5 @@
 using Microsoft.UI.Input;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -64,6 +65,7 @@ public sealed partial class MainWindow
     void Root_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         bool Down(VirtualKey k) => InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (AppShortcut(e, Down)) { e.Handled = true; Refresh(); return; }
         if (!Down(VirtualKey.Control) || Down(VirtualKey.Menu)) return;
         bool shift = Down(VirtualKey.Shift);
         int n = Snap.Tabs.Count, cur = Snap.ActiveTab;
@@ -88,6 +90,52 @@ public sealed partial class MainWindow
         }
         e.Handled = true;
         Refresh();
+    }
+
+    /// <summary>
+    /// Phím tắt của app (tương ứng menu Xem / Phiên / Giọng nói của bản macOS). Tránh Ctrl+chữ trơn vì CLI dùng làm mã điều khiển:
+    /// F11 toàn màn hình, F1 danh sách lệnh, Ctrl+Shift+E panel file, Ctrl+Shift+O chọn thư mục, Ctrl+Shift+W đóng phiên,
+    /// Ctrl+Alt+K / L mở Kiro / Claude, Ctrl+Alt+A tự duyệt, Ctrl+Alt+M tắt tiếng, Ctrl+Alt+S chế độ vô lăng.
+    /// </summary>
+    bool AppShortcut(KeyRoutedEventArgs e, Func<VirtualKey, bool> down)
+    {
+        bool ctrl = down(VirtualKey.Control), shift = down(VirtualKey.Shift), alt = down(VirtualKey.Menu);
+        if (!ctrl && !shift && !alt)
+        {
+            if (e.Key == VirtualKey.F11)
+            {
+                bool full = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
+                AppWindow.SetPresenter(full ? AppWindowPresenterKind.Overlapped : AppWindowPresenterKind.FullScreen);
+                return true;
+            }
+            if (e.Key == VirtualKey.F1) { HelpFlyout.ShowAt(HelpButton); return true; }
+            return false;
+        }
+        var s = Snap.Settings;
+        if (ctrl && shift && !alt)
+        {
+            switch (e.Key)
+            {
+                case VirtualKey.E:
+                    FilesButton.IsChecked = FilesButton.IsChecked != true;
+                    FilesButton_Click(FilesButton, null!);
+                    return true;
+                case VirtualKey.O: Native.jb_request_pick_folder(E); return true;
+                case VirtualKey.W: Native.jb_close_session(E); return true;
+            }
+        }
+        else if (ctrl && alt && !shift)
+        {
+            switch (e.Key)
+            {
+                case VirtualKey.K: Native.jb_open_agent(E, "kiro"); return true;
+                case VirtualKey.L: Native.jb_open_agent(E, "claude"); return true;
+                case VirtualKey.A: Native.jb_set_auto_approve(E, s.AutoApprove ? 0 : 1); return true;
+                case VirtualKey.M: Native.jb_set_muted(E, s.Muted ? 0 : 1); return true;
+                case VirtualKey.S: Native.jb_set_manual_mode(E, s.ManualMode ? 0 : 1); return true;
+            }
+        }
+        return false;
     }
 
     bool _closeAsking;

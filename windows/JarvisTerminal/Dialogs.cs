@@ -201,6 +201,9 @@ internal static class Dialogs
         list.Children.Add(Row(w.Tr("Tự báo khi CLI hỏi / xong việc", "Announce prompts and completion"), "bell",
             SwitchOf(set.AlertPrompts, v => { Native.jb_set_alert_prompts(e, v ? 1 : 0); Apply(); }),
             w.Tr("Đọc câu hỏi xin quyền và báo khi trợ lý làm xong", "Read permission prompts aloud and say when the agent is done")));
+        list.Children.Add(Row(w.Tr("Hiệu ứng phím vừa nhấn", "Key press animation"), "keyboard",
+            SwitchOf(set.ShowKeyFlash, v => { Native.jb_set_show_key_flash(e, v ? 1 : 0); Apply(); }),
+            w.Tr("Hiện phím vừa nhấn giữa cửa sổ", "Show the key you just pressed in the middle of the window")));
         list.Children.Add(Row(w.Tr("Độ trong suốt terminal", "Terminal opacity"), "contrast", SliderOf(0.1, 1, set.TermAlpha, v => { Native.jb_set_term_alpha(e, (float)v); Apply(); })));
 
         list.Children.Add(Header(w.Tr("Thư mục làm việc", "Working folder")));

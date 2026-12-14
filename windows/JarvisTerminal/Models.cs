@@ -55,6 +55,8 @@ public sealed class SettingsView
     public float Rate { get; set; } = 0.5f;
     public string Theme { get; set; } = "system";
     public float TermAlpha { get; set; } = 0.55f;
+    public float TermZoom { get; set; } = 1f;
+    public bool ShowKeyFlash { get; set; } = true;
     public bool AlertPrompts { get; set; } = true;
     public string WorkDir { get; set; } = "";
     public string DefaultAgent { get; set; } = "kiro";

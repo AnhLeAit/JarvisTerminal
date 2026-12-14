@@ -549,7 +549,10 @@ public sealed class SettingsWindow : Window
         page.Children.Add(Card(Row("bell", "red",
             Tr("Báo khi CLI hỏi hoặc làm xong", "Alert When the CLI Asks or Finishes"),
             Tr("Claude / Kiro hỏi quyền (y/n) hoặc xong việc dài: phát chuông và đọc các lựa chọn.", "When Claude / Kiro asks permission (y/n) or finishes a long task: chime and read the options."),
-            MakeSwitch(s.AlertPrompts, t => { Native.jb_set_alert_prompts(E, t.IsOn ? 1 : 0); Apply(); }))));
+            MakeSwitch(s.AlertPrompts, t => { Native.jb_set_alert_prompts(E, t.IsOn ? 1 : 0); Apply(); })),
+            Row("keyboard", "teal", Tr("Hiệu ứng phím vừa nhấn", "Key Press Animation"),
+            Tr("Hiện phím vừa nhấn (↑ ↓ ⏎ ⌃…) giữa cửa sổ.", "Show the key you just pressed (↑ ↓ ⏎ ⌃…) in the middle of the window."),
+            MakeSwitch(s.ShowKeyFlash, t => { Native.jb_set_show_key_flash(E, t.IsOn ? 1 : 0); Apply(); }))));
 
         page.Children.Add(Header(Tr("Thư mục làm việc", "Working Folder")));
         page.Children.Add(Card(Row("folder", "blue", Tr("Thư mục", "Folder"), HomeTilde(s.WorkDir), Btn(Tr("Chọn…", "Choose…"), PickFolder))));
@@ -652,6 +655,18 @@ public sealed class SettingsWindow : Window
         {
             ("Ctrl+,", Tr("Mở cài đặt", "Open settings")),
             ("Ctrl+Shift+C / V", Tr("Sao chép / dán trong terminal", "Copy / paste in the terminal")),
+            ("Ctrl+T / W", Tr("Tab mới / đóng tab", "New tab / close tab")),
+            ("Ctrl+Tab · Ctrl+1…9", Tr("Chuyển tab", "Switch tab")),
+            ("Ctrl + / − / 0", Tr("Phóng to / thu nhỏ / cỡ chữ mặc định (cũng Ctrl+cuộn, chụm hai ngón)", "Bigger / smaller / actual text size (also Ctrl+scroll, pinch)")),
+            ("Ctrl+Shift+E", Tr("Hiện / ẩn panel file", "Show / hide the file panel")),
+            ("Ctrl+Shift+O", Tr("Chọn thư mục làm việc", "Choose working folder")),
+            ("Ctrl+Shift+W", Tr("Đóng phiên", "Close session")),
+            ("Ctrl+Alt+K / L", Tr("Mở Kiro / Claude", "Open Kiro / Claude")),
+            ("Ctrl+Alt+A", Tr("Tự duyệt", "Auto approve")),
+            ("Ctrl+Alt+M", Tr("Tắt tiếng giọng đọc", "Mute voice")),
+            ("Ctrl+Alt+S", Tr("Vô lăng (tắt mic và loa)", "Steering wheel (mic and speaker off)")),
+            ("F1", Tr("Danh sách lệnh", "Command list")),
+            ("F11", Tr("Toàn màn hình", "Full screen")),
             ("Esc", Tr("Đóng cửa sổ cài đặt", "Close the settings window")),
         })
             keys.Add(Row("keyboard", "gray", what, null, new TextBlock { Text = k, Opacity = 0.7, FontFamily = new FontFamily("Cascadia Mono, Consolas") }));

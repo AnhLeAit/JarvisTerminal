@@ -26,10 +26,13 @@ public sealed class TerminalCanvas : Grid
     public Action<string>? OnPaste;
     public Action<IReadOnlyList<string>>? OnPasteFiles;   // đường dẫn file đang nằm trong clipboard
     public Action<int, int>? OnClick;                   // dòng, cột ô
+    public Action<float>? OnZoomBy;                     // hệ số phóng / thu chữ (Ctrl +/-, Ctrl+cuộn, chụm touchpad)
+    public Action? OnZoomReset;                         // Ctrl+0
     public Color Accent = Visuals.Hex(0x64d2ff);
 
     Snapshot? _s;
     float _font = 13, _cellW = 8, _cellH = 17;
+    float _zoom = 1;             // hệ số phóng chữ từ cài đặt, nhân với cỡ chữ tự co theo bề ngang
     int _scroll;                 // số dòng đã cuộn lên khỏi đáy
     (int row, int col)? _selA, _selB;
     Vector2 _pressAt;
@@ -87,6 +90,13 @@ public sealed class TerminalCanvas : Grid
         PointerWheelChanged += (_, e) =>
         {
             int d = e.GetCurrentPoint(this).Properties.MouseWheelDelta;
+            // Ctrl + cuộn (cũng là cách touchpad chính xác gửi cử chỉ chụm): phóng thu chữ.
+            if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+            {
+                OnZoomBy?.Invoke(MathF.Pow(1.1f, d / 120f));
+                e.Handled = true;
+                return;
+            }
             int rows = _s?.Rows.Count ?? 0;
             _scroll = Math.Clamp(_scroll + (d > 0 ? 3 : -3), 0, Math.Max(0, rows - VisibleRows));
             Canvas.Invalidate();
@@ -117,7 +127,7 @@ public sealed class TerminalCanvas : Grid
     {
         float w = (float)ActualWidth;
         if (w <= 0) return;
-        _font = Math.Clamp((w - 28) / (110 * 0.602f), 8, 15);
+        _font = Math.Clamp((w - 28) / (110 * 0.602f), 8, 15) * _zoom;
         using var fmt = Format(false, false);
         using var layout = new CanvasTextLayout(CanvasDevice.GetSharedDevice(), "MMMMMMMMMM", fmt, 1000, 100);
         _cellW = (float)layout.LayoutBounds.Width / 10;
@@ -148,6 +158,8 @@ public sealed class TerminalCanvas : Grid
         bool grew = _s != null && s.Rows.Count != _s.Rows.Count;
         _s = s;
         if (grew && _scroll > 0) _scroll = Math.Min(_scroll, Math.Max(0, s.Rows.Count - VisibleRows));
+        float zoom = Math.Clamp(s.Settings.TermZoom, 0.5f, 4f);
+        if (Math.Abs(zoom - _zoom) > 0.001f) { _zoom = zoom; Fit(); }
         if (_font <= 0 || _cellW <= 0) Fit();
         Canvas.Invalidate();
     }
@@ -307,6 +319,14 @@ public sealed class TerminalCanvas : Grid
             if (OnNamedKey?.Invoke(code, shift) == true) { e.Handled = true; _scroll = 0; }
             return;
         }
+        // Ctrl + / Ctrl - / Ctrl 0: cỡ chữ (như ⌘+ ⌘- ⌘0 trên macOS). Không đụng Alt để AltGr vẫn gõ được.
+        if (ctrl && !alt)
+        {
+            int vk = (int)e.Key;
+            if (vk == 187 || e.Key == VirtualKey.Add) { OnZoomBy?.Invoke(1.1f); e.Handled = true; return; }
+            if (vk == 189 || e.Key == VirtualKey.Subtract) { OnZoomBy?.Invoke(1 / 1.1f); e.Handled = true; return; }
+            if (e.Key == VirtualKey.Number0 || e.Key == VirtualKey.NumberPad0) { OnZoomReset?.Invoke(); e.Handled = true; return; }
+        }
         if (ctrl && e.Key == VirtualKey.C && (shift || SelectedText().Length > 0)) { CopySelection(); e.Handled = true; return; }
         if (ctrl && e.Key == VirtualKey.V) { _ = PasteClipboard(); e.Handled = true; return; }
         if (ctrl && e.Key >= VirtualKey.A && e.Key <= VirtualKey.Z)
@@ -330,6 +350,9 @@ public sealed class TerminalCanvas : Grid
         string text = char.IsLowSurrogate(c) && _highSurrogate != 0 ? new string([_highSurrogate, c]) : c.ToString();
         _highSurrogate = '\0';
         if (char.IsControl(c)) return; // phím điều khiển đã xử lý ở KeyDown
+        // Ctrl + - 0 là phím cỡ chữ (xử lý ở KeyDown), không gửi chữ vào CLI.
+        if ((c is '+' or '=' or '-' or '0') && InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)
+            && !InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)) { e.Handled = true; return; }
         if (OnText?.Invoke(text, false, false) == true) { e.Handled = true; _scroll = 0; }
     }
 }

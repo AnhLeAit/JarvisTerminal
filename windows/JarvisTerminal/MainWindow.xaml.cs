@@ -83,6 +83,8 @@ public sealed partial class MainWindow : Window
         };
         Term.OnPaste = t => { Native.jb_paste(E, t); Refresh(); };
         Term.OnClick = (r, c) => { Native.jb_terminal_click(E, r, c); Refresh(); };
+        Term.OnZoomBy = k => { Native.jb_zoom_by(E, k); Refresh(); };
+        Term.OnZoomReset = () => { Native.jb_set_term_zoom(E, 1f); Refresh(); };
 
         InitExtras();
         // Phím tắt tab bắt ở gốc (pha tunneling) để chạy trước terminal: Ctrl+T / Ctrl+W nếu không sẽ thành mã điều khiển gửi vào CLI.
