@@ -16,6 +16,10 @@ pub struct Settings {
     /// "system" | "dark" | "light"
     pub theme: String,
     pub term_alpha: f32,
+    /// Hệ số phóng chữ terminal (0.5–4), nhân với cỡ chữ tự co theo bề ngang.
+    pub term_zoom: f32,
+    /// Hiện huy hiệu phím vừa nhấn.
+    pub show_key_flash: bool,
     pub work_dir: String,
     pub alert_prompts: bool,
     /// Tự chọn "Allow once" khi Kiro hỏi quyền.
@@ -39,6 +43,8 @@ impl Default for Settings {
             rate: 0.5,
             theme: "system".into(),
             term_alpha: 0.55,
+            term_zoom: 1.0,
+            show_key_flash: true,
             work_dir: directories::UserDirs::new().map(|d| d.home_dir().to_string_lossy().into_owned()).unwrap_or_else(|| ".".into()),
             alert_prompts: true,
             auto_approve: false,

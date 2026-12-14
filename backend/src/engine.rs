@@ -98,6 +98,8 @@ pub struct SettingsView {
     pub rate: f32,
     pub theme: String,
     pub term_alpha: f32,
+    pub term_zoom: f32,
+    pub show_key_flash: bool,
     pub alert_prompts: bool,
     pub auto_approve: bool,
     pub manual_mode: bool,
@@ -495,6 +497,23 @@ impl Engine {
     }
     pub fn set_term_alpha(&mut self, v: f32) {
         self.cfg.term_alpha = v.clamp(0.1, 1.0);
+        self.save();
+    }
+    /// Đặt hệ số phóng chữ terminal (0.5–4).
+    pub fn set_term_zoom(&mut self, v: f32) {
+        self.cfg.term_zoom = v.clamp(0.5, 4.0);
+        self.save();
+    }
+    /// Phóng / thu chữ theo hệ số `k` (Ctrl +/-, Ctrl+cuộn, chụm hai ngón).
+    pub fn zoom_by(&mut self, k: f32) {
+        self.set_term_zoom(self.cfg.term_zoom * k);
+    }
+    pub fn set_show_key_flash(&mut self, v: bool) {
+        self.cfg.show_key_flash = v;
+        if !v {
+            self.flashes.retain(|f| f.2);
+        }
+        self.dirty = true;
         self.save();
     }
     pub fn set_alert_prompts(&mut self, v: bool) {
@@ -907,6 +926,8 @@ impl Engine {
                 rate: self.cfg.rate,
                 theme: self.cfg.theme.clone(),
                 term_alpha: self.cfg.term_alpha,
+                term_zoom: self.cfg.term_zoom.clamp(0.5, 4.0),
+                show_key_flash: self.cfg.show_key_flash,
                 alert_prompts: self.cfg.alert_prompts,
                 auto_approve: self.cfg.auto_approve,
                 manual_mode: self.cfg.manual_mode,
@@ -1292,7 +1313,8 @@ impl Engine {
     }
 
     fn flash(&mut self, label: &str, wide: bool) {
-        if label.is_empty() {
+        // Tắt hiệu ứng phím: chỉ bỏ huy hiệu phím đơn, huy hiệu rộng (lệnh) vẫn hiện, như bản macOS.
+        if label.is_empty() || (!wide && !self.cfg.show_key_flash) {
             return;
         }
         self.flash_id += 1;

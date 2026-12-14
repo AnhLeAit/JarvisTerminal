@@ -152,6 +152,9 @@ bool_fn!(jb_set_system_dark, set_system_dark);
 f32_fn!(jb_set_volume, set_volume);
 f32_fn!(jb_set_rate, set_rate);
 f32_fn!(jb_set_term_alpha, set_term_alpha);
+f32_fn!(jb_set_term_zoom, set_term_zoom);
+f32_fn!(jb_zoom_by, zoom_by);
+bool_fn!(jb_set_show_key_flash, set_show_key_flash);
 
 /// # Safety
 /// Như `jb_tick`; các chuỗi UTF-8 kết thúc bằng NUL. `id` rỗng = thêm mới.
