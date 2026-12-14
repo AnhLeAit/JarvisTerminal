@@ -256,6 +256,14 @@ pub fn show_settings(ui: &Rc<Ui>, anchor: &impl IsA<gtk::Widget>) {
     alert.add_prefix(&gtk::Image::from_icon_name("jarvis-bell-symbolic"));
     alert.connect_active_notify(with_engine!(ui, |e| |r: &adw::SwitchRow| e.set_alert_prompts(r.is_active())));
     behavior.add(&alert);
+    let flash = adw::SwitchRow::builder()
+        .title(ui.tr("Hiệu ứng phím vừa nhấn", "Key press animation"))
+        .subtitle(ui.tr("Hiện phím vừa nhấn giữa cửa sổ", "Show the key you just pressed in the middle of the window"))
+        .active(set.show_key_flash)
+        .build();
+    flash.add_prefix(&gtk::Image::from_icon_name("jarvis-keyboard-symbolic"));
+    flash.connect_active_notify(with_engine!(ui, |e| |r: &adw::SwitchRow| e.set_show_key_flash(r.is_active())));
+    behavior.add(&flash);
     behavior.add(&scale_row(&ui.tr("Độ trong suốt terminal", "Terminal opacity"), "jarvis-contrast-symbolic", 0.1, 1.0, set.term_alpha as f64, with_engine!(ui, |e| |v: f64| e.set_term_alpha(v as f32))));
     page.append(&behavior);
 

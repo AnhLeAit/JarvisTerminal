@@ -55,6 +55,7 @@ pub struct Ui {
     panel_sig: RefCell<String>,
     files: Rc<FilePanel>,
     files_btn: gtk::ToggleButton,
+    help_btn: gtk::MenuButton,
     auto_btn: gtk::ToggleButton,
     auto_label: gtk::Label,
     manual_btn: gtk::ToggleButton,
@@ -164,6 +165,14 @@ impl Ui {
                         }
                         Input::Click(r, c) => {
                             e.terminal_click(*r, *c);
+                            true
+                        }
+                        Input::ZoomBy(k) => {
+                            e.zoom_by(*k as f32);
+                            true
+                        }
+                        Input::ZoomReset => {
+                            e.set_term_zoom(1.0);
                             true
                         }
                     }
@@ -451,12 +460,14 @@ impl Ui {
             panel_sig: RefCell::new(String::new()),
             files,
             files_btn,
+            help_btn: help_btn.clone(),
             auto_btn,
             auto_label,
             manual_btn,
         });
         *ui_cell.borrow_mut() = Some(Rc::downgrade(&ui));
         Self::attach_tab_shortcuts(&ui);
+        Self::attach_app_shortcuts(&ui);
 
         // ---------- Nối dây ----------
         let click = gtk::GestureClick::new();
@@ -921,6 +932,54 @@ impl Ui {
                 },
             }
             drop(e);
+            ui.refresh();
+            glib::Propagation::Stop
+        });
+        ui.window.add_controller(keys);
+    }
+
+    /// Phím tắt của app (tương ứng menu Xem / Phiên / Giọng nói của bản macOS), bắt ở pha capture như phím tắt tab.
+    /// Tránh Ctrl+chữ trơn vì CLI dùng làm mã điều khiển:
+    /// F11 toàn màn hình, F1 danh sách lệnh, Ctrl+Shift+E panel file, Ctrl+Shift+O chọn thư mục, Ctrl+Shift+W đóng phiên,
+    /// Ctrl+Alt+K / L mở Kiro / Claude, Ctrl+Alt+A tự duyệt, Ctrl+Alt+M tắt tiếng, Ctrl+Alt+S chế độ vô lăng.
+    fn attach_app_shortcuts(ui: &Rc<Ui>) {
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let w = Rc::downgrade(ui);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let mods = state & (gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK | gdk::ModifierType::META_MASK);
+            let Some(ui) = w.upgrade() else { return glib::Propagation::Proceed };
+            let ctrl_shift = gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK;
+            let ctrl_alt = gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK;
+            let letter = key.to_unicode().map(|c| c.to_ascii_lowercase());
+            if mods.is_empty() && key == gdk::Key::F11 {
+                if ui.window.is_fullscreen() {
+                    ui.window.unfullscreen();
+                } else {
+                    ui.window.fullscreen();
+                }
+            } else if mods.is_empty() && key == gdk::Key::F1 {
+                ui.help_btn.popup();
+            } else if mods == ctrl_shift && letter == Some('e') {
+                ui.files_btn.set_active(!ui.files_btn.is_active());
+            } else if mods == ctrl_shift && letter == Some('o') {
+                ui.engine.borrow_mut().request_pick_folder();
+            } else if mods == ctrl_shift && letter == Some('w') {
+                ui.engine.borrow_mut().close();
+            } else if mods == ctrl_alt && matches!(letter, Some('k' | 'l')) {
+                let id = if letter == Some('k') { "kiro" } else { "claude" };
+                ui.engine.borrow_mut().open_agent(id);
+            } else if mods == ctrl_alt && matches!(letter, Some('a' | 'm' | 's')) {
+                let s = ui.engine.borrow().snapshot().settings;
+                let mut e = ui.engine.borrow_mut();
+                match letter {
+                    Some('a') => e.set_auto_approve(!s.auto_approve),
+                    Some('m') => e.set_muted(!s.muted),
+                    _ => e.set_manual_mode(!s.manual_mode),
+                }
+            } else {
+                return glib::Propagation::Proceed;
+            }
             ui.refresh();
             glib::Propagation::Stop
         });

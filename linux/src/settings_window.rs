@@ -514,6 +514,22 @@ fn general(ui: &Rc<Ui>, page: &adw::PreferencesPage, win: &Win) {
         Some(&ui.tr("Claude / Kiro hỏi quyền (y/n) hoặc xong việc dài: phát chuông và đọc các lựa chọn.", "When Claude / Kiro asks permission (y/n) or finishes a long task: chime and read the options.")),
         Some(&alert),
     ));
+    let flash = switch(s.show_key_flash, {
+        let w = Rc::downgrade(ui);
+        move |on| {
+            if let Some(ui) = w.upgrade() {
+                ui.engine.borrow_mut().set_show_key_flash(on);
+                ui.refresh();
+            }
+        }
+    });
+    b.add(&row(
+        "keyboard",
+        "teal",
+        &ui.tr("Hiệu ứng phím vừa nhấn", "Key Press Animation"),
+        Some(&ui.tr("Hiện phím vừa nhấn (↑ ↓ ⏎ ⌃…) giữa cửa sổ.", "Show the key you just pressed (↑ ↓ ⏎ ⌃…) in the middle of the window.")),
+        Some(&flash),
+    ));
     page.add(&b);
 
     let f = group(Some(&ui.tr("Thư mục làm việc", "Working Folder")));
@@ -691,6 +707,18 @@ fn advanced(ui: &Rc<Ui>, page: &adw::PreferencesPage) {
     for (k, what) in [
         ("Ctrl+,", ui.tr("Mở cài đặt", "Open settings")),
         ("Ctrl+Shift+C / V", ui.tr("Sao chép / dán trong terminal", "Copy / paste in the terminal")),
+        ("Ctrl+T / W", ui.tr("Tab mới / đóng tab", "New tab / close tab")),
+        ("Ctrl+Tab · Ctrl+1…9", ui.tr("Chuyển tab", "Switch tab")),
+        ("Ctrl + / − / 0", ui.tr("Phóng to / thu nhỏ / cỡ chữ mặc định (cũng Ctrl+cuộn, chụm hai ngón)", "Bigger / smaller / actual text size (also Ctrl+scroll, pinch)")),
+        ("Ctrl+Shift+E", ui.tr("Hiện / ẩn panel file", "Show / hide the file panel")),
+        ("Ctrl+Shift+O", ui.tr("Chọn thư mục làm việc", "Choose working folder")),
+        ("Ctrl+Shift+W", ui.tr("Đóng phiên", "Close session")),
+        ("Ctrl+Alt+K / L", ui.tr("Mở Kiro / Claude", "Open Kiro / Claude")),
+        ("Ctrl+Alt+A", ui.tr("Tự duyệt", "Auto approve")),
+        ("Ctrl+Alt+M", ui.tr("Tắt tiếng giọng đọc", "Mute voice")),
+        ("Ctrl+Alt+S", ui.tr("Vô lăng (tắt mic và loa)", "Steering wheel (mic and speaker off)")),
+        ("F1", ui.tr("Danh sách lệnh", "Command list")),
+        ("F11", ui.tr("Toàn màn hình", "Full screen")),
         ("Ctrl+Q", ui.tr("Thoát", "Quit")),
     ] {
         let r = adw::ActionRow::builder().title(glib::markup_escape_text(&what)).build();

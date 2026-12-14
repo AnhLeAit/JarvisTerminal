@@ -24,6 +24,10 @@ pub enum Input {
     /// Dán / thả file: mỗi dòng một đường dẫn.
     PasteFiles(String),
     Click(usize, usize),
+    /// Phóng / thu chữ theo hệ số (Ctrl +/-, Ctrl+cuộn, chụm hai ngón).
+    ZoomBy(f64),
+    /// Về cỡ chữ mặc định (Ctrl+0).
+    ZoomReset,
 }
 
 pub struct Terminal {
@@ -41,6 +45,8 @@ pub struct Terminal {
     cells: RefCell<Vec<Vec<usize>>>,
     font_css: gtk::CssProvider,
     font_px: Cell<i32>,
+    /// Hệ số phóng chữ lấy từ cài đặt (backend), nhân với cỡ chữ tự co theo bề ngang.
+    zoom: Cell<f64>,
     /// Ô con trỏ trước đó là ô trống chèn thêm (sau chữ cuối), không phải chữ có sẵn.
     cursor_padded: Cell<bool>,
 }
@@ -83,6 +89,7 @@ impl Terminal {
             cells: RefCell::new(vec![]),
             font_css,
             font_px: Cell::new(0),
+            zoom: Cell::new(1.0),
             cursor_padded: Cell::new(false),
         });
         t.attach_input(Rc::new(on_input));
@@ -161,6 +168,24 @@ impl Terminal {
                 }
                 return glib::Propagation::Stop;
             }
+            // Ctrl + / Ctrl - / Ctrl 0: cỡ chữ (như ⌘+ ⌘- ⌘0 trên macOS). Không đụng Alt để AltGr vẫn gõ được.
+            if ctrl && !alt {
+                match key {
+                    gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => {
+                        cb(Input::ZoomBy(1.1));
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::minus | gdk::Key::underscore | gdk::Key::KP_Subtract => {
+                        cb(Input::ZoomBy(1.0 / 1.1));
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::_0 | gdk::Key::KP_0 => {
+                        cb(Input::ZoomReset);
+                        return glib::Propagation::Stop;
+                    }
+                    _ => {}
+                }
+            }
             if let Some(c) = key.to_unicode() {
                 if (ctrl || alt) && !c.is_control() {
                     let c = if ctrl { c.to_ascii_lowercase() } else { c };
@@ -173,6 +198,35 @@ impl Terminal {
             glib::Propagation::Proceed
         });
         self.view.add_controller(keys);
+
+        // Ctrl + cuộn chuột / touchpad: phóng thu chữ. Cuộn thường vẫn cuộn terminal.
+        let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let cb = on_input.clone();
+        wheel.connect_scroll(move |c, _, dy| {
+            if !c.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) {
+                return glib::Propagation::Proceed;
+            }
+            cb(Input::ZoomBy((1.0 - dy * 0.05).clamp(0.8, 1.25)));
+            glib::Propagation::Stop
+        });
+        self.view.add_controller(wheel);
+
+        // Chụm hai ngón trên touchpad: phóng thu chữ (như pinch trên macOS). Mỗi lần đổi tỉ lệ, áp phần chênh so với lần trước.
+        let pinch = gtk::GestureZoom::new();
+        pinch.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let last = Rc::new(Cell::new(1.0_f64));
+        let l = last.clone();
+        pinch.connect_begin(move |_, _| l.set(1.0));
+        let cb = on_input.clone();
+        pinch.connect_scale_changed(move |_, scale| {
+            let k = scale / last.get();
+            last.set(scale);
+            if (k - 1.0).abs() > 0.001 {
+                cb(Input::ZoomBy(k));
+            }
+        });
+        self.view.add_controller(pinch);
 
         let focus = gtk::EventControllerFocus::new();
         let (a, b) = (im.clone(), im.clone());
@@ -287,7 +341,7 @@ impl Terminal {
         if w <= 0.0 {
             return;
         }
-        let px = (15.0_f64).min((8.0_f64).max((w - 28.0) / (110.0 * 0.602))).round() as i32;
+        let px = ((15.0_f64).min((8.0_f64).max((w - 28.0) / (110.0 * 0.602))) * self.zoom.get()).round().max(4.0) as i32;
         if px != self.font_px.get() {
             self.font_px.set(px);
             self.font_css.load_from_string(&format!("textview.jarvis-term {{ font-size: {px}px; }}"));
@@ -348,6 +402,7 @@ impl Terminal {
     }
 
     pub fn update(&self, s: &Snapshot, accent: (f64, f64, f64)) {
+        self.zoom.set((s.settings.term_zoom as f64).clamp(0.5, 4.0));
         self.fit_font();
         let same = *self.last_rows.borrow() == s.rows
             && self.last_cursor.get() == s.cursor
