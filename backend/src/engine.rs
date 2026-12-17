@@ -84,6 +84,14 @@ pub struct CmdView {
     pub what: String,
 }
 
+/// Màn hình một tab hiện ở ô không phải ô đang chọn.
+#[derive(Serialize, Clone, Debug)]
+pub struct PaneView {
+    pub tab: usize,
+    pub rows: Vec<Vec<RunView>>,
+    pub cursor: Option<CursorView>,
+}
+
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
 pub struct CursorView {
     pub row: usize,
@@ -143,6 +151,8 @@ pub struct Snapshot {
     pub focus_tick: i32,
     pub tabs: Vec<TabView>,
     pub active_tab: usize,
+    /// Màn hình của các tab đang hiện ở ô khác (chia màn hình), trừ tab đang chọn; theo `set_visible_tabs`.
+    pub panes: Vec<PaneView>,
 }
 
 /// Phím không phải chữ, đã chuẩn hoá giữa các hệ điều hành.
@@ -226,6 +236,8 @@ pub struct Tab {
     last_ctrl_c: Option<Instant>,
     /// Câu nói lúc chưa có phiên: mở trợ lý rồi gửi khi nó sẵn sàng (câu, lúc bắt đầu chờ).
     queued: Option<(String, Instant)>,
+    /// Terminal thường (không chạy trợ lý): mở khi gõ lệnh bất kỳ ở ô nhập lúc chưa có phiên.
+    shell: bool,
     /// Tab nền có trợ lý đang hỏi hoặc vừa xong việc; xoá khi chọn tab.
     attention: bool,
 }
@@ -256,6 +268,7 @@ impl Tab {
             confirm: None,
             last_ctrl_c: None,
             queued: None,
+            shell: false,
             attention: false,
         }
     }
@@ -267,6 +280,7 @@ fn dir_name(dir: &str) -> String {
 }
 
 pub struct Engine {
+    visible: Vec<usize>,
     cfg: Settings,
     agents: Vec<Agent>,
     tabs: Vec<Tab>,
@@ -305,6 +319,7 @@ impl Engine {
             cfg,
             agents: vec![],
             tabs: vec![Tab::new(0, dir)],
+            visible: vec![],
             active: 0,
             phase: Phase::Ready,
             heard: String::new(),
@@ -953,10 +968,11 @@ impl Engine {
                 .map(|t| {
                     let dir_label = dir_name(&t.dir);
                     let running = t.pty.is_some();
-                    TabView { title: if running { format!("{} • {}", self.agents[t.agent].title, dir_label) } else { dir_label.clone() }, dir_label, running, attention: t.attention }
+                    TabView { title: if running { format!("{} • {}", if t.shell { "Terminal" } else { self.agents[t.agent].title.as_str() }, dir_label) } else { dir_label.clone() }, dir_label, running, attention: t.attention }
                 })
                 .collect(),
             active_tab: self.active,
+            panes: self.visible.iter().copied().filter(|&i| i != self.active && i < self.tabs.len()).map(|i| self.pane_view(i, dark)).collect(),
         }
     }
 
@@ -994,7 +1010,20 @@ impl Engine {
         if let Some((text, since)) = self.tabs[self.active].queued.clone() {
             if !self.running() {
                 self.tabs[self.active].queued = None;
-            } else if now.duration_since(since) > Duration::from_secs(4)
+            } else if self.tabs[self.active].shell
+                && now.duration_since(since) > Duration::from_millis(900)
+                && now.duration_since(self.tabs[self.active].last_change) > Duration::from_millis(350)
+                && !self.tabs[self.active].screen.is_empty()
+            {
+                // Shell thường: dán lệnh khi dấu nhắc đã hiện (không đọc to, không chờ trợ lý).
+                self.tabs[self.active].queued = None;
+                if let Some(p) = self.tabs[self.active].pty.clone() {
+                    self.tabs[self.active].typed = 0;
+                    std::thread::spawn(move || p.send(&text, true));
+                    self.flash("⏎", false);
+                }
+            } else if !self.tabs[self.active].shell
+                && now.duration_since(since) > Duration::from_secs(4)
                 && now.duration_since(self.tabs[self.active].last_change) > Duration::from_millis(1500)
                 && !self.tabs[self.active].screen.is_empty()
                 && !self.cli_busy()
@@ -1072,6 +1101,48 @@ impl Engine {
 
     fn row_offset(&self) -> usize {
         self.tabs[self.active].lines.len().saturating_sub(MAX_ROWS)
+    }
+
+    /// UI báo những tab đang hiện (chia màn hình); snapshot kèm màn hình của các tab đó.
+    pub fn set_visible_tabs(&mut self, v: Vec<usize>) {
+        if v != self.visible {
+            self.visible = v;
+            self.dirty = true;
+        }
+    }
+
+    fn pane_view(&self, i: usize, dark: bool) -> PaneView {
+        let (dfg, dbg) = if dark { ((0xeb, 0xeb, 0xeb), (0x00, 0x00, 0x00)) } else { ((0x14, 0x14, 0x14), (0xff, 0xff, 0xff)) };
+        let hex = |c: (u8, u8, u8)| ((c.0 as u32) << 16) | ((c.1 as u32) << 8) | c.2 as u32;
+        let t = &self.tabs[i];
+        let skip = t.lines.len().saturating_sub(MAX_ROWS);
+        let rows = t.lines[skip..]
+            .iter()
+            .map(|line| {
+                line.iter()
+                    .map(|r| {
+                        let (fg, bg) = ansi::resolve(&r.style, dark, dfg, dbg);
+                        RunView { text: r.text.clone(), col: r.col, cols: r.cols, fg: hex(fg), bg: bg.map(hex), bold: r.style.bold, italic: r.style.italic, underline: r.style.underline }
+                    })
+                    .collect()
+            })
+            .collect();
+        let cursor = match t.cursor {
+            Some((line, utf16, true)) if line >= skip && line < t.lines.len() => {
+                let plain = ansi::plain(&t.lines[line]);
+                let (mut taken, mut w) = (0, 0);
+                for ch in plain.chars() {
+                    if taken >= utf16 {
+                        break;
+                    }
+                    taken += ch.len_utf16();
+                    w += char_width(ch);
+                }
+                Some(CursorView { row: line - skip, col: w + utf16.saturating_sub(taken) })
+            }
+            _ => None,
+        };
+        PaneView { tab: i, rows, cursor }
     }
 
     fn status_text(&self) -> String {
@@ -1170,11 +1241,11 @@ impl Engine {
             }
             Event::Styled(t) => {
                 self.tabs[i].lines = ansi::parse_lines(&t);
-                self.dirty |= is_active;
+                self.dirty |= is_active || self.visible.contains(&i);
             }
             Event::Cursor { line, col, visible } => {
                 self.tabs[i].cursor = Some((line, col, visible));
-                self.dirty |= is_active;
+                self.dirty |= is_active || self.visible.contains(&i);
             }
             Event::Speak(t) => {
                 self.tabs[i].last_agent_text = t.clone();
@@ -1219,11 +1290,18 @@ impl Engine {
     }
 
     fn launch(&mut self, idx: usize) {
+        self.launch_with(idx, false);
+    }
+
+    /// `shell`: mở shell tương tác thường thay vì lệnh của trợ lý.
+    fn launch_with(&mut self, idx: usize, shell: bool) {
         self.close_session(false);
         self.tabs[self.active].agent = idx;
+        self.tabs[self.active].shell = shell;
         let (tx, rx) = channel();
         let a = self.agent().clone();
-        match Pty::start(&a.command, &self.tabs[self.active].dir, tx) {
+        let command = if !shell { a.command.clone() } else if cfg!(windows) { "cmd".to_string() } else { "\"$SHELL\" -i".to_string() };
+        match Pty::start(&command, &self.tabs[self.active].dir, tx) {
             Some(p) => {
                 self.tabs[self.active].pty = Some(Arc::new(p));
                 self.tabs[self.active].rx = Some(rx);
@@ -1235,8 +1313,10 @@ impl Engine {
                 self.tabs[self.active].last_change = Instant::now();
                 self.phase = Phase::Working;
                 self.focus_tick += 1;
-                let m = self.tr(&format!("Đang mở {}.", a.title), &format!("Opening {}.", a.title));
-                self.say(&m);
+                if !shell {
+                    let m = self.tr(&format!("Đang mở {}.", a.title), &format!("Opening {}.", a.title));
+                    self.say(&m);
+                }
             }
             None => {
                 self.actions.push(HostAction::Sound { name: "error".into() });
@@ -1581,12 +1661,10 @@ impl Engine {
     /// (nếu cứ gõ câu + Enter vào menu thì Enter sẽ chọn mục đang sáng, thường là "Yes").
     fn send_command(&mut self, text: &str) {
         if !self.running() {
-            let idx = self.agents.iter().position(|a| a.id == self.cfg.default_agent).unwrap_or(self.tabs[self.active].agent);
-            self.launch(idx);
+            // Chưa có phiên: gõ lệnh bất kỳ thì mở terminal thường rồi chạy lệnh đó (mở trợ lý: gõ "open claude / kiro").
+            let idx = self.tabs[self.active].agent;
+            self.launch_with(idx, true);
             if self.running() {
-                let t = self.agent().title.clone();
-                let m = self.tr(&format!("Chưa có phiên. Tôi mở {t} rồi gửi lệnh của bạn."), &format!("No session yet. Opening {t}, then I'll send your command."));
-                self.say(&m);
                 self.tabs[self.active].queued = Some((text.to_string(), Instant::now()));
             }
             return;

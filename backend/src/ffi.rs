@@ -203,6 +203,16 @@ pub unsafe extern "C" fn jb_move_tab(e: *mut JbEngine, from: i32, to: i32) {
     }
 }
 
+/// Báo các tab đang hiện (chia màn hình), theo chỉ số từ 0; snapshot kèm `panes` cho các tab đó.
+///
+/// # Safety
+/// Như `jb_tick`; `tabs` trỏ tới `len` số i32 (có thể null khi `len` = 0).
+#[no_mangle]
+pub unsafe extern "C" fn jb_set_visible_tabs(e: *mut JbEngine, tabs: *const i32, len: i32) {
+    let v = if tabs.is_null() || len <= 0 { vec![] } else { std::slice::from_raw_parts(tabs, len as usize).iter().filter(|&&x| x >= 0).map(|&x| x as usize).collect() };
+    eng!(e).set_visible_tabs(v);
+}
+
 fn named_key(code: i32) -> Option<NamedKey> {
     Some(match code {
         1 => NamedKey::Up,
