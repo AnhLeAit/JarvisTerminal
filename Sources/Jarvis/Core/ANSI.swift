@@ -85,7 +85,20 @@ enum ANSI {
     private static let lightPalette = [0x000000, 0xcd3131, 0x107c10, 0x949800, 0x0451a5, 0xbc05bc, 0x0598bc, 0x555555,
                                        0x666666, 0xcd3131, 0x13a10e, 0xb5ba00, 0x0451a5, 0xbc05bc, 0x0598bc, 0xa5a5a5]
 
+    /// Chữ xám (palette 8, dải xám 232-255, rgb xám) hay bị mờ khó đọc: sáng thêm 50% trên nền tối, đậm thêm 50% trên nền sáng.
+    private static func readable(_ v: (Double, Double, Double), dark: Bool) -> (Double, Double, Double) {
+        guard max(v.0, v.1, v.2) - min(v.0, v.1, v.2) < 0.06 else { return v }
+        let lum = (v.0 + v.1 + v.2) / 3
+        if dark, lum > 0.05, lum < 0.75 { return (min(1, v.0 * 1.5), min(1, v.1 * 1.5), min(1, v.2 * 1.5)) }
+        if !dark, lum > 0.3, lum < 0.88 { return (v.0 * 0.5, v.1 * 0.5, v.2 * 0.5) }
+        return v
+    }
+
     private static func rgb(_ c: Color256, dark: Bool) -> (Double, Double, Double) {
+        readable(rawRGB(c, dark: dark), dark: dark)
+    }
+
+    private static func rawRGB(_ c: Color256, dark: Bool) -> (Double, Double, Double) {
         switch c {
         case .rgb(let r, let g, let b): return (Double(r) / 255, Double(g) / 255, Double(b) / 255)
         case .idx(let n):
