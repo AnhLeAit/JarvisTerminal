@@ -8,6 +8,8 @@ import Foundation
     var workingDir: String
     var session: PTYSession?
     var sessionRunning = false
+    /// Terminal thường (không chạy trợ lý): mở khi gõ lệnh bất kỳ ở ô nhập lúc chưa có phiên.
+    var isShell = false
     var screenText = ""
     var styledRuns: [ANSI.Run] = []
     /// Tab nền: CLI đang hỏi hoặc vừa xong việc. Xoá khi mở tab.
@@ -33,7 +35,7 @@ import Foundation
 
     var dirName: String { URL(fileURLWithPath: workingDir).lastPathComponent }
     /// Đang chạy trợ lý: "Kiro • JarvisTerminal"; chưa chạy: tên thư mục.
-    var title: String { sessionRunning ? "\(agent.title) • \(dirName)" : dirName }
+    var title: String { sessionRunning ? "\(isShell ? "Terminal" : agent.title) • \(dirName)" : dirName }
 
     func stop() {
         approveTask?.cancel(); approveTask = nil

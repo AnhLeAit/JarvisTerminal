@@ -82,8 +82,8 @@ enum HelpContent {
             ]),
             HelpSection(title: B("Mở trợ lý và ra lệnh", "Open an agent and give commands"), blocks: [
                 .steps([
-                    B("Nói “**Jarvis, mở Kiro**” (hoặc “Jarvis, open Claude”). Hoặc gõ `open kiro` vào ô dưới terminal, hoặc dùng menu **Phiên**.",
-                      "Say “**Jarvis, open Kiro**” (or “Jarvis, mở Claude”). Or type `open kiro` in the box under the terminal, or use the **Session** menu."),
+                    B("Nói “**Jarvis, mở Kiro**” (hoặc “Jarvis, open Claude”). Hoặc gõ `open kiro` vào ô dưới terminal (chưa có phiên thì gõ lệnh bất kỳ, ví dụ `git status`, sẽ mở terminal thường và chạy lệnh đó), hoặc dùng menu **Phiên**.",
+                      "Say “**Jarvis, open Kiro**” (or “Jarvis, mở Claude”). Or type `open kiro` in the box under the terminal (with no session, any other command such as `git status` opens a plain terminal and runs it), or use the **Session** menu."),
                     B("Nói “**Jarvis, gõ** <việc cần làm>”. Câu được dán vào trợ lý rồi Enter.", "Say “**Jarvis, type** <what you want>”. The sentence is pasted into the agent, then Enter."),
                     B("Jarvis chờ trợ lý trả lời xong rồi đọc vài dòng cuối.", "Jarvis waits for the agent to finish, then reads the last lines."),
                 ]),

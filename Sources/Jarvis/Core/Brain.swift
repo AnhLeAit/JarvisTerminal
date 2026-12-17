@@ -678,15 +678,18 @@ final class Brain {
 
     // MARK: Phiên CLI
     /// Mở một terminal (shell đăng nhập), rồi gõ `claude` / `kiro-cli` và Enter trong đó.
-    func launch(_ a: Agent, announce: String? = nil) {
+    /// `shellCommand` != nil: mở terminal thường (không chạy trợ lý) và chạy lệnh đó, như gõ ở ô nhập khi chưa có phiên.
+    func launch(_ a: Agent, announce: String? = nil, shellCommand: String? = nil) {
         session?.stop()
         resetTerminalState()
         let t = tab
         genCounter += 1
         t.gen = genCounter
         let gen = t.gen
-        agent = a
-        messages.append(Message(role: .system, text: tr("Mở terminal và chạy \(a.command)…", "Opening terminal and running \(a.command)…")))
+        if shellCommand == nil { agent = a }
+        t.isShell = shellCommand != nil
+        let shown = shellCommand ?? a.command
+        messages.append(Message(role: .system, text: tr("Mở terminal và chạy \(shown)…", "Opening terminal and running \(shown)…")))
         let trusted = isWorkingDirTrusted
         if trusted && a.id == "claude" { setClaudeTrust(canon(workingDir), trusted: true) }
         let s = PTYSession(command: "\"$SHELL\" -i", cwd: workingDir) { [weak self, weak t] ev in if let t { self?.onPTY(ev, tab: t, gen: gen) } }
@@ -695,10 +698,10 @@ final class Brain {
         guard let s else { errorText = tr("Không mở được terminal", "Could not start terminal"); return }
         if phase != .off { phase = .working }
         armWorkingTimeout()
-        acknowledge(announce ?? tr("Tôi đã mở \(a.title).", "I've opened \(a.title)."))
+        if shellCommand == nil { acknowledge(announce ?? tr("Tôi đã mở \(a.title).", "I've opened \(a.title).")) }
         // Chờ shell nạp xong cấu hình rồi mới gõ lệnh.
         focusTick += 1
-        let run = (a.id == "kiro" && trusted) ? "\(a.command) chat --trust-workspace" : a.command
+        let run = shellCommand ?? ((a.id == "kiro" && trusted) ? "\(a.command) chat --trust-workspace" : a.command)
         // cd tường minh vào thư mục đã chọn: .zshrc / plugin có thể đổi thư mục sau khi shell khởi động.
         let dir = "'" + workingDir.replacingOccurrences(of: "'", with: "'\\''") + "'"
         let cmd = "cd \(dir) && \(run)"
@@ -1329,8 +1332,10 @@ final class Brain {
         let t = manualInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         manualInput = ""
-        // Chữ gõ tay: chỉ nhận lệnh mở trợ lý, còn lại gửi nguyên cho trợ lý (không đọc xác nhận).
-        if case .open(let id) = Core.route(t, routeContext(spoken: false)) { execute("open:" + id) } else { sendCommand(t, spoken: false) }
+        // Chữ gõ tay: "open claude / kiro" mở trợ lý. Chưa có phiên thì mọi lệnh khác mở một terminal thường và chạy lệnh đó.
+        if case .open(let id) = Core.route(t, routeContext(spoken: false)) { execute("open:" + id) }
+        else if session == nil { launch(agent, shellCommand: t) }
+        else { sendCommand(t, spoken: false) }
     }
 
     func key(_ bytes: [UInt8]) {
