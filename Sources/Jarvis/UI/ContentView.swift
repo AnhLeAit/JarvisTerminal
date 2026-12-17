@@ -32,7 +32,7 @@ struct ContentView: View {
                 .allowsHitTesting(false)
         }
         .containerBackground(for: .window) { LiveAurora(brain: brain) }
-        .background(WindowReader { brain.mainWindow = $0 })
+        .background(WindowReader { brain.mainWindow = $0; TitlebarDoubleClick.install() })
         .task { brain.focusTick += 1; if brain.phase == .off { brain.startListening() } }
         .sheet(isPresented: $brain.showSetup) { SetupView(brain: brain).interactiveDismissDisabled() }
         .onChange(of: brain.setupRequest) { showSettings = false }
@@ -1423,6 +1423,28 @@ struct TabStrip: View {
             }
         }
         .help(t.workingDir)
+    }
+}
+
+/// Bấm đúp vào dải thanh tiêu đề (cạnh ba nút đỏ / vàng / xanh) của cửa sổ chính: bật / tắt toàn màn hình.
+/// Dải này do AppKit giữ nên view SwiftUI không nhận được cú bấm; bắt ở mức sự kiện (hành vi mặc định của hệ thống là phóng to / thu cửa sổ).
+@MainActor enum TitlebarDoubleClick {
+    private static var monitor: Any?
+    static func install() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { e in
+            MainActor.assumeIsolated {
+                let b = Brain.shared
+                guard e.clickCount == 2, let w = e.window, w === b.mainWindow, !w.styleMask.contains(.fullScreen) else { return e }
+                let fromTop = w.frame.height - e.locationInWindow.y
+                let x = e.locationInWindow.x
+                // Chỉ dải thanh tiêu đề; chừa ba nút bên trái và, khi header ẩn, hai nút nhỏ ở góc trên phải.
+                guard fromTop >= 0, fromTop < 30, x > 84, !(b.hideChrome && x > w.frame.width - 100) else { return e }
+                w.toggleFullScreen(nil)
+                b.focusTick += 1
+                return nil
+            }
+        }
     }
 }
 
