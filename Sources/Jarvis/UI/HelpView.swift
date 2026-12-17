@@ -56,7 +56,12 @@ struct HelpView: View {
                     if !items.isEmpty {
                         Section(g.text(brain.lang)) {
                             ForEach(items) { t in
-                                Label(t.title.text(brain.lang), systemImage: t.symbol).tag(t.id)
+                                Label {
+                                    Text(t.title.text(brain.lang))
+                                } icon: {
+                                    HelpIcon(symbol: t.symbol, tint: t.tint, size: 24)
+                                }
+                                .tag(t.id)
                             }
                         }
                     }
@@ -89,11 +94,7 @@ private struct TopicDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 14) {
-                    Image(systemName: topic.symbol)
-                        .font(.system(size: 26))
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 52, height: 52)
-                        .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    HelpIcon(symbol: topic.symbol, tint: topic.tint, size: 56)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(topic.title.text(brain.lang)).font(.system(size: 26, weight: .bold))
                         Text(topic.summary.text(brain.lang)).font(.callout).foregroundStyle(.secondary)
@@ -198,5 +199,25 @@ private struct TopicDetail: View {
             .padding(.horizontal, 14).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// Ô biểu tượng bo góc, nền gradient màu, biểu tượng trắng (như System Settings).
+struct HelpIcon: View {
+    let symbol: String
+    let tint: Color
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.52, weight: .semibold))
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
+            .frame(width: size, height: size)
+            .background(
+                RoundedRectangle(cornerRadius: size * 0.23, style: .continuous)
+                    .fill(LinearGradient(colors: [tint.opacity(0.85), tint], startPoint: .top, endPoint: .bottom))
+            )
+            .overlay(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous).strokeBorder(.white.opacity(0.22), lineWidth: 0.5))
     }
 }

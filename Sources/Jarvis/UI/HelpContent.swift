@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 /// Nội dung trợ giúp (Trợ giúp › JarvisTerminal Help), theo chủ đề, hai thứ tiếng.
 /// Nhãn và phím tắt ở đây phải khớp với app (`AppMenus`, `ContentView`): đổi cùng lúc.
@@ -31,6 +31,8 @@ struct HelpTopic: Identifiable {
     let group: Bi
     let title: Bi
     let symbol: String
+    /// Màu ô biểu tượng (kiểu System Settings).
+    let tint: Color
     let summary: Bi
     let sections: [HelpSection]
 
@@ -61,7 +63,7 @@ enum HelpContent {
 
     // MARK: Bắt đầu
     static let start = HelpTopic(
-        id: "start", group: groups[0], title: B("Bắt đầu", "Getting Started"), symbol: "sparkles",
+        id: "start", group: groups[0], title: B("Bắt đầu", "Getting Started"), symbol: "sparkles", tint: .yellow,
         summary: B("JarvisTerminal bọc Kiro / Claude trong một terminal và cho bạn điều khiển bằng giọng nói, không cần chạm vào máy.",
                    "JarvisTerminal wraps Kiro / Claude in a terminal you can control by voice, without touching the computer."),
         sections: [
@@ -93,7 +95,7 @@ enum HelpContent {
 
     // MARK: Giọng nói
     static let voice = HelpTopic(
-        id: "voice", group: groups[1], title: B("Giọng nói và phím ⌘", "Voice and the ⌘ key"), symbol: "waveform",
+        id: "voice", group: groups[1], title: B("Giọng nói và phím ⌘", "Voice and the ⌘ key"), symbol: "waveform", tint: .pink,
         summary: B("Bốn cách bắt đầu nói: gọi “Jarvis”, chạm quả cầu, nhấn ⌘, giữ ⌘.", "Four ways to start talking: say “Jarvis”, tap the orb, press ⌘, hold ⌘."),
         sections: [
             HelpSection(title: B("Quả cầu và trạng thái", "The orb and its status"), blocks: [
@@ -147,7 +149,7 @@ enum HelpContent {
 
     // MARK: Lệnh
     static let commands = HelpTopic(
-        id: "commands", group: groups[1], title: B("Danh sách lệnh giọng nói", "Voice command list"), symbol: "text.bubble",
+        id: "commands", group: groups[1], title: B("Danh sách lệnh giọng nói", "Voice command list"), symbol: "text.bubble", tint: .purple,
         summary: B("Mọi lệnh Jarvis tự làm (nói sau “Jarvis”). Danh sách này lấy trực tiếp từ app nên luôn đầy đủ.",
                    "Every command Jarvis handles itself (say it after “Jarvis”). The list comes straight from the app, so it is always complete."),
         sections: [
@@ -170,7 +172,7 @@ enum HelpContent {
 
     // MARK: Đọc kết quả
     static let reading = HelpTopic(
-        id: "reading", group: groups[1], title: B("Đọc kết quả và thông báo", "Reading results and alerts"), symbol: "speaker.wave.2",
+        id: "reading", group: groups[1], title: B("Đọc kết quả và thông báo", "Reading results and alerts"), symbol: "speaker.wave.2", tint: .blue,
         summary: B("Khi nào Jarvis đọc, đọc gì, và tự báo khi trợ lý cần bạn.", "When Jarvis reads, what it reads, and how it alerts you when the agent needs you."),
         sections: [
             HelpSection(title: B("Sau khi gửi lệnh", "After you send a command"), blocks: [
@@ -201,7 +203,7 @@ enum HelpContent {
 
     // MARK: Terminal
     static let terminal = HelpTopic(
-        id: "terminal", group: groups[2], title: B("Dùng terminal", "Using the Terminal"), symbol: "terminal",
+        id: "terminal", group: groups[2], title: B("Dùng terminal", "Using the Terminal"), symbol: "terminal", tint: .gray,
         summary: B("Gõ như terminal bình thường, kèm vài tiện ích: bấm để di con trỏ, kéo file để chèn đường dẫn, gõ tiếng Việt có dấu.",
                    "Type like a normal terminal, plus a few extras: click to move the cursor, drag files to insert paths, accented Vietnamese input."),
         sections: [
@@ -231,7 +233,7 @@ enum HelpContent {
 
     // MARK: Tab & chia màn hình
     static let tabs = HelpTopic(
-        id: "tabs", group: groups[2], title: B("Tab và chia màn hình", "Tabs and Split Panes"), symbol: "rectangle.split.2x1",
+        id: "tabs", group: groups[2], title: B("Tab và chia màn hình", "Tabs and Split Panes"), symbol: "rectangle.split.2x1", tint: .blue,
         summary: B("Mỗi tab là một phiên riêng. Kéo tab xuống khung terminal để xem nhiều terminal cùng lúc, kiểu VS Code.",
                    "Each tab is its own session. Drag a tab onto the terminal to view several terminals at once, like VS Code."),
         sections: [
@@ -267,7 +269,7 @@ enum HelpContent {
 
     // MARK: Tự duyệt
     static let approve = HelpTopic(
-        id: "approve", group: groups[2], title: B("Tự duyệt và thư mục tin tưởng", "Auto Approve and Trusted Folders"), symbol: "checkmark.shield",
+        id: "approve", group: groups[2], title: B("Tự duyệt và thư mục tin tưởng", "Auto Approve and Trusted Folders"), symbol: "checkmark.shield", tint: .green,
         summary: B("Để Kiro khỏi hỏi quyền lặp đi lặp lại mà bạn không phải canh nút.", "Stop Kiro's repeated permission prompts without watching for them."),
         sections: [
             HelpSection(title: B("Tự duyệt", "Auto Approve"), blocks: [
@@ -291,7 +293,7 @@ enum HelpContent {
 
     // MARK: Trợ lý
     static let agents = HelpTopic(
-        id: "agents", group: groups[2], title: B("Trợ lý (Kiro, Claude, tuỳ chỉnh)", "Agents (Kiro, Claude, custom)"), symbol: "wand.and.sparkles",
+        id: "agents", group: groups[2], title: B("Trợ lý (Kiro, Claude, tuỳ chỉnh)", "Agents (Kiro, Claude, custom)"), symbol: "wand.and.sparkles", tint: .purple,
         summary: B("Chọn, mở và thêm các CLI mà Jarvis điều khiển.", "Choose, open and add the CLIs Jarvis drives."),
         sections: [
             HelpSection(title: B("Mở trợ lý", "Opening an agent"), blocks: [
@@ -310,7 +312,7 @@ enum HelpContent {
 
     // MARK: Panel file
     static let files = HelpTopic(
-        id: "files", group: groups[2], title: B("Panel file", "File Panel"), symbol: "sidebar.right",
+        id: "files", group: groups[2], title: B("Panel file", "File Panel"), symbol: "sidebar.right", tint: .cyan,
         summary: B("Duyệt thư mục làm việc ngay bên cạnh terminal.", "Browse the working folder right beside the terminal."),
         sections: [
             HelpSection(title: B("Dùng panel", "Using the panel"), blocks: [
@@ -327,7 +329,7 @@ enum HelpContent {
 
     // MARK: Giao diện
     static let layout = HelpTopic(
-        id: "layout", group: groups[3], title: B("Giao diện và cửa sổ", "Interface and Window"), symbol: "macwindow",
+        id: "layout", group: groups[3], title: B("Giao diện và cửa sổ", "Interface and Window"), symbol: "macwindow", tint: .indigo,
         summary: B("Header, footer, toàn màn hình, giao diện sáng / tối.", "Header, footer, full screen, light / dark appearance."),
         sections: [
             HelpSection(title: B("Header và footer", "Header and footer"), blocks: [
@@ -354,7 +356,7 @@ enum HelpContent {
 
     // MARK: Cài đặt
     static let settings = HelpTopic(
-        id: "settings", group: groups[3], title: B("Cài đặt", "Settings"), symbol: "gearshape",
+        id: "settings", group: groups[3], title: B("Cài đặt", "Settings"), symbol: "gearshape", tint: .gray,
         summary: B("Mở bằng nút ⚙ hoặc ⌘, . Có ô tìm kiếm ở đầu cửa sổ.", "Open with the ⚙ button or ⌘, . There is a search field at the top."),
         sections: [
             HelpSection(title: B("Các mục (cột bên trái)", "Panes (left column)"), blocks: [
@@ -375,7 +377,7 @@ enum HelpContent {
 
     // MARK: Menu bar
     static let menuBar = HelpTopic(
-        id: "menubar", group: groups[3], title: B("Biểu tượng thanh menu", "Menu Bar Icon"), symbol: "menubar.rectangle",
+        id: "menubar", group: groups[3], title: B("Biểu tượng thanh menu", "Menu Bar Icon"), symbol: "menubar.rectangle", tint: .teal,
         summary: B("Điều khiển nhanh từ thanh menu của macOS, ở mọi Desktop.", "Quick control from the macOS menu bar, on every Desktop."),
         sections: [
             HelpSection(title: B("Có gì trong đó", "What's inside"), blocks: [
@@ -392,7 +394,7 @@ enum HelpContent {
 
     // MARK: Phím tắt
     static let shortcuts = HelpTopic(
-        id: "shortcuts", group: groups[4], title: B("Phím tắt", "Keyboard Shortcuts"), symbol: "command",
+        id: "shortcuts", group: groups[4], title: B("Phím tắt", "Keyboard Shortcuts"), symbol: "command", tint: .teal,
         summary: B("Tất cả phím tắt trong menu của app.", "Every shortcut in the app's menus."),
         sections: [
             HelpSection(title: B("Tab", "Tab"), blocks: [.keys([
@@ -433,7 +435,7 @@ enum HelpContent {
 
     // MARK: Xử lý sự cố
     static let troubleshooting = HelpTopic(
-        id: "troubleshooting", group: groups[4], title: B("Xử lý sự cố", "Troubleshooting"), symbol: "stethoscope",
+        id: "troubleshooting", group: groups[4], title: B("Xử lý sự cố", "Troubleshooting"), symbol: "stethoscope", tint: .red,
         summary: B("Những vấn đề hay gặp và cách xử lý.", "Common problems and fixes."),
         sections: [
             HelpSection(title: B("Jarvis không nghe thấy gì", "Jarvis hears nothing"), blocks: [
