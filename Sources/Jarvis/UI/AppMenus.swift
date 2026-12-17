@@ -48,6 +48,8 @@ import AppKit
         main.insertItem(menus[0], at: min(1, main.items.count))
         for m in menus.dropFirst() { main.addItem(m) }
         localize(main)
+        // Menu Trợ giúp của hệ thống (ô tìm menu).
+        if let h = menus.last?.submenu { NSApp.helpMenu = h }
     }
 
     private func build() -> [NSMenuItem] {
@@ -64,9 +66,9 @@ import AppKit
         tab.submenu?.identifier = NSUserInterfaceItemIdentifier("tabs")
 
         let view = menu("Xem", "View", [
+            item("Ẩn header & footer", "Hide Header & Footer", "h", [.command, .shift], on: { b().hideChrome }) { b().hideChrome.toggle(); b().focusTick += 1 },
             item("Panel file", "File Panel", "e", [.command, .shift], on: { b().showFiles }) { b().showFiles.toggle(); b().focusTick += 1 },
             .separator(),
-            item("Ẩn header & footer", "Hide Header & Footer", "h", [.command, .shift], on: { b().hideChrome }) { b().hideChrome.toggle(); b().focusTick += 1 },
             item("Phóng to chữ", "Bigger Text", "=") { b().zoom(by: 1.1) },
             item("Thu nhỏ chữ", "Smaller Text", "-") { b().zoom(by: 1 / 1.1) },
             item("Cỡ chữ mặc định", "Actual Size", "0") { b().terminalZoom = 1 },
@@ -111,7 +113,26 @@ import AppKit
             .separator(),
             item("Phím tắt giọng nói và bàn phím…", "Voice and Keyboard Shortcuts…", "/", [.command]) { b().showHelp = true },
         ])
-        return [tab, view, session, voice]
+        let help = menu("Trợ giúp", "Help", [
+            item("Trợ giúp JarvisTerminal", "JarvisTerminal Help", "/", [.command, .shift]) { HelpWindow.show() },
+            .separator(),
+            item("Bắt đầu", "Getting Started") { HelpWindow.show("start") },
+            item("Giọng nói và phím ⌘", "Voice and the ⌘ Key") { HelpWindow.show("voice") },
+            item("Danh sách lệnh giọng nói", "Voice Command List") { HelpWindow.show("commands") },
+            item("Đọc kết quả và thông báo", "Reading Results and Alerts") { HelpWindow.show("reading") },
+            item("Dùng terminal", "Using the Terminal") { HelpWindow.show("terminal") },
+            item("Tab và chia màn hình", "Tabs and Split Panes") { HelpWindow.show("tabs") },
+            item("Tự duyệt và thư mục tin tưởng", "Auto Approve and Trusted Folders") { HelpWindow.show("approve") },
+            item("Trợ lý (Kiro, Claude, tuỳ chỉnh)", "Agents (Kiro, Claude, custom)") { HelpWindow.show("agents") },
+            item("Panel file", "File Panel") { HelpWindow.show("files") },
+            item("Giao diện và cửa sổ", "Interface and Window") { HelpWindow.show("layout") },
+            item("Cài đặt", "Settings") { HelpWindow.show("settings") },
+            item("Biểu tượng thanh menu", "Menu Bar Icon") { HelpWindow.show("menubar") },
+            .separator(),
+            item("Phím tắt", "Keyboard Shortcuts") { HelpWindow.show("shortcuts") },
+            item("Xử lý sự cố", "Troubleshooting") { HelpWindow.show("troubleshooting") },
+        ])
+        return [tab, view, session, voice, help]
     }
 
     // MARK: NSMenuDelegate

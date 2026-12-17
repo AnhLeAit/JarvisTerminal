@@ -760,7 +760,12 @@ struct VoiceHelpView: View {
                 .font(.caption).foregroundStyle(.secondary)
             Text(brain.tr("Giữ ⌘ để nói (không cần “Jarvis”), thả ra để gửi lệnh. Chạm quả cầu cũng nói ngay.", "Hold ⌘ to talk (no “Jarvis” needed), release to send. Tapping the orb also works."))
                 .font(.caption).foregroundStyle(.secondary)
-            Button(brain.tr("Đọc lại kết quả (⌘ ×2)", "Read result (⌘ ×2)")) { brain.toggleRead() }
+            HStack {
+                Button(brain.tr("Đọc lại kết quả (⌘ ×2)", "Read result (⌘ ×2)")) { brain.toggleRead() }
+                Spacer(minLength: 0)
+                Button(brain.tr("Trợ giúp đầy đủ…", "Full Help…")) { HelpWindow.show("voice") }
+                    .buttonStyle(.link)
+            }
         }
         .padding(16)
         .frame(width: 380)
@@ -1401,17 +1406,12 @@ struct TabStrip: View {
                 .onEnded { v in
                     withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) { dragOffset = 0 }
                     dragID = nil; dragBase = 0
-                }
-        )
-        .help(t.workingDir)
-    }
-}
                     // Không thả vào ô nào: như Chrome, tab vừa kéo thành tab đang mở.
                     let docked = brain.dockDrag.map { brain.finishDock($0) } ?? false
                     brain.dockDrag = nil
                     if !docked, let i = brain.tabs.firstIndex(where: { $0.id == t.id }) { brain.selectTab(i) }
-
-/// Lấy NSWindow chứa view (để `Brain` biết đâu là cửa sổ chính).
+                }
+        )
         .contextMenu {
             Button(brain.tr("Chia sang phải", "Split Right")) { brain.split(t.id, edge: .right) }
                 .disabled(t.id == brain.tab.id)
@@ -1422,10 +1422,10 @@ struct TabStrip: View {
                 Button(brain.tr("Bỏ chia màn hình", "Unsplit")) { brain.unsplit() }
             }
         }
-private struct WindowReader: NSViewRepresentable {
-    let onWindow: (NSWindow?) -> Void
-    final class V: NSView {
-        var onWindow: (NSWindow?) -> Void = { _ in }
+        .help(t.workingDir)
+    }
+}
+
 /// Vùng trống kéo để di chuyển cửa sổ; bấm đúp thì chạy `onDoubleClick`.
 struct WindowDragArea: NSViewRepresentable {
     var onDoubleClick: () -> Void
@@ -1440,6 +1440,11 @@ struct WindowDragArea: NSViewRepresentable {
     func updateNSView(_ v: V, context: Context) { v.onDoubleClick = onDoubleClick }
 }
 
+/// Lấy NSWindow chứa view (để `Brain` biết đâu là cửa sổ chính).
+private struct WindowReader: NSViewRepresentable {
+    let onWindow: (NSWindow?) -> Void
+    final class V: NSView {
+        var onWindow: (NSWindow?) -> Void = { _ in }
         override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); onWindow(window) }
     }
     func makeNSView(context: Context) -> V { let v = V(); v.onWindow = onWindow; return v }
