@@ -8,6 +8,7 @@ use jarvis_backend::{NamedKey, Snapshot};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// Đường dẫn của các file (bỏ file không có đường dẫn cục bộ), mỗi dòng một đường dẫn.
 fn file_paths(files: &[gio::File]) -> String {
@@ -49,6 +50,8 @@ pub struct Terminal {
     zoom: Cell<f64>,
     /// Ô con trỏ trước đó là ô trống chèn thêm (sau chữ cuối), không phải chữ có sẵn.
     cursor_padded: Cell<bool>,
+    /// Sau ↑/↓ (duyệt lịch sử lệnh): cuộn xuống cuối khi nội dung đổi, để thấy dòng lệnh đang soạn.
+    force_bottom_until: Cell<Option<Instant>>,
 }
 
 impl Terminal {
@@ -91,6 +94,7 @@ impl Terminal {
             font_px: Cell::new(0),
             zoom: Cell::new(1.0),
             cursor_padded: Cell::new(false),
+            force_bottom_until: Cell::new(None),
         });
         t.attach_input(Rc::new(on_input));
         t
@@ -111,6 +115,7 @@ impl Terminal {
         keys.set_im_context(Some(&im));
         let cb = on_input.clone();
         let view = self.view.clone();
+        let me_keys = Rc::downgrade(self);
         keys.connect_key_pressed(move |_, key, _, state| {
             let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
             let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
@@ -132,6 +137,11 @@ impl Terminal {
                 gdk::Key::ISO_Left_Tab => Some(NamedKey::BackTab),
                 _ => None,
             };
+            if matches!(named, Some(NamedKey::Up | NamedKey::Down)) {
+                if let Some(t) = me_keys.upgrade() {
+                    t.force_bottom_until.set(Some(Instant::now() + Duration::from_secs(1)));
+                }
+            }
             // Phím terminal không dùng (vd Tab khi chưa có phiên) trả lại cho GTK để chuyển focus.
             if let Some(k) = named {
                 return if cb(Input::Named(k, shift)) { glib::Propagation::Stop } else { glib::Propagation::Proceed };
@@ -401,6 +411,152 @@ impl Terminal {
         true
     }
 
+    /// Đang trong thời gian chờ sau ↑/↓ thì cuộn xuống cuối (một lần).
+    fn take_forced_bottom(&self) -> bool {
+        let forced = self.force_bottom_until.get().is_some_and(|t| t > Instant::now());
+        if forced {
+            self.force_bottom_until.set(None);
+        }
+        forced
+    }
+
+    fn scroll_to_bottom_soon(&self) {
+        let sc = self.scroller.clone();
+        glib::idle_add_local_once(move || {
+            let adj = sc.vadjustment();
+            adj.set_value(adj.upper() - adj.page_size());
+        });
+    }
+
+    /// Chữ của một dòng (kèm ô đệm cho con trỏ nằm sau chữ cuối). Trả về (cột ô từng ký tự, có ô đệm con trỏ).
+    fn insert_line(&self, end: &mut gtk::TextIter, ri: usize, row: &[RunView], cursor: Option<CursorView>) -> (Vec<usize>, bool) {
+        let mut line_cells = vec![];
+        let mut padded = false;
+        let mut w = 0usize;
+        let cursor_col = cursor.filter(|c| c.row == ri).map(|c| c.col);
+        for r in row {
+            if r.col > w {
+                let pad = " ".repeat(r.col - w);
+                line_cells.extend(w..r.col);
+                self.buffer.insert(end, &pad);
+                w = r.col;
+            }
+            for ch in r.text.chars() {
+                line_cells.push(w);
+                w += jarvis_backend::ansi::char_width(ch).max(1);
+            }
+            self.buffer.insert_with_tags(end, &r.text, &[&self.tag(r)]);
+        }
+        // Con trỏ nằm sau chữ cuối: thêm ô trống để vẽ được.
+        if let Some(c) = cursor_col {
+            if c >= w {
+                padded = true;
+                let pad = " ".repeat(c - w);
+                line_cells.extend(w..c);
+                self.buffer.insert(end, &pad);
+                line_cells.push(c);
+                self.buffer.insert_with_tags(end, " ", &[&self.cursor_tag]);
+            }
+        }
+        (line_cells, padded)
+    }
+
+    /// Cột con trỏ nếu con trỏ nằm trên dòng `i` (để so sánh dòng cũ / mới).
+    fn cursor_key(cursor: Option<CursorView>, i: usize) -> Option<usize> {
+        cursor.filter(|c| c.row == i).map(|c| c.col)
+    }
+
+    /// Chỉ thay các dòng khác nhau (giữ nguyên phần đầu và phần cuối) để gõ phím không làm cả khung nhấp nháy.
+    /// false nếu không áp dụng được (khi đó phải dựng lại toàn bộ).
+    fn patch_rows(&self, rows: &[Vec<RunView>], cursor: Option<CursorView>) -> bool {
+        let old_cursor = self.last_cursor.get();
+        let old_rows = self.last_rows.borrow();
+        let (on, nn) = (old_rows.len(), rows.len());
+        if on == 0 || nn == 0 || self.cells.borrow().len() != on {
+            return false;
+        }
+        let same = |o: usize, n: usize| old_rows[o] == rows[n] && Self::cursor_key(old_cursor, o) == Self::cursor_key(cursor, n);
+        let mut p = 0;
+        while p < on.min(nn) && same(p, p) {
+            p += 1;
+        }
+        let mut sfx = 0;
+        while sfx < on.min(nn) - p && same(on - 1 - sfx, nn - 1 - sfx) {
+            sfx += 1;
+        }
+        let (old_end, new_end) = (on - sfx, nn - sfx); // dòng cũ [p, old_end) được thay bằng dòng mới [p, new_end)
+        let line_start = |l: usize| self.buffer.iter_at_line(l as i32);
+        let line_end = |l: usize| {
+            let mut it = self.buffer.iter_at_line(l as i32)?;
+            if !it.ends_line() {
+                it.forward_to_line_end();
+            }
+            Some(it)
+        };
+        // Trước khi sửa: bỏ tô ô con trỏ cũ (sẽ tô lại sau).
+        let (a, b) = (self.buffer.start_iter(), self.buffer.end_iter());
+        self.buffer.remove_tag(&self.cursor_tag, &a, &b);
+
+        let mut new_cells: Vec<Vec<usize>> = Vec::with_capacity(new_end.saturating_sub(p));
+        let mut built_padded = false;
+        let mut cursor_built = false;
+        if p == old_end && p == new_end {
+            // Chỉ con trỏ đổi mà không dòng nào đổi: không có gì để thay.
+        } else if p < old_end && p < new_end {
+            // Thay các dòng [p, old_end) bằng [p, new_end).
+            let (Some(mut from), Some(mut to)) = (line_start(p), line_end(old_end - 1)) else { return false };
+            self.buffer.delete(&mut from, &mut to);
+            let Some(mut at) = line_start(p) else { return false };
+            for i in p..new_end {
+                if i > p {
+                    self.buffer.insert(&mut at, "\n");
+                }
+                let (c, pad) = self.insert_line(&mut at, i, &rows[i], cursor);
+                if Self::cursor_key(cursor, i).is_some() {
+                    built_padded = pad;
+                    cursor_built = true;
+                }
+                new_cells.push(c);
+            }
+        } else if p == old_end && p > 0 && p < new_end {
+            // Thêm dòng mới sau dòng p-1.
+            let Some(mut at) = line_end(p - 1) else { return false };
+            for i in p..new_end {
+                self.buffer.insert(&mut at, "\n");
+                let (c, pad) = self.insert_line(&mut at, i, &rows[i], cursor);
+                if Self::cursor_key(cursor, i).is_some() {
+                    built_padded = pad;
+                    cursor_built = true;
+                }
+                new_cells.push(c);
+            }
+        } else if p == new_end && p > 0 && p < old_end {
+            // Bỏ các dòng cuối đoạn: xoá từ cuối dòng p-1 tới cuối dòng old_end-1.
+            let (Some(mut from), Some(mut to)) = (line_end(p - 1), line_end(old_end - 1)) else { return false };
+            self.buffer.delete(&mut from, &mut to);
+        } else {
+            return false;
+        }
+        drop(old_rows);
+        self.cells.borrow_mut().splice(p..old_end, new_cells);
+        let padded = if cursor_built { built_padded } else { cursor.is_some() && self.cursor_padded.get() };
+        self.cursor_padded.set(padded);
+        // Tô ô con trỏ.
+        if let Some(c) = cursor {
+            let cells = self.cells.borrow();
+            if let Some(line) = cells.get(c.row) {
+                if let Some(off) = line.iter().position(|x| *x == c.col) {
+                    if let Some(a) = self.buffer.iter_at_line_offset(c.row as i32, off as i32) {
+                        let mut b = a;
+                        b.forward_char();
+                        self.buffer.apply_tag(&self.cursor_tag, &a, &b);
+                    }
+                }
+            }
+        }
+        true
+    }
+
     pub fn update(&self, s: &Snapshot, accent: (f64, f64, f64)) {
         self.update_view(&s.rows, s.cursor, &s.hint, s.dark, s.settings.term_zoom, accent);
     }
@@ -420,7 +576,9 @@ impl Terminal {
         if *self.last_rows.borrow() == rows && *self.last_hint.borrow() == hint && self.last_dark.get() == Some(dark) && self.move_cursor(cursor) {
             return;
         }
-        if self.last_dark.get() != Some(dark) {
+        let theme_changed = self.last_dark.get() != Some(dark);
+        let hint_changed = *self.last_hint.borrow() != hint;
+        if theme_changed {
             // Đổi theme: bảng màu khác, dựng lại các tag.
             let table = self.buffer.tag_table();
             for t in self.tags.borrow_mut().drain().map(|(_, t)| t) {
@@ -432,7 +590,18 @@ impl Terminal {
         self.cursor_tag.set_foreground(Some(bg));
 
         let adj = self.scroller.vadjustment();
-        let at_bottom = adj.value() + adj.page_size() >= adj.upper() - 24.0;
+        let forced = self.take_forced_bottom();
+        let at_bottom = forced || adj.value() + adj.page_size() >= adj.upper() - 24.0;
+        if !theme_changed && !hint_changed && self.patch_rows(rows, cursor) {
+            if at_bottom {
+                self.scroll_to_bottom_soon();
+            }
+            *self.last_rows.borrow_mut() = rows.to_vec();
+            self.last_cursor.set(cursor);
+            *self.last_hint.borrow_mut() = hint.to_string();
+            self.last_dark.set(Some(dark));
+            return;
+        }
         let sel = self.buffer.selection_bounds().map(|(a, b)| (a.offset(), b.offset()));
 
         self.buffer.set_text("");
@@ -446,33 +615,8 @@ impl Terminal {
             if ri > 0 {
                 self.buffer.insert(&mut end, "\n");
             }
-            let mut line_cells = vec![];
-            let mut w = 0usize;
-            let cursor_col = cursor.filter(|c| c.row == ri).map(|c| c.col);
-            for r in row {
-                if r.col > w {
-                    let pad = " ".repeat(r.col - w);
-                    line_cells.extend(w..r.col);
-                    self.buffer.insert(&mut end, &pad);
-                    w = r.col;
-                }
-                for ch in r.text.chars() {
-                    line_cells.push(w);
-                    w += jarvis_backend::ansi::char_width(ch).max(1);
-                }
-                self.buffer.insert_with_tags(&mut end, &r.text, &[&self.tag(r)]);
-            }
-            // Con trỏ nằm sau chữ cuối: thêm ô trống để vẽ được.
-            if let Some(c) = cursor_col {
-                if c >= w {
-                    padded = true;
-                    let pad = " ".repeat(c - w);
-                    line_cells.extend(w..c);
-                    self.buffer.insert(&mut end, &pad);
-                    line_cells.push(c);
-                    self.buffer.insert_with_tags(&mut end, " ", &[&self.cursor_tag]);
-                }
-            }
+            let (line_cells, pad) = self.insert_line(&mut end, ri, row, cursor);
+            padded |= pad;
             cells.push(line_cells);
         }
         // Tô ô con trỏ (khi nằm trong chữ).
@@ -495,11 +639,7 @@ impl Terminal {
             self.buffer.select_range(&ia, &ib);
         }
         if at_bottom {
-            let sc = self.scroller.clone();
-            glib::idle_add_local_once(move || {
-                let adj = sc.vadjustment();
-                adj.set_value(adj.upper() - adj.page_size());
-            });
+            self.scroll_to_bottom_soon();
         }
         self.cursor_padded.set(padded);
         *self.cells.borrow_mut() = cells;

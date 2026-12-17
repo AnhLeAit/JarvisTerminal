@@ -288,6 +288,8 @@ struct TerminalTextView: NSViewRepresentable {
         private var ime: NSTextInputContext?
         private var markedString = ""       // chữ bộ gõ đang soạn: chỉ hiển thị, chưa gửi vào terminal
         private var pendingEvent: NSEvent?
+        /// Sau ↑/↓ (duyệt lịch sử lệnh) cuộn xuống cuối khi nội dung đổi, để thấy dòng lệnh đang soạn.
+        var forceBottomUntil: Date = .distantPast
         private func fileURLs(_ info: NSDraggingInfo) -> [URL] {
             info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         }
@@ -323,6 +325,7 @@ struct TerminalTextView: NSViewRepresentable {
         }
         private static let specialKeys: Set<UInt16> = [36, 76, 51, 117, 48, 53, 115, 119, 116, 121, 123, 124, 125, 126]
         override func keyDown(with event: NSEvent) {
+            if event.keyCode == 125 || event.keyCode == 126 { forceBottomUntil = Date().addingTimeInterval(1) }
             if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control)
                 || (!hasMarkedText() && Self.specialKeys.contains(event.keyCode)) {
                 onKey(event); return
@@ -401,6 +404,35 @@ struct TerminalTextView: NSViewRepresentable {
         return sv
     }
 
+    /// Độ dài phần đầu và phần cuối giống nhau (cả chữ lẫn thuộc tính) giữa hai chuỗi.
+    private static func changedRange(old: NSAttributedString, new: NSAttributedString) -> (prefix: Int, suffix: Int) {
+        let a = old.string as NSString, b = new.string as NSString
+        let n = min(a.length, b.length)
+        func same(_ i: Int, _ j: Int) -> Bool { a.character(at: i) == b.character(at: j) }
+        var p = 0
+        while p < n {
+            var ra = NSRange(), rb = NSRange()
+            let aa = old.attributes(at: p, effectiveRange: &ra), ab = new.attributes(at: p, effectiveRange: &rb)
+            guard NSDictionary(dictionary: aa).isEqual(to: ab) else { break }
+            let end = min(NSMaxRange(ra), NSMaxRange(rb), n)
+            while p < end, same(p, p) { p += 1 }
+            if p < end { break }
+        }
+        var q = 0
+        while q < n - p {
+            var ra = NSRange(), rb = NSRange()
+            let ia = a.length - 1 - q, ib = b.length - 1 - q
+            let aa = old.attributes(at: ia, effectiveRange: &ra), ab = new.attributes(at: ib, effectiveRange: &rb)
+            guard NSDictionary(dictionary: aa).isEqual(to: ab) else { break }
+            let limit = min(ia - ra.location, ib - rb.location, n - p - q - 1)
+            var k = 0
+            while k <= limit, same(ia - k, ib - k) { k += 1 }
+            q += k
+            if k <= limit { break }
+        }
+        return (p, q)
+    }
+
     func updateNSView(_ sv: NSScrollView, context: Context) {
         guard let tv = sv.documentView as? KeyTextView else { return }
         tv.onKey = onKey
@@ -410,13 +442,19 @@ struct TerminalTextView: NSViewRepresentable {
         tv.onText = onText
         tv.onZoom = onZoom
         tv.onCompose = onCompose
-        if !tv.textStorage!.isEqual(to: text) {
+        if let storage = tv.textStorage, !storage.isEqual(to: text) {
             let clip = sv.contentView.bounds
             let atBottom = clip.maxY >= tv.frame.height - 24
-            let sel = tv.selectedRange()
-            tv.textStorage?.setAttributedString(text)
-            if sel.length > 0, NSMaxRange(sel) <= text.length { tv.setSelectedRange(sel) }   // giữ vùng đang chọn
-            if atBottom { tv.scrollToEndOfDocument(nil) }
+            let forced = tv.forceBottomUntil > Date()
+            // Chỉ thay đoạn khác nhau (không thay cả văn bản) để không nhấp nháy khi gõ / di chuyển con trỏ.
+            let (p, q) = Self.changedRange(old: storage, new: text)
+            let oldRange = NSRange(location: p, length: storage.length - p - q)
+            let newRange = NSRange(location: p, length: text.length - p - q)
+            storage.beginEditing()
+            storage.replaceCharacters(in: oldRange, with: text.attributedSubstring(from: newRange))
+            storage.endEditing()
+            if atBottom || forced { tv.scrollToEndOfDocument(nil) }
+            if forced { tv.forceBottomUntil = .distantPast }
         }
         if context.coordinator.tick != focusTick {
             context.coordinator.tick = focusTick
