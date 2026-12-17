@@ -228,7 +228,9 @@ struct TerminalPane: View {
                     onText: { brain.focusPane(tab.id); brain.terminalText($0, deleting: $1) },
                     onZoom: { brain.terminalZoom = min(4, max(0.5, brain.terminalZoom * (1 + Double($0)))) },
                     onCompose: { brain.composing = $0 },
-                    cursor: tab.termCursor)
+                    cursor: tab.termCursor,
+                    idle: !tab.sessionRunning && tab.screenText.isEmpty,
+                    onIdleClick: { brain.focusPane(tab.id); brain.manualFocusTick += 1 })
                 .overlay(alignment: .bottomLeading) {
                     if active, !brain.composing.isEmpty {
                         Text(brain.composing)

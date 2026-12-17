@@ -275,6 +275,9 @@ struct TerminalTextView: NSViewRepresentable {
     var onCompose: (String) -> Void = { _ in }
     /// Con trỏ thật của terminal (dòng trong `text`, cột UTF-16): vẽ thanh nháy khi khung đang giữ focus.
     var cursor: (line: Int, col: Int, visible: Bool)? = nil
+    /// Chưa chạy gì (đang hiện lời hướng dẫn): chuột giữ hình mũi tên, bấm vào thì gọi `onIdleClick` (về ô gõ lệnh).
+    var idle = false
+    var onIdleClick: () -> Void = {}
 
     final class Coordinator { var tick = -1 }
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -287,6 +290,8 @@ struct TerminalTextView: NSViewRepresentable {
         var onText: (String, Int) -> Void = { _, _ in }
         var onZoom: (CGFloat) -> Void = { _ in }
         var onCompose: (String) -> Void = { _ in }
+        var onIdleClick: () -> Void = {}
+        var idle = false { didSet { if idle != oldValue { window?.invalidateCursorRects(for: self) } } }
         private var ime: NSTextInputContext?
         var cursor: (line: Int, col: Int, visible: Bool)? { didSet { if cursor?.line != oldValue?.line || cursor?.col != oldValue?.col || cursor?.visible != oldValue?.visible { blinkOn = true; needsDisplay = true } } }
         private var blinkOn = true
@@ -361,6 +366,16 @@ struct TerminalTextView: NSViewRepresentable {
             onClick(idx)
         }
         override func magnify(with event: NSEvent) { onZoom(event.magnification) }
+        // Lúc chờ: mũi tên thường thay cho con trỏ chữ (I).
+        override func resetCursorRects() {
+            if idle { addCursorRect(visibleRect, cursor: .arrow) } else { super.resetCursorRects() }
+        }
+        override func cursorUpdate(with event: NSEvent) {
+            if idle { NSCursor.arrow.set() } else { super.cursorUpdate(with: event) }
+        }
+        override func mouseMoved(with event: NSEvent) {
+            if idle { NSCursor.arrow.set() } else { super.mouseMoved(with: event) }
+        }
 
         // MARK: Bộ gõ (Telex/VNI...) qua NSTextInputClient
         override var inputContext: NSTextInputContext? {
@@ -403,6 +418,7 @@ struct TerminalTextView: NSViewRepresentable {
         override func hasMarkedText() -> Bool { !markedString.isEmpty }
         override func markedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
         override func mouseDown(with event: NSEvent) {
+            if idle { onIdleClick(); return }
             if hasMarkedText() { inputContext?.discardMarkedText(); unmarkText() }
             clickDown(event)
         }
@@ -443,6 +459,8 @@ struct TerminalTextView: NSViewRepresentable {
         tv.onText = onText
         tv.onZoom = onZoom
         tv.onCompose = onCompose
+        tv.onIdleClick = onIdleClick
+        tv.idle = idle
         tv.registerForDraggedTypes([.fileURL])
         sv.documentView = tv
         return sv
@@ -486,6 +504,8 @@ struct TerminalTextView: NSViewRepresentable {
         tv.onText = onText
         tv.onZoom = onZoom
         tv.onCompose = onCompose
+        tv.onIdleClick = onIdleClick
+        tv.idle = idle
         tv.cursor = cursor
         if let storage = tv.textStorage, !storage.isEqual(to: text) {
             let clip = sv.contentView.bounds
@@ -549,6 +569,7 @@ struct TerminalPanel: View {
                         .focused($manualFocused)
                         .onSubmit { brain.submitManual() }
                         .task { manualFocused = true }
+                        .onChange(of: brain.manualFocusTick) { manualFocused = true }
                         .onChange(of: brain.focusTick) {
                             // Terminal giành focus sau mỗi focusTick: chờ nó xong rồi trả focus lại ô gõ lệnh để con trỏ nháy.
                             Task { @MainActor in

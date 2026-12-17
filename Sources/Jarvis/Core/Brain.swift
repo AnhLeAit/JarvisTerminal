@@ -85,6 +85,8 @@ final class Brain {
     var deniedPane: String?   // Privacy_Microphone / Privacy_SpeechRecognition
     var showTerminal = false
     var manualInput = ""
+    /// Tăng lên để đưa con trỏ về ô gõ lệnh (bấm vào terminal lúc chưa chạy gì).
+    var manualFocusTick = 0
     var heard = ""            // nội dung mic vừa nghe được (để xác nhận)
     var micInfo = ""
     var trustedDirs: [String] { didSet { defaults.set(trustedDirs, forKey: "trustedDirs") } }
