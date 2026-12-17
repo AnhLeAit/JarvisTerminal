@@ -741,7 +741,7 @@ fn advanced(ui: &Rc<Ui>, page: &adw::PreferencesPage) {
 // ---------- Giới thiệu ----------
 fn about(ui: &Rc<Ui>, page: &adw::PreferencesPage) {
     let g = group(None);
-    let c = crate::about::content(ui);
+    let c = crate::about::content(ui, true);
     c.set_margin_top(6);
     c.set_margin_bottom(6);
     c.set_hexpand(true);

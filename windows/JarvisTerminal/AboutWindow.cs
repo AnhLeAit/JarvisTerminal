@@ -126,20 +126,37 @@ sealed class AboutContent
         col.Children.Add(head);
 
         var accent = Res<Brush>("AccentTextFillColorPrimaryBrush");
-        var hf = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        hf.Children.Add(Glyph("steering-wheel", 22, accent));
-        hf.Children.Add(new TextBlock { Text = "Hands-free", Style = Res<Style>("BodyStrongTextBlockStyle"), VerticalAlignment = VerticalAlignment.Center });
-        col.Children.Add(hf);
+        if (embedded)
+        {
+            var hf = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            hf.Children.Add(Glyph("steering-wheel", 22, accent));
+            hf.Children.Add(new TextBlock { Text = "Hands-free", Style = Res<Style>("BodyStrongTextBlockStyle"), VerticalAlignment = VerticalAlignment.Center });
+            col.Children.Add(hf);
 
-        col.Children.Add(Text(Tr("Hands-free là khi đôi tay bận: đang nấu ăn, chăm con, lái xe… không thể chạm vào máy, nhưng ý tưởng cứ tuôn ra và bạn muốn làm ngay.",
-                                 "Hands-free is for when your hands are busy: cooking, looking after the kids, driving… you can't touch the computer, but ideas keep coming and you want to act on them right now.")));
-        col.Children.Add(Text(Tr("Chỉ cần gọi “Jarvis”, nói việc cần làm. Jarvis chuyển lệnh cho Kiro hoặc Claude (tiếng Việt / Anh) rồi đọc kết quả cho bạn nghe.",
-                                 "Just say “Jarvis” and tell it what to do. Jarvis passes your words to Kiro or Claude (Vietnamese / English) and reads the result back to you."), 14, 0.65));
-        col.Children.Add(Note("lock-shield", Tr("Riêng tư: nhận dạng giọng nói (speech to text) luôn chạy offline ngay trên máy của bạn, không gửi giọng nói ra ngoài, tránh lộ thông tin nhạy cảm.",
-                                                "Privacy: speech to text always runs offline, on your own device. Your voice is never sent out, so sensitive information stays with you."), 0.65, accent));
-        col.Children.Add(Note("download", Tr("Bản Windows: hiện gõ lệnh ở ô dưới terminal. Nhận dạng giọng nói offline (PhoWhisper-medium của VinAI, miễn phí) sẽ có ở bản sau.",
-                                             "Windows edition: type commands in the box under the terminal for now. Offline voice input (VinAI's free PhoWhisper-medium) arrives in a later version."), 1, accent));
+            col.Children.Add(Text(Tr("Hands-free là khi đôi tay bận: đang nấu ăn, chăm con, lái xe… không thể chạm vào máy, nhưng ý tưởng cứ tuôn ra và bạn muốn làm ngay.",
+                                     "Hands-free is for when your hands are busy: cooking, looking after the kids, driving… you can't touch the computer, but ideas keep coming and you want to act on them right now.")));
+            col.Children.Add(Text(Tr("Chỉ cần gọi “Jarvis”, nói việc cần làm. Jarvis chuyển lệnh cho Kiro hoặc Claude (tiếng Việt / Anh) rồi đọc kết quả cho bạn nghe.",
+                                     "Just say “Jarvis” and tell it what to do. Jarvis passes your words to Kiro or Claude (Vietnamese / English) and reads the result back to you."), 14, 0.65));
+            col.Children.Add(Note("lock-shield", Tr("Riêng tư: nhận dạng giọng nói (speech to text) luôn chạy offline ngay trên máy của bạn, không gửi giọng nói ra ngoài, tránh lộ thông tin nhạy cảm.",
+                                                    "Privacy: speech to text always runs offline, on your own device. Your voice is never sent out, so sensitive information stays with you."), 0.65, accent));
+            col.Children.Add(Note("download", Tr("Bản Windows: hiện gõ lệnh ở ô dưới terminal. Nhận dạng giọng nói offline (PhoWhisper-medium của VinAI, miễn phí) sẽ có ở bản sau.",
+                                                 "Windows edition: type commands in the box under the terminal for now. Offline voice input (VinAI's free PhoWhisper-medium) arrives in a later version."), 1, accent));
 
+            col.Children.Add(new Rectangle { Height = 1, Fill = Res<Brush>("DividerStrokeColorDefaultBrush") });
+            col.Children.Add(Credits(accent));
+        }
+        else
+        {
+            col.Children.Add(Text(Tr("Hands-free: gọi “Jarvis”, nói việc cần làm, Jarvis chuyển lệnh cho Kiro hoặc Claude rồi đọc kết quả cho bạn nghe.",
+                                     "Hands-free: say “Jarvis”, tell it what to do, and it passes your words to Kiro or Claude and reads the result back."), 14, 0.65));
+            var (more, _) = Small("info", Tr("Xem thêm về JarvisTerminal", "More about JarvisTerminal"));
+            more.Click += (_, _) =>
+            {
+                AboutWindow.CloseIfOpen();
+                SettingsWindow.Show(_main, SettingsWindow.Pane.About);
+            };
+            col.Children.Add(more);
+        }
         col.Children.Add(new Rectangle { Height = 1, Fill = Res<Brush>("DividerStrokeColorDefaultBrush") });
         var author = new StackPanel { Spacing = 4 };
         author.Children.Add(new TextBlock { Text = Tr("Tác giả: ", "Author: ") + Dialogs.Name, FontSize = 12, FontWeight = FontWeights.SemiBold });
@@ -161,6 +178,80 @@ sealed class AboutContent
         mail.Children.Add(send);
         author.Children.Add(mail);
         col.Children.Add(author);
+        return col;
+    }
+
+    // (tên, vai trò VI, vai trò EN, giấy phép, liên kết)
+    record Credit(string Name, string Vi, string En, string License, string? Link);
+    record CreditGroup(string Vi, string En, Credit[] Items);
+
+    // Giữ khớp với core/Cargo.toml, voice/*.py và các gói mà bước cài đặt tải.
+    static readonly CreditGroup[] Groups =
+    {
+        new("Mô hình AI", "AI models", new Credit[]
+        {
+            new("PhoWhisper-medium (VinAI)", "Nhận dạng tiếng Việt offline", "Offline Vietnamese speech recognition", "BSD-3-Clause", "https://github.com/VinAIResearch/PhoWhisper"),
+            new("Silero VAD", "Lọc đoạn không có tiếng nói", "Filters out non-speech audio", "MIT", "https://github.com/snakers4/silero-vad"),
+            new("VieNeu-TTS", "Giọng đọc tiếng Việt cục bộ (tuỳ chọn)", "Local Vietnamese text-to-speech (optional)", "", null),
+        }),
+        new("Giọng nói (Python)", "Voice (Python)", new Credit[]
+        {
+            new("faster-whisper", "Chạy mô hình Whisper / PhoWhisper", "Runs Whisper / PhoWhisper models", "MIT", "https://github.com/SYSTRAN/faster-whisper"),
+            new("CTranslate2", "Bộ suy luận nhanh cho mô hình", "Fast inference engine for the models", "MIT", "https://github.com/OpenNMT/CTranslate2"),
+            new("uv", "Cài Python và thư viện", "Installs Python and packages", "MIT / Apache-2.0", "https://github.com/astral-sh/uv"),
+        }),
+        new("Lõi terminal (Rust)", "Terminal core (Rust)", new Credit[]
+        {
+            new("portable-pty", "Mở phiên terminal (PTY)", "Opens terminal sessions (PTY)", "MIT", "https://github.com/wezterm/wezterm"),
+            new("vt100", "Dựng màn hình terminal", "Terminal screen emulation", "MIT", "https://github.com/doy/vt100-rust"),
+            new("Serde · serde_json", "Đọc ghi dữ liệu JSON", "JSON serialization", "MIT / Apache-2.0", "https://serde.rs"),
+            new("unicode-normalization", "Chuẩn hoá chữ tiếng Việt có dấu", "Normalizes accented Vietnamese text", "MIT / Apache-2.0", "https://github.com/unicode-rs/unicode-normalization"),
+        }),
+        new("Giao diện", "User interface", new Credit[]
+        {
+            new("Windows App SDK (WinUI 3)", "Giao diện bản Windows", "Windows user interface", "MIT", "https://github.com/microsoft/WindowsAppSDK"),
+        }),
+    };
+
+    FrameworkElement CreditRow(Credit c)
+    {
+        var g = new Grid { ColumnSpacing = 8 };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var text = new StackPanel { Spacing = 1 };
+        text.Children.Add(new TextBlock { Text = c.Name, FontSize = 12, FontWeight = FontWeights.SemiBold });
+        text.Children.Add(new TextBlock { Text = Tr(c.Vi, c.En), FontSize = 12, Opacity = 0.65, TextWrapping = TextWrapping.Wrap });
+        g.Children.Add(text);
+        if (c.License.Length > 0)
+        {
+            var lic = new TextBlock { Text = c.License, FontSize = 11, Opacity = 0.65, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(lic, 1);
+            g.Children.Add(lic);
+        }
+        if (c.Link != null)
+        {
+            var link = new HyperlinkButton { Content = "↗", NavigateUri = new Uri(c.Link), Padding = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
+            ToolTipService.SetToolTip(link, c.Link);
+            Grid.SetColumn(link, 2);
+            g.Children.Add(link);
+        }
+        return g;
+    }
+
+    /// <summary>Lời cảm ơn cộng đồng mã nguồn mở: mô hình AI và thư viện đang dùng.</summary>
+    FrameworkElement Credits(Brush accent)
+    {
+        var col = new StackPanel { Spacing = 6 };
+        col.Children.Add(new TextBlock { Text = "♥ " + Tr("Cảm ơn cộng đồng mã nguồn mở", "Thanks to the open-source community"), Style = Res<Style>("BodyStrongTextBlockStyle") });
+        col.Children.Add(Text(Tr("JarvisTerminal đứng trên vai những dự án và mô hình AI mở dưới đây. Xin cảm ơn các tác giả và người đóng góp.",
+                                 "JarvisTerminal stands on the shoulders of the open projects and AI models below. Thank you to their authors and contributors."), 14, 0.65));
+        foreach (var grp in Groups)
+        {
+            col.Children.Add(new TextBlock { Text = Tr(grp.Vi, grp.En), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = accent, Margin = new Thickness(0, 4, 0, 0) });
+            foreach (var c in grp.Items) col.Children.Add(CreditRow(c));
+        }
+        col.Children.Add(new TextBlock { Text = Tr("Mỗi dự án giữ giấy phép riêng của mình.", "Each project keeps its own license."), FontSize = 11, Opacity = 0.65, Margin = new Thickness(0, 4, 0, 0) });
         return col;
     }
 

@@ -111,8 +111,81 @@ fn small_button(ic: &str, text: &str) -> (gtk::Button, gtk::Label) {
     (b, l)
 }
 
+/// (tên, vai trò VI, vai trò EN, giấy phép, liên kết)
+type Credit = (&'static str, &'static str, &'static str, &'static str, &'static str);
+/// (nhóm VI, nhóm EN, các dự án)
+type CreditGroup = (&'static str, &'static str, &'static [Credit]);
+
+/// Giữ khớp với core/Cargo.toml, voice/*.py và các gói mà bước cài đặt tải.
+const GROUPS: &[CreditGroup] = &[
+    ("Mô hình AI", "AI models", &[
+        ("PhoWhisper-medium (VinAI)", "Nhận dạng tiếng Việt offline", "Offline Vietnamese speech recognition", "BSD-3-Clause", "https://github.com/VinAIResearch/PhoWhisper"),
+        ("Silero VAD", "Lọc đoạn không có tiếng nói", "Filters out non-speech audio", "MIT", "https://github.com/snakers4/silero-vad"),
+        ("VieNeu-TTS", "Giọng đọc tiếng Việt cục bộ (tuỳ chọn)", "Local Vietnamese text-to-speech (optional)", "", ""),
+    ]),
+    ("Giọng nói (Python)", "Voice (Python)", &[
+        ("faster-whisper", "Chạy mô hình Whisper / PhoWhisper", "Runs Whisper / PhoWhisper models", "MIT", "https://github.com/SYSTRAN/faster-whisper"),
+        ("CTranslate2", "Bộ suy luận nhanh cho mô hình", "Fast inference engine for the models", "MIT", "https://github.com/OpenNMT/CTranslate2"),
+        ("uv", "Cài Python và thư viện", "Installs Python and packages", "MIT / Apache-2.0", "https://github.com/astral-sh/uv"),
+    ]),
+    ("Lõi terminal (Rust)", "Terminal core (Rust)", &[
+        ("portable-pty", "Mở phiên terminal (PTY)", "Opens terminal sessions (PTY)", "MIT", "https://github.com/wezterm/wezterm"),
+        ("vt100", "Dựng màn hình terminal", "Terminal screen emulation", "MIT", "https://github.com/doy/vt100-rust"),
+        ("Serde · serde_json", "Đọc ghi dữ liệu JSON", "JSON serialization", "MIT / Apache-2.0", "https://serde.rs"),
+        ("unicode-normalization", "Chuẩn hoá chữ tiếng Việt có dấu", "Normalizes accented Vietnamese text", "MIT / Apache-2.0", "https://github.com/unicode-rs/unicode-normalization"),
+        ("libc", "Gọi hệ thống", "System calls", "MIT / Apache-2.0", "https://github.com/rust-lang/libc"),
+    ]),
+    ("Giao diện", "User interface", &[
+        ("GTK4 / libadwaita", "Giao diện bản Linux", "Linux user interface", "LGPL-2.1+", "https://gtk.org"),
+    ]),
+];
+
+fn credit_row(ui: &Ui, (name, vi, en, license, link): &Credit) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
+    text.set_hexpand(true);
+    let title = label(*name, &["caption-heading"]);
+    title.set_halign(gtk::Align::Start);
+    let role = label(&ui.tr(*vi, *en), &["caption", "dim-label"]);
+    role.set_halign(gtk::Align::Start);
+    text.append(&title);
+    text.append(&role);
+    row.append(&text);
+    if !license.is_empty() {
+        let l = label(*license, &["caption", "dim-label"]);
+        l.set_valign(gtk::Align::Center);
+        row.append(&l);
+    }
+    if !link.is_empty() {
+        let b = gtk::LinkButton::with_label(*link, "↗");
+        b.set_has_frame(false);
+        b.set_valign(gtk::Align::Center);
+        b.set_tooltip_text(Some(*link));
+        row.append(&b);
+    }
+    row
+}
+
+/// Lời cảm ơn cộng đồng mã nguồn mở: mô hình AI và thư viện đang dùng.
+fn credits(ui: &Ui) -> gtk::Box {
+    let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+    col.append(&label(&ui.tr("♥ Cảm ơn cộng đồng mã nguồn mở", "♥ Thanks to the open-source community"), &["heading"]));
+    col.append(&label(&ui.tr(
+        "JarvisTerminal đứng trên vai những dự án và mô hình AI mở dưới đây. Xin cảm ơn các tác giả và người đóng góp.",
+        "JarvisTerminal stands on the shoulders of the open projects and AI models below. Thank you to their authors and contributors.",
+    ), &["dim-label"]));
+    for (vi, en, items) in GROUPS {
+        col.append(&label(&ui.tr(*vi, *en), &["caption-heading", "accent"]));
+        for c in items.iter() {
+            col.append(&credit_row(ui, c));
+        }
+    }
+    col.append(&label(&ui.tr("Mỗi dự án giữ giấy phép riêng của mình.", "Each project keeps its own license."), &["caption", "dim-label"]));
+    col
+}
+
 /// Nội dung Giới thiệu (dùng cho cửa sổ Giới thiệu và mục Giới thiệu trong Cài đặt).
-pub fn content(ui: &Ui) -> gtk::Box {
+pub fn content(ui: &Rc<Ui>, embedded: bool) -> gtk::Box {
     let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).build();
     col.append(&illustration(ui));
 
@@ -126,30 +199,49 @@ pub fn content(ui: &Ui) -> gtk::Box {
     head.append(&t);
     col.append(&head);
 
-    let hf = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let wheel = icon("steering-wheel", 22);
-    wheel.add_css_class("accent");
-    hf.append(&wheel);
-    hf.append(&label("Hands-free", &["heading"]));
-    col.append(&hf);
+    if embedded {
+        let hf = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let wheel = icon("steering-wheel", 22);
+        wheel.add_css_class("accent");
+        hf.append(&wheel);
+        hf.append(&label("Hands-free", &["heading"]));
+        col.append(&hf);
 
-    col.append(&label(&ui.tr(
-        "Hands-free là khi đôi tay bận: đang nấu ăn, chăm con, lái xe… không thể chạm vào máy, nhưng ý tưởng cứ tuôn ra và bạn muốn làm ngay.",
-        "Hands-free is for when your hands are busy: cooking, looking after the kids, driving… you can't touch the computer, but ideas keep coming and you want to act on them right now.",
-    ), &[]));
-    col.append(&label(&ui.tr(
-        "Chỉ cần gọi “Jarvis”, nói việc cần làm. Jarvis chuyển lệnh cho Kiro hoặc Claude (tiếng Việt / Anh) rồi đọc kết quả cho bạn nghe.",
-        "Just say “Jarvis” and tell it what to do. Jarvis passes your words to Kiro or Claude (Vietnamese / English) and reads the result back to you.",
-    ), &["dim-label"]));
-    col.append(&note("lock-shield", &ui.tr(
-        "Riêng tư: nhận dạng giọng nói (speech to text) luôn chạy offline ngay trên máy của bạn, không gửi giọng nói ra ngoài, tránh lộ thông tin nhạy cảm.",
-        "Privacy: speech to text always runs offline, on your own device. Your voice is never sent out, so sensitive information stays with you.",
-    ), true));
-    col.append(&note("download", &ui.tr(
-        "Bản Linux: hiện gõ lệnh ở ô dưới terminal. Nhận dạng giọng nói offline (PhoWhisper-medium của VinAI, miễn phí) sẽ có ở bản sau.",
-        "Linux edition: type commands in the box under the terminal for now. Offline voice input (VinAI's free PhoWhisper-medium) arrives in a later version.",
-    ), false));
+        col.append(&label(&ui.tr(
+            "Hands-free là khi đôi tay bận: đang nấu ăn, chăm con, lái xe… không thể chạm vào máy, nhưng ý tưởng cứ tuôn ra và bạn muốn làm ngay.",
+            "Hands-free is for when your hands are busy: cooking, looking after the kids, driving… you can't touch the computer, but ideas keep coming and you want to act on them right now.",
+        ), &[]));
+        col.append(&label(&ui.tr(
+            "Chỉ cần gọi “Jarvis”, nói việc cần làm. Jarvis chuyển lệnh cho Kiro hoặc Claude (tiếng Việt / Anh) rồi đọc kết quả cho bạn nghe.",
+            "Just say “Jarvis” and tell it what to do. Jarvis passes your words to Kiro or Claude (Vietnamese / English) and reads the result back to you.",
+        ), &["dim-label"]));
+        col.append(&note("lock-shield", &ui.tr(
+            "Riêng tư: nhận dạng giọng nói (speech to text) luôn chạy offline ngay trên máy của bạn, không gửi giọng nói ra ngoài, tránh lộ thông tin nhạy cảm.",
+            "Privacy: speech to text always runs offline, on your own device. Your voice is never sent out, so sensitive information stays with you.",
+        ), true));
+        col.append(&note("download", &ui.tr(
+            "Bản Linux: hiện gõ lệnh ở ô dưới terminal. Nhận dạng giọng nói offline (PhoWhisper-medium của VinAI, miễn phí) sẽ có ở bản sau.",
+            "Linux edition: type commands in the box under the terminal for now. Offline voice input (VinAI's free PhoWhisper-medium) arrives in a later version.",
+        ), false));
 
+        col.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        col.append(&credits(ui));
+    } else {
+        col.append(&label(&ui.tr(
+            "Hands-free: gọi “Jarvis”, nói việc cần làm, Jarvis chuyển lệnh cho Kiro hoặc Claude rồi đọc kết quả cho bạn nghe.",
+            "Hands-free: say “Jarvis”, tell it what to do, and it passes your words to Kiro or Claude and reads the result back.",
+        ), &["dim-label"]));
+        let (more, _) = small_button("info", &ui.tr("Xem thêm về JarvisTerminal", "More about JarvisTerminal"));
+        more.set_halign(gtk::Align::Start);
+        let u = ui.clone();
+        more.connect_clicked(move |b| {
+            if let Some(w) = b.root().and_downcast::<gtk::Window>() {
+                w.close();
+            }
+            crate::settings_window::show(&u, crate::settings_window::Pane::About);
+        });
+        col.append(&more);
+    }
     col.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let author = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
     author.append(&label(&format!("{}{NAME}", ui.tr("Tác giả: ", "Author: ")), &["caption-heading"]));
@@ -183,7 +275,7 @@ pub fn show(ui: &Rc<Ui>) {
         w.present();
         return;
     }
-    let col = content(ui);
+    let col = content(ui, false);
     col.set_margin_start(20);
     col.set_margin_end(20);
     col.set_margin_bottom(20);
