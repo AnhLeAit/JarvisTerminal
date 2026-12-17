@@ -278,6 +278,9 @@ struct TerminalTextView: NSViewRepresentable {
     /// Chưa chạy gì (đang hiện lời hướng dẫn): chuột giữ hình mũi tên, bấm vào thì gọi `onIdleClick` (về ô gõ lệnh).
     var idle = false
     var onIdleClick: () -> Void = {}
+    /// Chưa chạy gì (đang hiện lời hướng dẫn): chuột giữ hình mũi tên, bấm vào thì gọi `onIdleClick` (về ô gõ lệnh).
+    var idle = false
+    var onIdleClick: () -> Void = {}
 
     final class Coordinator { var tick = -1 }
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -287,6 +290,8 @@ struct TerminalTextView: NSViewRepresentable {
         var onFocus: () -> Void = {}
         var onClick: (Int) -> Void = { _ in }
         var onFiles: ([URL]) -> Void = { _ in }
+        var onIdleClick: () -> Void = {}
+        var idle = false { didSet { if idle != oldValue { window?.invalidateCursorRects(for: self) } } }
         var onText: (String, Int) -> Void = { _, _ in }
         var onZoom: (CGFloat) -> Void = { _ in }
         var onCompose: (String) -> Void = { _ in }
@@ -361,6 +366,16 @@ struct TerminalTextView: NSViewRepresentable {
         private func clickDown(_ event: NSEvent) {
             let idx = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
             super.mouseDown(with: event)      // chạy hết vòng kéo chọn chữ, trả về khi nhả chuột
+        // Lúc chờ: mũi tên thường thay cho con trỏ chữ (I).
+        override func resetCursorRects() {
+            if idle { addCursorRect(visibleRect, cursor: .arrow) } else { super.resetCursorRects() }
+        }
+        override func cursorUpdate(with event: NSEvent) {
+            if idle { NSCursor.arrow.set() } else { super.cursorUpdate(with: event) }
+        }
+        override func mouseMoved(with event: NSEvent) {
+            if idle { NSCursor.arrow.set() } else { super.mouseMoved(with: event) }
+        }
             guard event.clickCount == 1, selectedRange().length == 0,
                   event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return }
             onClick(idx)
@@ -403,6 +418,7 @@ struct TerminalTextView: NSViewRepresentable {
         }
         override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
             setComposing(plain(string))
+            if idle { onIdleClick(); return }
         }
         override func unmarkText() {
             // Bộ gõ bỏ trạng thái soạn mà không gọi insertText: gửi nốt chữ đang soạn.
@@ -443,6 +459,8 @@ struct TerminalTextView: NSViewRepresentable {
         sv.hasVerticalScroller = true
         sv.autohidesScrollers = true
         let tv = KeyTextView()
+        tv.onIdleClick = onIdleClick
+        tv.idle = idle
         tv.isEditable = false
         tv.isSelectable = true
         tv.drawsBackground = false
@@ -486,6 +504,8 @@ struct TerminalTextView: NSViewRepresentable {
             let ia = a.length - 1 - q, ib = b.length - 1 - q
             let aa = old.attributes(at: ia, effectiveRange: &ra), ab = new.attributes(at: ib, effectiveRange: &rb)
             guard NSDictionary(dictionary: aa).isEqual(to: ab) else { break }
+        tv.onIdleClick = onIdleClick
+        tv.idle = idle
             let limit = min(ia - ra.location, ib - rb.location, n - p - q - 1)
             var k = 0
             while k <= limit, same(ia - k, ib - k) { k += 1 }
@@ -549,6 +569,7 @@ struct TerminalPanel: View {
             panel
         }
     }
+                        .onChange(of: brain.manualFocusTick) { manualFocused = true }
 
     private var panel: some View {
         VStack(spacing: 0) {
@@ -1507,10 +1528,11 @@ struct TabStrip: View {
             // Toạ độ toàn cục: toạ độ cục bộ dời theo `.offset` của chính tab đang kéo, làm độ lệch đổi qua lại (giật).
             DragGesture(minimumDistance: 6, coordinateSpace: .global)
                 .onChanged { v in
+            let selfSplit = t.id == brain.tab.id
                     // Kéo xuống khỏi thanh tab: chuyển sang thả vào khung terminal để chia màn hình (kéo lại gần thì quay về đổi chỗ tab).
-                    let away = abs(v.translation.height)
+                .disabled(selfSplit && (brain.paneRoot != nil || brain.tabs.count < 2))
                     if away > 28 || (brain.dockDrag != nil && away > 14) {
-                        if dragID != t.id { dragID = t.id; dragBase = 0 }
+                .disabled(selfSplit && (brain.paneRoot != nil || brain.tabs.count < 2))
                         withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) { dragOffset = 0 }
                         brain.dockDrag = DockDrag(tab: t.id, point: v.location)
                     } else {

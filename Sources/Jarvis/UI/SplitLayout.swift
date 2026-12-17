@@ -77,10 +77,16 @@ struct DockHit {
 
 extension Brain {
     /// Ô và cạnh dưới con trỏ khi kéo tab; nil nếu con trỏ ngoài mọi ô hoặc ô đó chính là tab đang kéo.
+    /// Chưa chia mà kéo chính tab đang mở: thả vào một cạnh thì nó sang cạnh đó, tab bên cạnh nó lấp phần còn lại.
     func dockHit(_ d: DockDrag) -> DockHit? {
         let visible = paneRoot?.leaves ?? [tab.id]
-        guard let id = visible.first(where: { paneFrames[$0]?.contains(d.point) == true }),
-              id != d.tab, let r = paneFrames[id], r.width > 0, r.height > 0 else { return nil }
+        guard let shown = visible.first(where: { paneFrames[$0]?.contains(d.point) == true }),
+              let r = paneFrames[shown], r.width > 0, r.height > 0 else { return nil }
+        var id = shown
+        if id == d.tab {
+            guard paneRoot == nil, let partner = splitPartner(of: d.tab) else { return nil }
+            id = partner
+        }
         let fx = (d.point.x - r.minX) / r.width, fy = (d.point.y - r.minY) / r.height
         let m = min(fx, 1 - fx, fy, 1 - fy)
         let edge: DockEdge
@@ -89,6 +95,7 @@ extension Brain {
         else if m == 1 - fx { edge = .right }
         else if m == fy { edge = .top }
         else { edge = .bottom }
+        if shown == d.tab, edge == .center { return nil }   // thả giữa: vẫn như cũ
         let preview: CGRect
         switch edge {
         case .center: preview = r
@@ -229,6 +236,8 @@ struct TerminalPane: View {
                     onZoom: { brain.terminalZoom = min(4, max(0.5, brain.terminalZoom * (1 + Double($0)))) },
                     onCompose: { brain.composing = $0 },
                     cursor: tab.termCursor,
+                    idle: !tab.sessionRunning && tab.screenText.isEmpty,
+                    onIdleClick: { brain.focusPane(tab.id); brain.manualFocusTick += 1 })
                     idle: !tab.sessionRunning && tab.screenText.isEmpty,
                     onIdleClick: { brain.focusPane(tab.id); brain.manualFocusTick += 1 })
                 .overlay(alignment: .bottomLeading) {

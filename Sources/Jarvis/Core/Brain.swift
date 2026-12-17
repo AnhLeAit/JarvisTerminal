@@ -87,6 +87,8 @@ final class Brain {
     var manualInput = ""
     /// Tăng lên để đưa con trỏ về ô gõ lệnh (bấm vào terminal lúc chưa chạy gì).
     var manualFocusTick = 0
+    /// Tăng lên để đưa con trỏ về ô gõ lệnh (bấm vào terminal lúc chưa chạy gì).
+    var manualFocusTick = 0
     var heard = ""            // nội dung mic vừa nghe được (để xác nhận)
     var micInfo = ""
     var trustedDirs: [String] { didSet { defaults.set(trustedDirs, forKey: "trustedDirs") } }
@@ -1009,8 +1011,21 @@ final class Brain {
         normalizeLayout()
         focusPane(id)
         focusTick += 1
+    /// Chia: đặt tab `id` cạnh ô đang mở. Chính tab đang mở (chưa chia): đặt nó cạnh tab kế bên.
+    func split(_ id: UUID, edge: DockEdge) {
+        if id == tab.id {
+            guard paneRoot == nil, let partner = splitPartner(of: id) else { return }
+            dock(id, onto: partner, edge: edge)
+        } else {
+            dock(id, onto: tab.id, edge: edge)
+        }
     }
 
+    /// Tab ghép cùng khi chia màn hình bằng chính tab đang mở: tab bên trái nó, không có thì bên phải.
+    func splitPartner(of id: UUID) -> UUID? {
+        guard let i = tabs.firstIndex(where: { $0.id == id }), tabs.count > 1 else { return nil }
+        return tabs[i > 0 ? i - 1 : i + 1].id
+    }
     /// Chia: đặt tab `id` cạnh ô đang mở.
     func split(_ id: UUID, edge: DockEdge) { dock(id, onto: tab.id, edge: edge) }
 
