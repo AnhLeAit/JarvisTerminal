@@ -265,6 +265,8 @@ struct TerminalTextView: NSViewRepresentable {
         /// Bấm một lần (không kéo chọn chữ) = di chuyển con trỏ soạn thảo tới đó.
         private func clickDown(_ event: NSEvent) {
             let idx = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+    var isActive = true
+    var onFocus: () -> Void = {}
             super.mouseDown(with: event)      // chạy hết vòng kéo chọn chữ, trả về khi nhả chuột
             guard event.clickCount == 1, selectedRange().length == 0,
                   event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return }
@@ -277,6 +279,7 @@ struct TerminalTextView: NSViewRepresentable {
             if ime == nil { ime = NSTextInputContext(client: self) }
             return ime
         }
+        var onFocus: () -> Void = {}
         private static let specialKeys: Set<UInt16> = [36, 76, 51, 117, 48, 53, 115, 119, 116, 121, 123, 124, 125, 126]
         override func keyDown(with event: NSEvent) {
             if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control)
@@ -297,6 +300,11 @@ struct TerminalTextView: NSViewRepresentable {
         }
         override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
             setComposing(plain(string))
+        }
+        override func becomeFirstResponder() -> Bool {
+            let ok = super.becomeFirstResponder()
+            if ok { onFocus() }
+            return ok
         }
         override func unmarkText() {
             // Bộ gõ bỏ trạng thái soạn mà không gọi insertText: gửi nốt chữ đang soạn.
@@ -374,7 +382,7 @@ struct TerminalTextView: NSViewRepresentable {
         }
         if context.coordinator.tick != focusTick {
             context.coordinator.tick = focusTick
-            DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
+            if isActive { DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) } }
         }
     }
 }
@@ -382,6 +390,7 @@ struct TerminalTextView: NSViewRepresentable {
 struct TerminalPanel: View {
     @Bindable var brain: Brain
     @Environment(\.colorScheme) private var scheme
+        tv.onFocus = onFocus
 
     private var bg: Color { scheme == .dark ? .black : .white }
     private var fg: Color { scheme == .dark ? Color(white: 0.92) : Color(white: 0.08) }
@@ -395,6 +404,7 @@ struct TerminalPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             TabStrip(brain: brain, fg: fg, fill: bg.opacity(brain.terminalAlpha))
+        tv.onFocus = onFocus
                 .padding(.horizontal, 6)
             panel
         }
@@ -402,37 +412,7 @@ struct TerminalPanel: View {
 
     private var panel: some View {
         VStack(spacing: 0) {
-            GeometryReader { geo in
-                // Co chữ để vừa đủ 110 cột, không bị xuống dòng.
-                let fs = min(15, max(8, (geo.size.width - 28) / (cols * 0.602))) * brain.terminalZoom
-                TerminalTextView(
-                    text: brain.styledRuns.isEmpty
-                        ? NSAttributedString(
-                            string: brain.screenText.isEmpty
-                                ? brain.tr("Nói “Jarvis, mở Claude” hoặc “Jarvis, mở Kiro”.\n⌘ (nhấn riêng): nghe lệnh, ⌘ ×2: đọc vài dòng cuối. Gõ phím như terminal bình thường.",
-                                           "Say “Jarvis, open Claude” or “Jarvis, open Kiro”.\n⌘ (on its own): listen for a command, ⌘ ×2: read the last lines. Type as in a normal terminal.")
-                                : brain.screenText,
-                            attributes: [.font: NSFont.monospacedSystemFont(ofSize: fs, weight: .regular),
-                                         .foregroundColor: NSColor(brain.screenText.isEmpty ? fg.opacity(0.45) : fg)])
-                        : ANSI.attributed(ns: brain.styledRuns, dark: scheme == .dark, fg: NSColor(fg), bg: NSColor(bg), size: fs),
-                    focusTick: brain.focusTick,
-                    onKey: { brain.terminalKey($0) },
-                    onClick: { brain.terminalClick(at: $0) },
-                    onFiles: { brain.pasteFiles($0) },
-                    onText: { brain.terminalText($0, deleting: $1) },
-                    onZoom: { brain.terminalZoom = min(4, max(0.5, brain.terminalZoom * (1 + Double($0)))) },
-                    onCompose: { brain.composing = $0 })
-                .overlay(alignment: .bottomLeading) {
-                    if !brain.composing.isEmpty {
-                        Text(brain.composing)
-                            .font(.system(size: 14, design: .monospaced)).underline()
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
-                            .padding(10)
-                            .allowsHitTesting(false)
-                    }
-                }
-            }
+            SplitArea(brain: brain, fg: fg, bg: bg)
             Divider().opacity(0.3)
             HStack(spacing: 8) {
                 if brain.sessionRunning {
@@ -1279,10 +1259,7 @@ struct TabStrip: View {
     /// Kéo tab theo chiều ngang: kéo qua 75% tab bên cạnh thì tab đó mới trượt sang chỗ cũ; không kéo ra ngoài hai đầu.
     /// Ngưỡng > 50% tạo khoảng đệm: vừa đổi chỗ xong thì phải kéo ngược lại khá xa mới đổi lại, nên không nhấp nháy qua lại.
     private func drag(_ t: TerminalTab, _ dx: CGFloat) {
-        if dragID != t.id {
-            dragID = t.id; dragBase = 0
-            if let i = brain.tabs.firstIndex(where: { $0.id == t.id }) { brain.selectTab(i) }
-        }
+        if dragID != t.id { dragID = t.id; dragBase = 0 }
         guard var i = brain.tabs.firstIndex(where: { $0.id == t.id }) else { return }
         var off = dx - dragBase
         let anim = Animation.easeInOut(duration: 0.18)
@@ -1372,8 +1349,19 @@ struct TabStrip: View {
         .gesture(
             // Toạ độ toàn cục: toạ độ cục bộ dời theo `.offset` của chính tab đang kéo, làm độ lệch đổi qua lại (giật).
             DragGesture(minimumDistance: 6, coordinateSpace: .global)
-                .onChanged { v in drag(t, v.translation.width) }
-                .onEnded { _ in
+                .onChanged { v in
+                    // Kéo xuống khỏi thanh tab: chuyển sang thả vào khung terminal để chia màn hình (kéo lại gần thì quay về đổi chỗ tab).
+                    let away = abs(v.translation.height)
+                    if away > 28 || (brain.dockDrag != nil && away > 14) {
+                        if dragID != t.id { dragID = t.id; dragBase = 0 }
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) { dragOffset = 0 }
+                        brain.dockDrag = DockDrag(tab: t.id, point: v.location)
+                    } else {
+                        brain.dockDrag = nil
+                        drag(t, v.translation.width)
+                    }
+                }
+                .onEnded { v in
                     withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) { dragOffset = 0 }
                     dragID = nil; dragBase = 0
                 }
@@ -1392,3 +1380,17 @@ private struct WindowReader: NSViewRepresentable {
     func makeNSView(context: Context) -> V { let v = V(); v.onWindow = onWindow; return v }
     func updateNSView(_ v: V, context: Context) { v.onWindow = onWindow }
 }
+                    // Không thả vào ô nào: như Chrome, tab vừa kéo thành tab đang mở.
+                    let docked = brain.dockDrag.map { brain.finishDock($0) } ?? false
+                    brain.dockDrag = nil
+                    if !docked, let i = brain.tabs.firstIndex(where: { $0.id == t.id }) { brain.selectTab(i) }
+        .contextMenu {
+            Button(brain.tr("Chia sang phải", "Split Right")) { brain.split(t.id, edge: .right) }
+                .disabled(t.id == brain.tab.id)
+            Button(brain.tr("Chia xuống dưới", "Split Down")) { brain.split(t.id, edge: .bottom) }
+                .disabled(t.id == brain.tab.id)
+            if brain.paneRoot != nil {
+                Divider()
+                Button(brain.tr("Bỏ chia màn hình", "Unsplit")) { brain.unsplit() }
+            }
+        }

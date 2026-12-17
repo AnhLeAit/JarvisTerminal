@@ -1,0 +1,308 @@
+import SwiftUI
+
+// Chia đôi màn hình kiểu VS Code: kéo một tab từ thanh tab xuống khung terminal, thả vào cạnh (trái / phải / trên / dưới)
+// của một ô để chia, hoặc thả vào giữa ô để đổi tab trong ô đó. Mỗi ô là một tab (một phiên PTY); ô đang gõ là tab đang mở (`Brain.tab`).
+
+enum SplitAxis { case horizontal, vertical }     // horizontal = hai ô cạnh nhau, vertical = hai ô chồng lên nhau
+enum DockEdge { case left, right, top, bottom, center }
+
+/// Cây bố cục các ô. Lá = id của tab; nút chia có hai nhánh và tỉ lệ của nhánh đầu.
+indirect enum PaneNode: Equatable {
+    case leaf(UUID)
+    case split(id: UUID, axis: SplitAxis, ratio: CGFloat, a: PaneNode, b: PaneNode)
+
+    var leaves: [UUID] {
+        switch self {
+        case .leaf(let id): [id]
+        case .split(_, _, _, let a, let b): a.leaves + b.leaves
+        }
+    }
+
+    func contains(_ id: UUID) -> Bool { leaves.contains(id) }
+
+    /// Bỏ lá `id` rồi gộp nhánh còn lại; nil nếu cây hết lá.
+    func removing(_ id: UUID) -> PaneNode? {
+        switch self {
+        case .leaf(let x): return x == id ? nil : self
+        case .split(let s, let ax, let r, let a, let b):
+            let na = a.removing(id), nb = b.removing(id)
+            if let na, let nb { return .split(id: s, axis: ax, ratio: r, a: na, b: nb) }
+            return na ?? nb
+        }
+    }
+
+    func replacing(_ id: UUID, with n: PaneNode) -> PaneNode {
+        switch self {
+        case .leaf(let x): return x == id ? n : self
+        case .split(let s, let ax, let r, let a, let b):
+            return .split(id: s, axis: ax, ratio: r, a: a.replacing(id, with: n), b: b.replacing(id, with: n))
+        }
+    }
+
+    func settingRatio(_ sid: UUID, _ ratio: CGFloat) -> PaneNode {
+        switch self {
+        case .leaf: return self
+        case .split(let s, let ax, let r, let a, let b):
+            return .split(id: s, axis: ax, ratio: s == sid ? ratio : r, a: a.settingRatio(sid, ratio), b: b.settingRatio(sid, ratio))
+        }
+    }
+
+    /// Đặt tab `tab` vào cạnh `edge` của ô `target` (tab đang ở ô khác thì được chuyển đi).
+    func docking(_ tab: UUID, onto target: UUID, edge: DockEdge) -> PaneNode {
+        guard tab != target, let base = removing(tab), base.contains(target) else { return self }
+        let t = PaneNode.leaf(tab), g = PaneNode.leaf(target)
+        let node: PaneNode
+        switch edge {
+        case .center: node = t
+        case .left: node = .split(id: UUID(), axis: .horizontal, ratio: 0.5, a: t, b: g)
+        case .right: node = .split(id: UUID(), axis: .horizontal, ratio: 0.5, a: g, b: t)
+        case .top: node = .split(id: UUID(), axis: .vertical, ratio: 0.5, a: t, b: g)
+        case .bottom: node = .split(id: UUID(), axis: .vertical, ratio: 0.5, a: g, b: t)
+        }
+        return base.replacing(target, with: node)
+    }
+}
+
+/// Tab đang được kéo ra khỏi thanh tab (toạ độ toàn cục của cửa sổ).
+struct DockDrag: Equatable {
+    var tab: UUID
+    var point: CGPoint
+}
+
+struct DockHit {
+    var target: UUID
+    var edge: DockEdge
+    var rect: CGRect        // vùng xem trước (toạ độ toàn cục)
+}
+
+extension Brain {
+    /// Ô và cạnh dưới con trỏ khi kéo tab; nil nếu con trỏ ngoài mọi ô hoặc ô đó chính là tab đang kéo.
+    func dockHit(_ d: DockDrag) -> DockHit? {
+        let visible = paneRoot?.leaves ?? [tab.id]
+        guard let id = visible.first(where: { paneFrames[$0]?.contains(d.point) == true }),
+              id != d.tab, let r = paneFrames[id], r.width > 0, r.height > 0 else { return nil }
+        let fx = (d.point.x - r.minX) / r.width, fy = (d.point.y - r.minY) / r.height
+        let m = min(fx, 1 - fx, fy, 1 - fy)
+        let edge: DockEdge
+        if m > 0.3 { edge = .center }
+        else if m == fx { edge = .left }
+        else if m == 1 - fx { edge = .right }
+        else if m == fy { edge = .top }
+        else { edge = .bottom }
+        let preview: CGRect
+        switch edge {
+        case .center: preview = r
+        case .left: preview = CGRect(x: r.minX, y: r.minY, width: r.width / 2, height: r.height)
+        case .right: preview = CGRect(x: r.midX, y: r.minY, width: r.width / 2, height: r.height)
+        case .top: preview = CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height / 2)
+        case .bottom: preview = CGRect(x: r.minX, y: r.midY, width: r.width, height: r.height / 2)
+        }
+        return DockHit(target: id, edge: edge, rect: preview)
+    }
+}
+
+/// Vùng terminal: một ô (chưa chia) hoặc cây các ô, kèm lớp gợi ý vùng thả khi đang kéo tab.
+struct SplitArea: View {
+    @Bindable var brain: Brain
+    let fg: Color
+    let bg: Color
+
+    var body: some View {
+        Group {
+            if let root = brain.paneRoot {
+                // Lùi vào 4: viền ô (bo 8) đồng tâm với góc ngoài (bo 12) của khung terminal nên không bị cắt.
+                PaneTreeView(brain: brain, node: root, fg: fg, bg: bg).padding(4)
+            } else {
+                TerminalPane(brain: brain, tab: brain.tab, split: false, fg: fg, bg: bg).id(brain.tab.id)
+            }
+        }
+        .overlay { DockOverlay(brain: brain) }
+    }
+}
+
+private struct PaneTreeView: View {
+    @Bindable var brain: Brain
+    let node: PaneNode
+    let fg: Color
+    let bg: Color
+    @State private var startRatio: CGFloat?
+    private static let gap: CGFloat = 10
+    @State private var hoverDivider = false
+
+    var body: some View {
+        switch node {
+        case .leaf(let id):
+            if let t = brain.tabs.first(where: { $0.id == id }) {
+                TerminalPane(brain: brain, tab: t, split: true, fg: fg, bg: bg).id(id)
+            }
+        case .split(let sid, let axis, let ratio, let a, let b):
+            GeometryReader { geo in
+                let horizontal = axis == .horizontal
+                let total = max(1, (horizontal ? geo.size.width : geo.size.height) - Self.gap)
+                let minSize: CGFloat = horizontal ? 200 : 90
+                let first = min(max(total * ratio, minSize), max(minSize, total - minSize))
+                let layout = horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+                layout {
+                    PaneTreeView(brain: brain, node: a, fg: fg, bg: bg)
+                        .frame(width: horizontal ? first : nil, height: horizontal ? nil : first)
+                    divider(horizontal)
+                        .gesture(
+                            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                .onChanged { v in
+                                    let start = startRatio ?? ratio
+                                    startRatio = start
+                                    let d = horizontal ? v.translation.width : v.translation.height
+                                    brain.setRatio(sid, min(0.9, max(0.1, start + d / total)))
+                                }
+                                .onEnded { _ in startRatio = nil; brain.focusTick += 1 }
+                        )
+                    PaneTreeView(brain: brain, node: b, fg: fg, bg: bg)
+                }
+            }
+        }
+    }
+
+    /// Thanh ngăn có ba chấm ở giữa (gợi ý kéo được); rê chuột hoặc đang kéo thì sáng màu nhấn.
+    private func divider(_ horizontal: Bool) -> some View {
+        let lit = hoverDivider || startRatio != nil
+        return ZStack {
+            RoundedRectangle(cornerRadius: 3)
+                .fill(lit ? Color.accentColor.opacity(0.75) : fg.opacity(0.22))
+                .frame(width: horizontal ? 4 : nil, height: horizontal ? nil : 4)
+            Group {
+                if horizontal { VStack(spacing: 3) { dots(lit) } } else { HStack(spacing: 3) { dots(lit) } }
+            }
+            .padding(2)
+            .background(Capsule().fill(lit ? Color.accentColor : fg.opacity(0.45)))
+        }
+        .frame(width: horizontal ? Self.gap : nil, height: horizontal ? nil : Self.gap)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            hoverDivider = inside
+            if inside { (horizontal ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push() } else { NSCursor.pop() }
+        }
+        .animation(.easeOut(duration: 0.12), value: lit)
+        .help(brain.tr("Kéo để đổi kích thước", "Drag to resize"))
+    }
+
+    @ViewBuilder private func dots(_ lit: Bool) -> some View {
+        ForEach(0..<3, id: \.self) { _ in Circle().fill(lit ? Color.white : bgDot).frame(width: 3, height: 3) }
+    }
+    private var bgDot: Color { Color(nsColor: .windowBackgroundColor) }
+}
+
+/// Một ô terminal của một tab. Bấm / gõ vào ô thì tab đó thành tab đang mở.
+struct TerminalPane: View {
+    @Bindable var brain: Brain
+    let tab: TerminalTab
+    let split: Bool
+    let fg: Color
+    let bg: Color
+    @Environment(\.colorScheme) private var scheme
+    private let cols: CGFloat = 110
+
+    private var active: Bool { brain.tab.id == tab.id }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if split { header }
+            GeometryReader { geo in
+                let fs = min(15, max(8, (geo.size.width - 28) / (cols * 0.602))) * brain.terminalZoom
+                TerminalTextView(
+                    text: tab.styledRuns.isEmpty
+                        ? NSAttributedString(
+                            string: tab.screenText.isEmpty
+                                ? brain.tr("Nói “Jarvis, mở Claude” hoặc “Jarvis, mở Kiro”.\n⌘ (nhấn riêng): nghe lệnh, ⌘ ×2: đọc vài dòng cuối. Gõ phím như terminal bình thường.",
+                                           "Say “Jarvis, open Claude” or “Jarvis, open Kiro”.\n⌘ (on its own): listen for a command, ⌘ ×2: read the last lines. Type as in a normal terminal.")
+                                : tab.screenText,
+                            attributes: [.font: NSFont.monospacedSystemFont(ofSize: tab.screenText.isEmpty ? max(fs, 14) : fs,
+                                                                         weight: tab.screenText.isEmpty ? .medium : .regular),
+                                         .foregroundColor: NSColor(tab.screenText.isEmpty ? fg.opacity(0.9) : fg)])
+                        : ANSI.attributed(ns: tab.styledRuns, dark: scheme == .dark, fg: NSColor(fg), bg: NSColor(bg), size: fs),
+                    focusTick: brain.focusTick,
+                    isActive: active,
+                    onFocus: { brain.focusPane(tab.id) },
+                    onKey: { brain.focusPane(tab.id); brain.terminalKey($0) },
+                    onClick: { brain.focusPane(tab.id); brain.terminalClick(at: $0) },
+                    onFiles: { brain.focusPane(tab.id); brain.pasteFiles($0) },
+                    onText: { brain.focusPane(tab.id); brain.terminalText($0, deleting: $1) },
+                    onZoom: { brain.terminalZoom = min(4, max(0.5, brain.terminalZoom * (1 + Double($0)))) },
+                    onCompose: { brain.composing = $0 })
+                .overlay(alignment: .bottomLeading) {
+                    if active, !brain.composing.isEmpty {
+                        Text(brain.composing)
+                            .font(.system(size: 14, design: .monospaced)).underline()
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+                            .padding(10)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: split ? 8 : 0))
+        .overlay {
+            if split {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(active ? Color.accentColor.opacity(0.9) : fg.opacity(0.3), lineWidth: active ? 2 : 1)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { brain.paneFrames[tab.id] = $0 }
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(tab.attention ? Color.orange : (tab.sessionRunning ? Color.green : fg.opacity(0.25)))
+                .frame(width: 6, height: 6)
+            Text(tab.title)
+                .font(.system(size: 11, weight: active ? .semibold : .regular))
+                .foregroundStyle(fg.opacity(active ? 0.95 : 0.55))
+                .lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            Button { brain.removePane(tab.id) } label: {
+                Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(fg.opacity(0.55))
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(brain.tr("Bỏ ô này khỏi màn hình chia (tab vẫn còn)", "Remove this pane from the split (the tab stays open)"))
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 24)
+        .background(fg.opacity(active ? 0.1 : 0.04))
+        .contentShape(Rectangle())
+        .onTapGesture { brain.focusPane(tab.id) }
+    }
+}
+
+/// Gợi ý vùng thả (xanh) và nhãn tab đi theo con trỏ khi đang kéo tab ra khỏi thanh tab.
+private struct DockOverlay: View {
+    @Bindable var brain: Brain
+
+    var body: some View {
+        GeometryReader { geo in
+            let o = geo.frame(in: .global).origin
+            if let d = brain.dockDrag {
+                ZStack(alignment: .topLeading) {
+                    if let hit = brain.dockHit(d) {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Color.accentColor.opacity(0.22))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor.opacity(0.8), lineWidth: 2))
+                            .frame(width: hit.rect.width, height: hit.rect.height)
+                            .offset(x: hit.rect.minX - o.x, y: hit.rect.minY - o.y)
+                            .animation(.easeOut(duration: 0.12), value: hit.rect)
+                    }
+                    Text(brain.tabs.first { $0.id == d.tab }?.title ?? "")
+                        .font(.system(size: 12, weight: .medium))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(.regularMaterial, in: Capsule())
+                        .offset(x: d.point.x - o.x + 12, y: d.point.y - o.y + 12)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}

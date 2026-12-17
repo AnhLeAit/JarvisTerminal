@@ -69,6 +69,11 @@ final class Brain {
     /// Các tab terminal (luôn có ít nhất một). Thuộc tính phiên bên dưới đọc / ghi qua tab đang mở.
     var tabs: [TerminalTab]
     private(set) var activeTab = 0
+    /// Bố cục chia màn hình (nil = chỉ hiện tab đang mở). Mọi lá đều là tab có thật; tab đang mở luôn nằm trong cây.
+    var paneRoot: PaneNode?
+    /// Tab đang được kéo ra khỏi thanh tab để thả vào khung terminal.
+    var dockDrag: DockDrag?
+    @ObservationIgnored var paneFrames: [UUID: CGRect] = [:]
     var tab: TerminalTab { tabs[min(activeTab, tabs.count - 1)] }
     @ObservationIgnored private var genCounter = 0
     var screenText: String { get { tab.screenText } set { tab.screenText = newValue } }
@@ -908,6 +913,8 @@ final class Brain {
         guard tabs.indices.contains(i) else { return }
         if i != activeTab {
             let old = tab
+            // Đang chia màn hình mà tab chọn chưa hiện: nó thay tab ở ô đang mở.
+            if let r = paneRoot, !r.contains(tabs[i].id) { paneRoot = r.replacing(old.id, with: .leaf(tabs[i].id)) }
             // Rời tab đang bận: báo khi nó xong việc.
             old.watchFinish = old.sessionRunning && Core.cliBusy(old.screenText)
             old.alertedPrompt = Core.cliQuestion(old.screenText, vi: lang == .vi) ?? ""
@@ -958,6 +965,7 @@ final class Brain {
         tabs[i].stop()
         tabs.remove(at: i)
         if i < activeTab || activeTab >= tabs.count { activeTab = max(0, activeTab - 1) }
+        normalizeLayout()
         if wasActive { selectTab(activeTab); defaults.set(tab.workingDir, forKey: "cwd") }
         focusTick += 1
     }
@@ -971,7 +979,65 @@ final class Brain {
     }
 
     func nextTab(_ step: Int) {
+        // Đang chia màn hình: chuyển giữa các ô.
+        if let ls = paneRoot?.leaves, let k = ls.firstIndex(of: tab.id) {
+            focusPane(ls[((k + step) % ls.count + ls.count) % ls.count]); return
+        }
         selectTab(((activeTab + step) % tabs.count + tabs.count) % tabs.count)
+    }
+
+    // MARK: Chia màn hình
+    /// Đưa tab `id` thành tab đang mở (ô chứa nó được chọn).
+    func focusPane(_ id: UUID) {
+        if let i = tabs.firstIndex(where: { $0.id == id }), i != activeTab { selectTab(i) }
+    }
+
+    /// Thả tab `id` vào cạnh `edge` của ô `target` (giữa = thay tab của ô đó).
+    func dock(_ id: UUID, onto target: UUID, edge: DockEdge) {
+        guard id != target, tabs.contains(where: { $0.id == id }), tabs.contains(where: { $0.id == target }) else { return }
+        let root = paneRoot ?? .leaf(target)
+        guard root.contains(target) else { return }
+        paneRoot = root.docking(id, onto: target, edge: edge)
+        normalizeLayout()
+        focusPane(id)
+        focusTick += 1
+    }
+
+    /// Chia: đặt tab `id` cạnh ô đang mở.
+    func split(_ id: UUID, edge: DockEdge) { dock(id, onto: tab.id, edge: edge) }
+
+    /// Bỏ ô của tab `id` khỏi màn hình chia (tab vẫn còn).
+    func removePane(_ id: UUID) {
+        guard paneRoot != nil else { return }
+        paneRoot = paneRoot?.removing(id)
+        normalizeLayout()
+        focusTick += 1
+    }
+
+    func unsplit() { paneRoot = nil; focusTick += 1 }
+
+    func setRatio(_ sid: UUID, _ r: CGFloat) { paneRoot = paneRoot?.settingRatio(sid, r) }
+
+    /// Thả tab đang kéo: true nếu đã thả vào một ô.
+    @discardableResult func finishDock(_ d: DockDrag) -> Bool {
+        defer { dockDrag = nil }
+        guard let hit = dockHit(d) else { return false }
+        dock(d.tab, onto: hit.target, edge: hit.edge)
+        return true
+    }
+
+    /// Giữ bố cục hợp lệ: bỏ ô của tab đã đóng, còn một ô thì thôi chia, tab đang mở luôn nằm trong một ô.
+    private func normalizeLayout() {
+        guard var r = paneRoot else { return }
+        let ids = Set(tabs.map(\.id))
+        for l in r.leaves where !ids.contains(l) {
+            guard let n = r.removing(l) else { paneRoot = nil; return }
+            r = n
+        }
+        let ls = r.leaves
+        if ls.count < 2 { paneRoot = nil } else { paneRoot = r }
+        guard let first = ls.first else { return }
+        if !ls.contains(tab.id), let i = tabs.firstIndex(where: { $0.id == first }) { selectTab(i) }
     }
 
     private func armWorkingTimeout() {
