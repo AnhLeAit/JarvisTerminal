@@ -78,8 +78,8 @@ struct DockHit {
 extension Brain {
     /// Ô và cạnh dưới con trỏ khi kéo tab; nil nếu con trỏ ngoài mọi ô hoặc ô đó chính là tab đang kéo.
     /// Chưa chia mà kéo chính tab đang mở: thả vào một cạnh thì nó sang cạnh đó, tab bên cạnh nó lấp phần còn lại.
-    /// Chưa chia mà kéo chính tab đang mở: thả vào một cạnh thì nó sang cạnh đó, tab bên cạnh nó lấp phần còn lại.
-    /// Chưa chia mà kéo chính tab đang mở: thả vào một cạnh thì nó sang cạnh đó, tab bên cạnh nó lấp phần còn lại.
+    func dockHit(_ d: DockDrag) -> DockHit? {
+        let visible = paneRoot?.leaves ?? [tab.id]
         guard let shown = visible.first(where: { paneFrames[$0]?.contains(d.point) == true }),
               let r = paneFrames[shown], r.width > 0, r.height > 0 else { return nil }
         var id = shown
@@ -87,22 +87,8 @@ extension Brain {
             guard paneRoot == nil, let partner = splitPartner(of: d.tab) else { return nil }
             id = partner
         }
-              let r = paneFrames[shown], r.width > 0, r.height > 0 else { return nil }
-        var id = shown
-        if id == d.tab {
-            guard paneRoot == nil, let partner = splitPartner(of: d.tab) else { return nil }
-            id = partner
-        }
-              let r = paneFrames[shown], r.width > 0, r.height > 0 else { return nil }
-        var id = shown
-        if shown == d.tab, edge == .center { return nil }   // thả giữa: vẫn như cũ
-        if id == d.tab {
-            guard paneRoot == nil, let partner = splitPartner(of: d.tab) else { return nil }
-            id = partner
-        }
         let fx = (d.point.x - r.minX) / r.width, fy = (d.point.y - r.minY) / r.height
         let m = min(fx, 1 - fx, fy, 1 - fy)
-        if shown == d.tab, edge == .center { return nil }   // thả giữa: vẫn như cũ
         let edge: DockEdge
         if m > 0.3 { edge = .center }
         else if m == fx { edge = .left }
@@ -235,18 +221,14 @@ struct TerminalPane: View {
                             string: tab.screenText.isEmpty
                                 ? brain.tr("Nói “Jarvis, mở Claude” hoặc “Jarvis, mở Kiro”.\n⌘ (nhấn riêng): nghe lệnh, ⌘ ×2: đọc vài dòng cuối. Gõ phím như terminal bình thường.",
                                            "Say “Jarvis, open Claude” or “Jarvis, open Kiro”.\n⌘ (on its own): listen for a command, ⌘ ×2: read the last lines. Type as in a normal terminal.")
-                    cursor: tab.termCursor,
-                    idle: !tab.sessionRunning && tab.screenText.isEmpty,
-                    onIdleClick: { brain.focusPane(tab.id); brain.manualFocusTick += 1 })
+                                : tab.screenText,
                             attributes: [.font: NSFont.monospacedSystemFont(ofSize: tab.screenText.isEmpty ? max(fs, 14) : fs,
                                                                          weight: tab.screenText.isEmpty ? .medium : .regular),
                                          .foregroundColor: NSColor(tab.screenText.isEmpty ? fg.opacity(0.9) : fg)])
                         : ANSI.attributed(ns: tab.styledRuns, dark: scheme == .dark, fg: NSColor(fg), bg: NSColor(bg), size: fs),
                     focusTick: brain.focusTick,
                     isActive: active,
-                    cursor: tab.termCursor,
-                    idle: !tab.sessionRunning && tab.screenText.isEmpty,
-                    onIdleClick: { brain.focusPane(tab.id); brain.manualFocusTick += 1 })
+                    onFocus: { brain.focusPane(tab.id) },
                     onKey: { brain.focusPane(tab.id); brain.terminalKey($0) },
                     onClick: { brain.focusPane(tab.id); brain.terminalClick(at: $0) },
                     onFiles: { brain.focusPane(tab.id); brain.pasteFiles($0) },
@@ -254,8 +236,6 @@ struct TerminalPane: View {
                     onZoom: { brain.terminalZoom = min(4, max(0.5, brain.terminalZoom * (1 + Double($0)))) },
                     onCompose: { brain.composing = $0 },
                     cursor: tab.termCursor,
-                    idle: !tab.sessionRunning && tab.screenText.isEmpty,
-                    onIdleClick: { brain.focusPane(tab.id); brain.manualFocusTick += 1 })
                     idle: !tab.sessionRunning && tab.screenText.isEmpty,
                     onIdleClick: { brain.focusPane(tab.id); brain.manualFocusTick += 1 })
                 .overlay(alignment: .bottomLeading) {
@@ -292,25 +272,49 @@ struct TerminalPane: View {
                     .font(.system(size: 12, weight: active ? .semibold : .medium))
                     .foregroundStyle(fg.opacity(active ? 1 : 0.6))
                     .lineLimit(1).truncationMode(.middle)
-                Button { brain.removePane(tab.id) } label: {
+                // Không còn thanh tab trên cùng: (x) đóng hẳn tab như ở thanh tab (đang chạy phiên thì hỏi trước).
+                Button { if let i = brain.tabs.firstIndex(where: { $0.id == tab.id }) { brain.confirmCloseTab(i) } } label: {
                     Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
                         .foregroundStyle(fg.opacity(0.55))
                         .frame(width: 16, height: 16)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(brain.tr("Bỏ ô này khỏi màn hình chia (tab vẫn còn)", "Remove this pane from the split (the tab stays open)"))
+                .help(brain.tr("Đóng tab (⌘W)", "Close tab (⌘W)"))
             }
             .padding(.horizontal, 10)
             .frame(height: 26)
             .frame(maxWidth: 230)
             .background(UnevenRoundedRectangle(topLeadingRadius: 8, topTrailingRadius: 8).fill(fg.opacity(active ? 0.14 : 0.06)))
+            PanePlusButton(fg: fg) { brain.newPane(beside: tab.id) }
+                .padding(.leading, 6)
+                .help(brain.tr("Terminal mới cạnh ô này (⌘T)", "New terminal beside this pane (⌘T)"))
             Spacer(minLength: 0)
         }
         .frame(height: 28, alignment: .bottom)
         .background(fg.opacity(0.04))
         .contentShape(Rectangle())
         .onTapGesture { brain.focusPane(tab.id) }
+    }
+}
+
+/// Nút + nhỏ trên thanh tab của một ô; rê chuột thì nền đậm hơn.
+private struct PanePlusButton: View {
+    let fg: Color
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "plus").font(.system(size: 10, weight: .bold))
+                .foregroundStyle(fg.opacity(hover ? 1 : 0.7))
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(fg.opacity(hover ? 0.18 : 0.08)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .animation(.easeOut(duration: 0.12), value: hover)
     }
 }
 

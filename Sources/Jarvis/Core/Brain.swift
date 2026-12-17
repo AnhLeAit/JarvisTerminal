@@ -87,12 +87,6 @@ final class Brain {
     var manualInput = ""
     /// Tăng lên để đưa con trỏ về ô gõ lệnh (bấm vào terminal lúc chưa chạy gì).
     var manualFocusTick = 0
-    /// Tăng lên để đưa con trỏ về ô gõ lệnh (bấm vào terminal lúc chưa chạy gì).
-    var manualFocusTick = 0
-    /// Tăng lên để đưa con trỏ về ô gõ lệnh (bấm vào terminal lúc chưa chạy gì).
-    var manualFocusTick = 0
-    /// Tăng lên để đưa con trỏ về ô gõ lệnh (bấm vào terminal lúc chưa chạy gì).
-    var manualFocusTick = 0
     var heard = ""            // nội dung mic vừa nghe được (để xác nhận)
     var micInfo = ""
     var trustedDirs: [String] { didSet { defaults.set(trustedDirs, forKey: "trustedDirs") } }
@@ -919,8 +913,18 @@ final class Brain {
 
     /// Mở tab mới ở thư mục của tab đang mở, chưa chạy trợ lý nào.
     func newTab() {
+        // Đang chia màn hình (không còn thanh tab): tab mới thành một ô cạnh ô đang mở.
+        if paneRoot != nil { newPane(beside: tab.id); return }
         tabs.append(TerminalTab(agent: agent, workingDir: workingDir))
         selectTab(tabs.count - 1)
+    }
+
+    /// Nút + của một ô: tab mới chia đôi ô `id` theo chiều dài hơn của nó (rộng: sang phải, cao: xuống dưới).
+    func newPane(beside id: UUID) {
+        let r = paneFrames[id] ?? .zero
+        let t = TerminalTab(agent: agent, workingDir: workingDir)
+        tabs.append(t)
+        dock(t.id, onto: id, edge: r.height > r.width ? .bottom : .right)
     }
 
     func selectTab(_ i: Int) {
@@ -1011,6 +1015,12 @@ final class Brain {
         guard id != target, tabs.contains(where: { $0.id == id }), tabs.contains(where: { $0.id == target }) else { return }
         let root = paneRoot ?? .leaf(target)
         guard root.contains(target) else { return }
+        paneRoot = root.docking(id, onto: target, edge: edge)
+        normalizeLayout()
+        focusPane(id)
+        focusTick += 1
+    }
+
     /// Chia: đặt tab `id` cạnh ô đang mở. Chính tab đang mở (chưa chia): đặt nó cạnh tab kế bên.
     func split(_ id: UUID, edge: DockEdge) {
         if id == tab.id {
@@ -1026,38 +1036,6 @@ final class Brain {
         guard let i = tabs.firstIndex(where: { $0.id == id }), tabs.count > 1 else { return nil }
         return tabs[i > 0 ? i - 1 : i + 1].id
     }
-    /// Chia: đặt tab `id` cạnh ô đang mở. Chính tab đang mở (chưa chia): đặt nó cạnh tab kế bên.
-    func split(_ id: UUID, edge: DockEdge) {
-        if id == tab.id {
-            guard paneRoot == nil, let partner = splitPartner(of: id) else { return }
-            dock(id, onto: partner, edge: edge)
-        } else {
-            dock(id, onto: tab.id, edge: edge)
-        }
-    }
-
-    /// Tab ghép cùng khi chia màn hình bằng chính tab đang mở: tab bên trái nó, không có thì bên phải.
-    func splitPartner(of id: UUID) -> UUID? {
-        guard let i = tabs.firstIndex(where: { $0.id == id }), tabs.count > 1 else { return nil }
-        return tabs[i > 0 ? i - 1 : i + 1].id
-    }
-    /// Chia: đặt tab `id` cạnh ô đang mở. Chính tab đang mở (chưa chia): đặt nó cạnh tab kế bên.
-    func split(_ id: UUID, edge: DockEdge) {
-        if id == tab.id {
-            guard paneRoot == nil, let partner = splitPartner(of: id) else { return }
-            dock(id, onto: partner, edge: edge)
-        } else {
-            dock(id, onto: tab.id, edge: edge)
-        }
-    }
-
-    /// Tab ghép cùng khi chia màn hình bằng chính tab đang mở: tab bên trái nó, không có thì bên phải.
-    func splitPartner(of id: UUID) -> UUID? {
-        guard let i = tabs.firstIndex(where: { $0.id == id }), tabs.count > 1 else { return nil }
-        return tabs[i > 0 ? i - 1 : i + 1].id
-    }
-    /// Chia: đặt tab `id` cạnh ô đang mở.
-    func split(_ id: UUID, edge: DockEdge) { dock(id, onto: tab.id, edge: edge) }
 
     /// Bỏ ô của tab `id` khỏi màn hình chia (tab vẫn còn).
     func removePane(_ id: UUID) {
