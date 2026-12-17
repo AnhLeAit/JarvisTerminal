@@ -928,8 +928,8 @@ impl Engine {
                 String::new()
             } else {
                 self.tr(
-                    "Gõ “mở Claude” hoặc “mở Kiro” vào ô bên dưới, hoặc bấm ✦ để chọn trợ lý.\nKhi có phiên: gõ phím như terminal bình thường. Ctrl+Shift+C / V để sao chép / dán.",
-                    "Type “open Claude” or “open Kiro” below, or press ✦ to pick an agent.\nWith a session: type as in a normal terminal. Ctrl+Shift+C / V to copy / paste.",
+                    "Gõ lệnh bất kỳ vào ô bên dưới để mở terminal và chạy, hoặc gõ “mở Claude” / “mở Kiro”, hoặc bấm ✦ để chọn trợ lý.\nKhi có phiên: gõ phím như terminal bình thường. Ctrl+Shift+C / V để sao chép / dán.",
+                    "Type any command below to open a terminal and run it, or “open Claude” / “open Kiro”, or press ✦ to pick an agent.\nWith a session: type as in a normal terminal. Ctrl+Shift+C / V to copy / paste.",
                 )
             },
             cursor,
