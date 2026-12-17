@@ -395,6 +395,7 @@ pub fn edit_agent(ui: &Rc<Ui>, agent: Option<&AgentView>) {
 pub fn confirm_close_tab(ui: &Rc<Ui>, i: usize) {
     let Some(t) = ui.engine.borrow().snapshot().tabs.into_iter().nth(i) else { return };
     if !t.running {
+        ui.tab_closing(i);
         ui.engine.borrow_mut().close_tab(i);
         ui.refresh_force();
         return;
@@ -413,6 +414,7 @@ pub fn confirm_close_tab(ui: &Rc<Ui>, i: usize) {
     dlg.connect_response(None, move |_, r| {
         let Some(ui) = w.upgrade() else { return };
         if r == "close" {
+            ui.tab_closing(i);
             ui.engine.borrow_mut().close_tab(i);
         }
         ui.refresh_force();

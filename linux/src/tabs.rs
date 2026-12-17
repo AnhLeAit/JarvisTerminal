@@ -4,7 +4,7 @@
 
 use adw::prelude::*;
 use gtk::cairo::Context;
-use gtk::{gdk, glib};
+use gtk::{gdk, glib, graphene};
 use jarvis_backend::engine::TabView;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -19,6 +19,9 @@ const MAX_W: f64 = 230.0;
 const PLUS: f64 = 28.0; // nút +
 const SWAP_AT: f64 = 0.75; // phải kéo qua 75% bề rộng tab bên cạnh thì mới đổi chỗ
 const DRAG_START: f64 = 6.0;
+/// Kéo lệch khỏi thanh tab quá 28 px (theo chiều dọc) thì chuyển sang thả vào khung terminal; kéo lại gần 14 px thì quay về đổi chỗ tab.
+const DOCK_AWAY: f64 = 28.0;
+const DOCK_BACK: f64 = 14.0;
 const SLIDE: Duration = Duration::from_millis(180);
 
 /// Việc người dùng yêu cầu trên thanh tab; `ui.rs` thực hiện bằng động cơ rồi vẽ lại.
@@ -28,6 +31,16 @@ pub enum TabAction {
     New,
     /// Chuyển tab `from` sang vị trí `to` (luôn là hai vị trí kề nhau).
     Move(usize, usize),
+    /// Đang kéo tab ra khỏi thanh tab để thả vào khung terminal: (tab, x, y) theo toạ độ của `TabBar::point_in`; None = thôi kéo.
+    DockMove(Option<(usize, f64, f64)>),
+    /// Thả tab đang kéo (cùng toạ độ như `DockMove`).
+    DockDrop(usize, f64, f64),
+    /// Menu chuột phải: chia tab này sang phải / xuống dưới ô đang mở, bỏ chia màn hình.
+    SplitRight(usize),
+    SplitDown(usize),
+    Unsplit,
+    /// Bấm đúp vào chỗ trống bên phải các tab.
+    ToggleFullscreen,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -64,6 +77,12 @@ struct Drag {
     /// Phần độ lệch đã "tiêu" khi đổi chỗ, và độ lệch còn lại so với ô của tab.
     base: f64,
     off: f64,
+    /// Điểm nhấn chuột và vị trí con trỏ hiện tại (toạ độ của `fixed`), và đang ở chế độ thả vào khung terminal.
+    sx: f64,
+    sy: f64,
+    px: f64,
+    py: f64,
+    docking: bool,
 }
 
 pub struct TabBar {
@@ -78,6 +97,8 @@ pub struct TabBar {
     tab_w: Cell<f64>,
     ticking: Cell<bool>,
     on_action: Rc<dyn Fn(TabAction)>,
+    /// Nhãn menu chuột phải (chia phải, chia xuống, bỏ chia) và đang chia màn hình hay không.
+    menu: RefCell<([String; 3], bool)>,
 }
 
 /// Cung bậc hai → bậc ba (cairo chỉ có Bézier bậc ba).
@@ -153,6 +174,7 @@ impl TabBar {
             tab_w: Cell::new(MIN_W),
             ticking: Cell::new(false),
             on_action: Rc::new(on_action),
+            menu: RefCell::new(([String::new(), String::new(), String::new()], false)),
         });
 
         let w = Rc::downgrade(&bar);
@@ -171,7 +193,7 @@ impl TabBar {
 
         // Kéo đổi chỗ: cử chỉ đặt trên khung cố định `fixed` (không dời theo tab đang kéo),
         // nên độ lệch đo trong toạ độ không đổi. Đặt trên chính tab thì toạ độ cục bộ dời theo tab và độ lệch bị giật.
-        let drag = gtk::GestureDrag::new();
+        let drag = gtk::GestureDrag::builder().button(1).build();
         let w = Rc::downgrade(&bar);
         drag.connect_drag_begin(move |_, x, y| {
             if let Some(b) = w.upgrade() {
@@ -191,7 +213,97 @@ impl TabBar {
             }
         });
         bar.fixed.add_controller(drag);
+
+        // Chuột phải: menu chia màn hình.
+        let menu = gtk::GestureClick::builder().button(3).build();
+        let w = Rc::downgrade(&bar);
+        menu.connect_pressed(move |_, _, x, y| {
+            if let Some(b) = w.upgrade() {
+                b.context_menu(x, y);
+            }
+        });
+        bar.fixed.add_controller(menu);
+
+        // Chỗ trống bên phải các tab: kéo để di chuyển cửa sổ, bấm đúp để bật / tắt toàn màn hình.
+        let empty = gtk::GestureClick::builder().button(1).build();
+        let w = Rc::downgrade(&bar);
+        empty.connect_pressed(move |g, n, x, y| {
+            let Some(b) = w.upgrade() else { return };
+            if b.tab_at(x, y).is_some() || b.fixed.pick(x, y, gtk::PickFlags::DEFAULT).is_some_and(|p| p.ancestor(gtk::Button::static_type()).is_some()) {
+                return;
+            }
+            if n == 2 {
+                (b.on_action)(TabAction::ToggleFullscreen);
+                g.set_state(gtk::EventSequenceState::Claimed);
+            } else {
+                crate::chrome::begin_move(g);
+            }
+        });
+        bar.fixed.add_controller(empty);
         bar
+    }
+
+    /// Đổi toạ độ (x, y) của thanh tab sang toạ độ của widget `target`.
+    pub fn point_in(&self, target: &impl IsA<gtk::Widget>, x: f64, y: f64) -> Option<(f64, f64)> {
+        self.fixed.compute_point(target, &graphene::Point::new(x as f32, y as f32)).map(|p| (p.x() as f64, p.y() as f64))
+    }
+
+    /// Nhãn menu chuột phải: [Chia sang phải, Chia xuống dưới, Bỏ chia màn hình], và đang chia hay không.
+    pub fn set_menu(&self, labels: [String; 3], split: bool) {
+        *self.menu.borrow_mut() = (labels, split);
+    }
+
+    /// Tab dưới con trỏ (None nếu trúng nút + hoặc khoảng trống).
+    fn tab_at(&self, x: f64, y: f64) -> Option<usize> {
+        let mut w = self.fixed.pick(x, y, gtk::PickFlags::DEFAULT);
+        while let Some(cur) = w {
+            if cur.parent().as_ref() == Some(self.fixed.upcast_ref::<gtk::Widget>()) {
+                return self.items.borrow().iter().position(|it| it.root.upcast_ref::<gtk::Widget>() == &cur);
+            }
+            w = cur.parent();
+        }
+        None
+    }
+
+    fn context_menu(self: &Rc<Self>, x: f64, y: f64) {
+        let Some(i) = self.tab_at(x, y) else { return };
+        let (labels, split) = self.menu.borrow().clone();
+        let Some(anchor) = self.items.borrow().get(i).map(|it| it.root.clone()) else { return };
+        let pop = gtk::Popover::builder().has_arrow(false).position(gtk::PositionType::Bottom).build();
+        pop.set_parent(&anchor);
+        if let Some((px, py)) = self.fixed.compute_point(&anchor, &graphene::Point::new(x as f32, y as f32)).map(|p| (p.x() as i32, p.y() as i32)) {
+            pop.set_pointing_to(Some(&gdk::Rectangle::new(px, py, 1, 1)));
+        }
+        let col = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let item = |label: &str, enabled: bool, make: fn(usize) -> TabAction| {
+            let b = gtk::Button::builder().label(label).css_classes(["flat", "menu-row"]).sensitive(enabled).build();
+            if let Some(l) = b.child().and_downcast::<gtk::Label>() {
+                l.set_xalign(0.0);
+            }
+            let (w, p) = (Rc::downgrade(self), pop.clone());
+            b.connect_clicked(move |_| {
+                p.popdown();
+                if let Some(b) = w.upgrade() {
+                    (b.on_action)(make(i));
+                }
+            });
+            col.append(&b);
+        };
+        // Tab đang mở không chia được với chính nó.
+        let not_active = i != self.active.get();
+        item(&labels[0], not_active, TabAction::SplitRight);
+        item(&labels[1], not_active, TabAction::SplitDown);
+        if split {
+            col.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            item(&labels[2], true, |_| TabAction::Unsplit);
+        }
+        pop.set_child(Some(&col));
+        let p = pop.clone();
+        pop.connect_closed(move |_| {
+            let p = p.clone();
+            glib::idle_add_local_once(move || p.unparent());
+        });
+        pop.popup();
     }
 
     /// Màu nền của tab đang mở = màu nền khung terminal (RGBA 0..1).
@@ -427,7 +539,7 @@ impl TabBar {
             if cur.parent().as_ref() == Some(self.fixed.upcast_ref::<gtk::Widget>()) {
                 let items = self.items.borrow();
                 if let Some(i) = items.iter().position(|it| it.root.upcast_ref::<gtk::Widget>() == &cur) {
-                    *self.drag.borrow_mut() = Some(Drag { pressed: i, started: false, index: i, base: 0.0, off: 0.0 });
+                    *self.drag.borrow_mut() = Some(Drag { pressed: i, started: false, index: i, base: 0.0, off: 0.0, sx: x, sy: y, px: x, py: y, docking: false });
                 }
                 return;
             }
@@ -439,7 +551,7 @@ impl TabBar {
     /// Ngưỡng > 50% tạo khoảng đệm: vừa đổi chỗ xong thì phải kéo ngược lại khá xa mới đổi lại, nên không nhấp nháy qua lại.
     fn drag_to(self: &Rc<Self>, dx: f64, dy: f64) {
         let mut moves: Vec<(usize, usize)> = vec![];
-        let mut select = None;
+        let mut dock: Option<Option<(usize, f64, f64)>> = None;
         {
             let mut guard = self.drag.borrow_mut();
             let Some(d) = guard.as_mut() else { return };
@@ -449,49 +561,65 @@ impl TabBar {
                 }
                 d.started = true;
                 d.base = 0.0;
-                select = Some(d.index);
                 // Đưa tab đang kéo lên trên các tab khác.
                 if let Some(it) = self.items.borrow().get(d.index) {
                     it.root.insert_before(&self.fixed, None::<&gtk::Widget>);
                 }
             }
-            let (n, pitch) = (self.items.borrow().len(), self.pitch());
-            let mut off = dx - d.base;
-            while d.index + 1 < n && off > pitch * SWAP_AT {
-                moves.push((d.index, d.index + 1));
-                d.base += pitch;
-                off -= pitch;
-                d.index += 1;
+            d.px = d.sx + dx;
+            d.py = d.sy + dy;
+            let away = dy.abs();
+            if away > DOCK_AWAY || (d.docking && away > DOCK_BACK) {
+                // Kéo xuống khỏi thanh tab: tab về chỗ cũ, con trỏ mang theo nhãn tab để thả vào khung terminal.
+                d.docking = true;
+                d.off = 0.0;
+                dock = Some(Some((d.index, d.px, d.py)));
+            } else {
+                if d.docking {
+                    d.docking = false;
+                    dock = Some(None);
+                }
+                let (n, pitch) = (self.items.borrow().len(), self.pitch());
+                let mut off = dx - d.base;
+                while d.index + 1 < n && off > pitch * SWAP_AT {
+                    moves.push((d.index, d.index + 1));
+                    d.base += pitch;
+                    off -= pitch;
+                    d.index += 1;
+                }
+                while d.index > 0 && off < -pitch * SWAP_AT {
+                    moves.push((d.index, d.index - 1));
+                    d.base -= pitch;
+                    off += pitch;
+                    d.index -= 1;
+                }
+                if d.index == 0 {
+                    off = off.max(0.0);
+                }
+                if d.index + 1 == n {
+                    off = off.min(0.0);
+                }
+                d.off = off;
             }
-            while d.index > 0 && off < -pitch * SWAP_AT {
-                moves.push((d.index, d.index - 1));
-                d.base -= pitch;
-                off += pitch;
-                d.index -= 1;
-            }
-            if d.index == 0 {
-                off = off.max(0.0);
-            }
-            if d.index + 1 == n {
-                off = off.min(0.0);
-            }
-            d.off = off;
-        }
-        if let Some(i) = select {
-            (self.on_action)(TabAction::Select(i));
         }
         for (a, b) in moves {
             self.items.borrow_mut().swap(a, b);
             (self.on_action)(TabAction::Move(a, b));
         }
+        if let Some(d) = dock {
+            (self.on_action)(TabAction::DockMove(d));
+        }
         self.layout(true);
     }
 
-    /// Thả chuột: không kéo thì là bấm chọn tab; đang kéo thì tab trượt vào ô của nó.
+    /// Thả chuột: bấm / kéo đổi chỗ thì chọn tab, kéo vào khung terminal thì thả vào ô; tab trượt vào ô của nó.
     fn release(self: &Rc<Self>) {
         let Some(d) = self.drag.borrow_mut().take() else { return };
-        if !d.started {
-            (self.on_action)(TabAction::Select(d.pressed));
+        if d.docking {
+            (self.on_action)(TabAction::DockDrop(d.index, d.px, d.py));
+        } else {
+            // Như Chrome: tab vừa nhấn / kéo thành tab đang mở.
+            (self.on_action)(TabAction::Select(if d.started { d.index } else { d.pressed }));
         }
         self.layout(true);
     }

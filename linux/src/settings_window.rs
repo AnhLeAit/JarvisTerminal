@@ -711,6 +711,7 @@ fn advanced(ui: &Rc<Ui>, page: &adw::PreferencesPage) {
         ("Ctrl+Tab · Ctrl+1…9", ui.tr("Chuyển tab", "Switch tab")),
         ("Ctrl + / − / 0", ui.tr("Phóng to / thu nhỏ / cỡ chữ mặc định (cũng Ctrl+cuộn, chụm hai ngón)", "Bigger / smaller / actual text size (also Ctrl+scroll, pinch)")),
         ("Ctrl+Shift+E", ui.tr("Hiện / ẩn panel file", "Show / hide the file panel")),
+        ("Ctrl+Shift+H", ui.tr("Ẩn / hiện header và footer", "Hide / show header and footer")),
         ("Ctrl+Shift+O", ui.tr("Chọn thư mục làm việc", "Choose working folder")),
         ("Ctrl+Shift+W", ui.tr("Đóng phiên", "Close session")),
         ("Ctrl+Alt+K / L", ui.tr("Mở Kiro / Claude", "Open Kiro / Claude")),
@@ -718,6 +719,7 @@ fn advanced(ui: &Rc<Ui>, page: &adw::PreferencesPage) {
         ("Ctrl+Alt+M", ui.tr("Tắt tiếng giọng đọc", "Mute voice")),
         ("Ctrl+Alt+S", ui.tr("Vô lăng (tắt mic và loa)", "Steering wheel (mic and speaker off)")),
         ("F1", ui.tr("Danh sách lệnh", "Command list")),
+        ("Shift+F1 · Ctrl+Shift+/", ui.tr("Trợ giúp JarvisTerminal", "JarvisTerminal Help")),
         ("F11", ui.tr("Toàn màn hình", "Full screen")),
         ("Ctrl+Q", ui.tr("Thoát", "Quit")),
     ] {

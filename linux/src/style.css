@@ -8,17 +8,17 @@ window.jarvis headerbar {
 }
 
 window.jarvis headerbar {
-  min-height: 96px;
+  min-height: 56px;
   padding: 0 10px 0 4px;
 }
 
 .status-title {
   font-weight: 600;
-  font-size: 15px;
+  font-size: 13px;
 }
 
 .heard {
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .dot {
@@ -142,13 +142,13 @@ button.quit-btn {
   background: alpha(#ff453a, 0.18);
 }
 
-/* Nút kính: tròn 44 px như GlassButton của bản macOS. */
+/* Nút kính: tròn 32 px (icon ~13 px) như GlassButton của bản macOS. */
 button.glass,
 menubutton.glass > button {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 32px;
+  min-height: 32px;
   padding: 0;
-  border-radius: 22px;
+  border-radius: 16px;
   background: alpha(currentColor, 0.08);
   border: 1px solid alpha(currentColor, 0.14);
   box-shadow: inset 0 1px alpha(white, 0.16);
@@ -168,20 +168,34 @@ menubutton.glass > button:active {
 
 button.glass.pill,
 menubutton.glass.pill > button {
-  padding: 0 14px;
+  padding: 0 12px;
+  font-size: 12px;
 }
 
-/* VI/EN dạng viên thuốc cao 44 px như các nút tròn bên cạnh. */
+button.glass image,
+menubutton.glass > button image {
+  -gtk-icon-size: 13px;
+}
+
+/* Hai nút 28 px ở góc trên phải khi header / footer đang ẩn. */
+button.glass.glass-small {
+  min-width: 28px;
+  min-height: 28px;
+}
+button.glass.glass-small:checked { background: alpha(@accent_bg_color, 0.3); color: @accent_color; }
+
+/* VI/EN dạng viên thuốc cao 32 px (2 × padding 3 + nút 26) như các nút tròn bên cạnh. */
 .lang-seg {
-  border-radius: 22px;
+  border-radius: 16px;
   border: 1px solid alpha(currentColor, 0.14);
+  padding: 2px;
 }
 .lang-seg button {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 36px;
+  min-height: 26px;
   padding: 0 4px;
-  border-radius: 0;
-  font-size: 13px;
+  border-radius: 13px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -309,12 +323,17 @@ button.key-btn.auto-btn:checked {
   box-shadow: inset 0 0 0 1px alpha(#30d158, 0.55);
 }
 
-/* Vô lăng: bật thì nền cam, icon trắng. */
+/* Vô lăng: bật thì nền cam, icon trắng. Giao diện sáng: cam tươi, bão hoà cao (như GlassButton.tint của macOS). */
 button.glass.manual-btn:checked {
   color: white;
   background-image: linear-gradient(180deg, #ffb340, #ff8c00);
   border-color: alpha(#ff8c00, 0.9);
   box-shadow: 0 0 12px alpha(#ff8c00, 0.55), inset 0 1px alpha(white, 0.35);
+}
+window.jarvis.light-ui button.glass.manual-btn:checked {
+  background-image: linear-gradient(180deg, #ffa21a, #ff7a00);
+  border-color: #ff7a00;
+  box-shadow: 0 0 12px alpha(#ff7a00, 0.7), inset 0 1px alpha(white, 0.4);
 }
 
 /* Nút mở panel file (góc trên bên phải). */
@@ -391,10 +410,10 @@ button.fp-back:disabled { background: transparent; opacity: 0.3; }
 
 /* Coffee thu về icon: đúng 44x44 tròn như các nút bên cạnh, không đệm thừa. */
 menubutton.glass.circular-coffee > button {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 32px;
+  min-height: 32px;
   padding: 0;
-  border-radius: 22px;
+  border-radius: 16px;
 }
 
 /* Cửa sổ Cài đặt: header kính mờ, nội dung cuộn trượt xuống dưới (như header Liquid Glass của macOS). */
@@ -402,3 +421,83 @@ headerbar.glass-header {
   background: alpha(@window_bg_color, 0.72);
   box-shadow: inset 0 1px alpha(white, 0.18), inset 0 -1px alpha(currentColor, 0.08);
 }
+
+/* Chia màn hình (split.rs): mỗi ô bo 8 px; viền vẽ ở lớp phủ riêng nên không làm xô nội dung. Ô đang mở viền màu nhấn 2 px, ô khác xám 1 px. */
+.split-pane { border-radius: 8px; }
+.pane-border {
+  border-radius: 8px;
+  border: 1px solid alpha(currentColor, 0.3);
+}
+.pane-border.active {
+  border: 2px solid alpha(@accent_bg_color, 0.9);
+}
+.pane-header {
+  padding: 0 6px 0 10px;
+  background: alpha(currentColor, 0.04);
+}
+.pane-header.active { background: alpha(currentColor, 0.1); }
+.pane-title { font-size: 11px; opacity: 0.55; }
+.pane-title.active { font-weight: 600; opacity: 0.95; }
+button.pane-close {
+  min-width: 16px;
+  min-height: 16px;
+  padding: 0;
+  margin: 0;
+  border-radius: 4px;
+}
+button.pane-close image { -gtk-icon-size: 8px; }
+
+/* Thanh ngăn: vùng bấm 10 px, thanh mảnh 4 px có ba chấm ở giữa; sáng màu nhấn khi rê chuột / đang kéo. */
+.split-bar {
+  min-width: 4px;
+  min-height: 4px;
+  border-radius: 3px;
+  background: alpha(currentColor, 0.22);
+  transition: background 120ms ease;
+}
+.split-grip {
+  padding: 2px;
+  border-radius: 99px;
+  background: alpha(currentColor, 0.45);
+  transition: background 120ms ease;
+}
+.grip-dot {
+  min-width: 3px;
+  min-height: 3px;
+  border-radius: 99px;
+  background: @window_bg_color;
+}
+.split-div:hover .split-bar,
+.split-div.dragging .split-bar { background: alpha(@accent_bg_color, 0.75); }
+.split-div:hover .split-grip,
+.split-div.dragging .split-grip { background: @accent_bg_color; }
+.split-div:hover .grip-dot,
+.split-div.dragging .grip-dot { background: white; }
+
+/* Lớp gợi ý vùng thả: chỉ để lấy màu nhấn. */
+.dock-accent { color: @accent_bg_color; }
+
+/* Cửa sổ Trợ giúp. */
+.help-card {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: alpha(currentColor, 0.05);
+}
+.help-key {
+  font-family: monospace;
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: alpha(currentColor, 0.08);
+}
+.help-step {
+  min-width: 20px;
+  min-height: 20px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 700;
+  color: white;
+  background: @accent_bg_color;
+}
+label.accent { color: @accent_color; }

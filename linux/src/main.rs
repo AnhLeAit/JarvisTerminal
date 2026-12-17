@@ -1,12 +1,16 @@
 //! JarvisTerminal cho Linux: giao diện native GTK4 + libadwaita, logic dùng chung ở `backend/` (Rust).
 
 mod about;
+mod chrome;
 mod dialogs;
 mod file_panel;
+mod help;
 mod icons;
+mod icons_chrome;
 mod icons_extra;
 mod settings_window;
 mod speech;
+mod split;
 mod tabs;
 mod terminal;
 mod ui;
@@ -57,7 +61,7 @@ fn install_icons() {
     if std::fs::create_dir_all(&actions).is_err() || std::fs::create_dir_all(&apps).is_err() {
         return;
     }
-    for (name, svg) in icons::ICONS.iter().chain(icons_extra::ICONS.iter()) {
+    for (name, svg) in icons::ICONS.iter().chain(icons_extra::ICONS.iter()).chain(icons_chrome::ICONS.iter()) {
         let path = actions.join(format!("{name}.svg"));
         if std::fs::read_to_string(&path).ok().as_deref() != Some(*svg) {
             let _ = std::fs::write(&path, svg);

@@ -376,11 +376,11 @@ impl Terminal {
     }
 
     /// Dời ô con trỏ trong bộ đệm hiện có. false nếu phải dựng lại (con trỏ nằm ngoài chữ, hoặc đang ở ô trống chèn thêm).
-    fn move_cursor(&self, s: &Snapshot) -> bool {
+    fn move_cursor(&self, cursor: Option<CursorView>) -> bool {
         if self.cursor_padded.get() {
             return false;
         }
-        let target = match s.cursor {
+        let target = match cursor {
             Some(c) => {
                 let cells = self.cells.borrow();
                 let Some(line) = cells.get(c.row) else { return false };
@@ -397,32 +397,37 @@ impl Terminal {
             b.forward_char();
             self.buffer.apply_tag(&self.cursor_tag, &a, &b);
         }
-        self.last_cursor.set(s.cursor);
+        self.last_cursor.set(cursor);
         true
     }
 
     pub fn update(&self, s: &Snapshot, accent: (f64, f64, f64)) {
-        self.zoom.set((s.settings.term_zoom as f64).clamp(0.5, 4.0));
+        self.update_view(&s.rows, s.cursor, &s.hint, s.dark, s.settings.term_zoom, accent);
+    }
+
+    /// Vẽ một màn hình (của tab đang mở: từ `Snapshot.rows`, của ô khác: từ `PaneView.rows`).
+    pub fn update_view(&self, rows: &[Vec<RunView>], cursor: Option<CursorView>, hint: &str, dark: bool, zoom: f32, accent: (f64, f64, f64)) {
+        self.zoom.set((zoom as f64).clamp(0.5, 4.0));
         self.fit_font();
-        let same = *self.last_rows.borrow() == s.rows
-            && self.last_cursor.get() == s.cursor
-            && *self.last_hint.borrow() == s.hint
-            && self.last_dark.get() == Some(s.dark);
+        let same = *self.last_rows.borrow() == rows
+            && self.last_cursor.get() == cursor
+            && *self.last_hint.borrow() == hint
+            && self.last_dark.get() == Some(dark);
         if same {
             return;
         }
         // Chỉ con trỏ đổi chỗ (giữ phím mũi tên): đổi thẻ tô thay vì dựng lại cả bộ đệm chữ.
-        if *self.last_rows.borrow() == s.rows && *self.last_hint.borrow() == s.hint && self.last_dark.get() == Some(s.dark) && self.move_cursor(s) {
+        if *self.last_rows.borrow() == rows && *self.last_hint.borrow() == hint && self.last_dark.get() == Some(dark) && self.move_cursor(cursor) {
             return;
         }
-        if self.last_dark.get() != Some(s.dark) {
+        if self.last_dark.get() != Some(dark) {
             // Đổi theme: bảng màu khác, dựng lại các tag.
             let table = self.buffer.tag_table();
             for t in self.tags.borrow_mut().drain().map(|(_, t)| t) {
                 table.remove(&t);
             }
         }
-        let bg = if s.dark { "#000000" } else { "#ffffff" };
+        let bg = if dark { "#000000" } else { "#ffffff" };
         self.cursor_tag.set_background_rgba(Some(&gdk::RGBA::new(accent.0 as f32, accent.1 as f32, accent.2 as f32, 0.9)));
         self.cursor_tag.set_foreground(Some(bg));
 
@@ -432,18 +437,18 @@ impl Terminal {
 
         self.buffer.set_text("");
         let mut end = self.buffer.end_iter();
-        let mut cells = Vec::with_capacity(s.rows.len());
+        let mut cells = Vec::with_capacity(rows.len());
         let mut padded = false;
-        if s.rows.is_empty() && !s.hint.is_empty() {
-            self.buffer.insert_with_tags(&mut end, &s.hint, &[&self.hint_tag]);
+        if rows.is_empty() && !hint.is_empty() {
+            self.buffer.insert_with_tags(&mut end, hint, &[&self.hint_tag]);
         }
-        for (ri, row) in s.rows.iter().enumerate() {
+        for (ri, row) in rows.iter().enumerate() {
             if ri > 0 {
                 self.buffer.insert(&mut end, "\n");
             }
             let mut line_cells = vec![];
             let mut w = 0usize;
-            let cursor_col = s.cursor.filter(|c| c.row == ri).map(|c| c.col);
+            let cursor_col = cursor.filter(|c| c.row == ri).map(|c| c.col);
             for r in row {
                 if r.col > w {
                     let pad = " ".repeat(r.col - w);
@@ -471,7 +476,7 @@ impl Terminal {
             cells.push(line_cells);
         }
         // Tô ô con trỏ (khi nằm trong chữ).
-        if let Some(c) = s.cursor {
+        if let Some(c) = cursor {
             if let Some(line) = cells.get(c.row) {
                 if let Some(off) = line.iter().position(|x| *x >= c.col) {
                     if line[off] == c.col {
@@ -498,9 +503,9 @@ impl Terminal {
         }
         self.cursor_padded.set(padded);
         *self.cells.borrow_mut() = cells;
-        *self.last_rows.borrow_mut() = s.rows.clone();
-        self.last_cursor.set(s.cursor);
-        *self.last_hint.borrow_mut() = s.hint.clone();
-        self.last_dark.set(Some(s.dark));
+        *self.last_rows.borrow_mut() = rows.to_vec();
+        self.last_cursor.set(cursor);
+        *self.last_hint.borrow_mut() = hint.to_string();
+        self.last_dark.set(Some(dark));
     }
 }
