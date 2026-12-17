@@ -126,7 +126,29 @@ pub fn parse_lines(s: &str) -> Vec<Vec<Run>> {
 const DARK: [u32; 16] = [0x000000, 0xcd3131, 0x0dbc79, 0xe5e510, 0x2472c8, 0xbc3fbc, 0x11a8cd, 0xe5e5e5, 0x666666, 0xf14c4c, 0x23d18b, 0xf5f543, 0x3b8eea, 0xd670d6, 0x29b8db, 0xffffff];
 const LIGHT: [u32; 16] = [0x000000, 0xcd3131, 0x107c10, 0x949800, 0x0451a5, 0xbc05bc, 0x0598bc, 0x555555, 0x666666, 0xcd3131, 0x13a10e, 0xb5ba00, 0x0451a5, 0xbc05bc, 0x0598bc, 0xa5a5a5];
 
+/// Chữ xám (palette 8, dải xám 232-255, rgb xám) hay mờ khó đọc: sáng thêm 50% trên nền tối, đậm thêm 50% trên nền sáng.
+fn readable(v: (u8, u8, u8), dark: bool) -> (u8, u8, u8) {
+    let (r, g, b) = (v.0 as f32 / 255.0, v.1 as f32 / 255.0, v.2 as f32 / 255.0);
+    if r.max(g).max(b) - r.min(g).min(b) >= 0.06 {
+        return v;
+    }
+    let lum = (r + g + b) / 3.0;
+    let k = if dark && lum > 0.05 && lum < 0.75 {
+        1.5
+    } else if !dark && lum > 0.3 && lum < 0.88 {
+        0.5
+    } else {
+        return v;
+    };
+    let f = |x: u8| (x as f32 * k).min(255.0) as u8;
+    (f(v.0), f(v.1), f(v.2))
+}
+
 pub fn rgb(c: Col, dark: bool) -> (u8, u8, u8) {
+    readable(raw_rgb(c, dark), dark)
+}
+
+fn raw_rgb(c: Col, dark: bool) -> (u8, u8, u8) {
     match c {
         Col::Rgb(r, g, b) => (r, g, b),
         Col::Idx(n) if n < 16 => {
