@@ -9,22 +9,24 @@ struct ContentView: View {
     @State private var editingAgent: Agent?
 
     var body: some View {
-        VStack(spacing: 12) {
-            topBar
+        VStack(spacing: 8) {
+            if !brain.hideChrome { topBar.transition(.move(edge: .top).combined(with: .opacity)) }
             HStack(spacing: 12) {
                 TerminalPanel(brain: brain)
                 if brain.showFiles { FilePanel(brain: brain).transition(.move(edge: .trailing).combined(with: .opacity)) }
             }
             .frame(maxHeight: .infinity)   // ~80% chiều cao
             .animation(.easeInOut(duration: 0.2), value: brain.showFiles)
-            controls
+            if !brain.hideChrome { controls.transition(.move(edge: .bottom).combined(with: .opacity)) }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 14)
+        .animation(.easeInOut(duration: 0.2), value: brain.hideChrome)
+        .padding(.horizontal, brain.hideChrome ? 8 : 16)
+        .padding(.top, brain.hideChrome ? 10 : 4)
+        .padding(.bottom, brain.hideChrome ? 8 : 10)
         // Rộng tối thiểu = hàng nút dưới đủ hết nút (Coffee chỉ còn biểu tượng): 44 + 232 (thư mục) + 44 × 3
         // + 96 (ngôn ngữ) + 44 + 44, 8 khoảng 12, cộng lề 16 × 2 = 720.
-        .frame(minWidth: 720, minHeight: 640)
+        .frame(minWidth: 620, minHeight: 480)
+        .overlay { if brain.hideChrome { floatingToggle } }
         .overlay {
             ZStack { ForEach(brain.flashes) { KeyBadge(flash: $0) } }
                 .allowsHitTesting(false)
@@ -36,15 +38,33 @@ struct ContentView: View {
         .onChange(of: brain.setupRequest) { showSettings = false }
     }
 
+    /// Khi header và footer đang ẩn: nút hiện lại và nút panel file nằm ở góc trên phải; bấm đúp dải này cũng bật / tắt toàn màn hình.
+    private var floatingToggle: some View {
+        ZStack(alignment: .topTrailing) {
+            WindowDragArea { (brain.mainWindow ?? NSApp.keyWindow)?.toggleFullScreen(nil); brain.focusTick += 1 }
+                .frame(height: 30)
+            // Dock góc trên phải: nút hiện lại header / footer nằm bên trái nút panel file.
+            HStack(spacing: 8) {
+                GlassButton(symbol: "rectangle.expand.vertical", active: false, size: 28) { brain.hideChrome = false; brain.focusTick += 1 }
+                    .help(brain.tr("Hiện header và footer (⌘⇧H)", "Show header and footer (⌘⇧H)"))
+                GlassButton(symbol: "sidebar.right", active: brain.showFiles, size: 28) { brain.showFiles.toggle(); brain.focusTick += 1 }
+                    .help(brain.tr("Duyệt file trong thư mục hiện tại", "Browse files in the current folder"))
+            }
+            .padding(.trailing, 8).padding(.top, 6)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .ignoresSafeArea(edges: .top)
+    }
+
     /// Hàng đầu nhỏ gọn: quả cầu + trạng thái + sóng âm + phiên.
     private var topBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             LiveOrb(brain: brain)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(brain.phase.title(brain))
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
                 LiveHeard(brain: brain)
-                LiveBars(brain: brain).frame(height: 14)
+                LiveBars(brain: brain).frame(height: 8)
             }
             Spacer(minLength: 0)
             if brain.deniedPane != nil {
@@ -53,31 +73,35 @@ struct ContentView: View {
                 Button(brain.tr("Thử lại", "Retry")) { brain.startListening() }
                     .buttonStyle(.glass)
             }
+            GlassButton(symbol: "rectangle.compress.vertical", active: false) { brain.hideChrome = true; brain.focusTick += 1 }
+                .help(brain.tr("Ẩn header và footer để có thêm chỗ làm việc (⌘⇧H)", "Hide header and footer for more room (⌘⇧H)"))
             GlassButton(symbol: "sidebar.right", active: brain.showFiles) { brain.showFiles.toggle(); brain.focusTick += 1 }
                 .help(brain.tr("Duyệt file trong thư mục hiện tại", "Browse files in the current folder"))
         }
-        // Bấm đúp vào chỗ trống của header: bật / tắt toàn màn hình (nền nằm dưới nút nên không ăn mất cú bấm của nút).
+        // Bấm đúp vào chỗ trống của header (cả dải thanh tiêu đề phía trên, hai bên lề và khoảng cách bên dưới):
+        // bật / tắt toàn màn hình. Nền nằm dưới nút nên không ăn mất cú bấm của nút.
         .background {
-            Color.clear.contentShape(Rectangle())
-                .onTapGesture(count: 2) { NSApp.keyWindow?.toggleFullScreen(nil); brain.focusTick += 1 }
+            WindowDragArea { (brain.mainWindow ?? NSApp.keyWindow)?.toggleFullScreen(nil); brain.focusTick += 1 }
+                .padding(.horizontal, -16).padding(.bottom, -6)
+                .ignoresSafeArea(edges: .top)
         }
     }
 
     private var controls: some View {
         GlassEffectContainer(spacing: 14) {
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 GlassButton(symbol: "steeringwheel", active: brain.manualMode, highlight: .orange) { brain.toggleManualMode(); brain.focusTick += 1 }
                     .help(brain.tr("Vô lăng: tự điều khiển, tắt cả mic lẫn loa. Bấm lần nữa để bật lại.", "Steering wheel: manual control, mutes both mic and speaker. Click again to restore."))
                 Button { brain.chooseFolder() } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "folder.fill")
-                            .font(.system(size: 19))
+                            .font(.system(size: 14))
                             .foregroundStyle(Color.primary)
-                            .frame(width: 26, height: 24)
-                        Marquee(text: brain.workingDirLabel, font: .system(size: 14, weight: .regular), width: 170)
+                            .frame(width: 20, height: 18)
+                        Marquee(text: brain.workingDirLabel, font: .system(size: 12, weight: .regular), width: 170)
                     }
                     .foregroundStyle(Color.primary)
-                    .padding(.horizontal, 14).frame(height: 44)
+                    .padding(.horizontal, 12).frame(height: 32)
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -87,8 +111,8 @@ struct ContentView: View {
                 if !brain.manualMode {
                     // Bấm: mở thanh trượt âm lượng (nút tắt tiếng nằm dưới thanh trượt).
                     Image(systemName: brain.volumeSymbol)
-                        .font(.system(size: 16, weight: .medium))
-                        .frame(width: 44, height: 44)
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(width: 32, height: 32)
                         .foregroundStyle(Color.primary)
                         .contentShape(Circle())
                         .glassEffect(showVolume || brain.muted ? .regular.tint(.white.opacity(0.12)).interactive() : .regular.interactive(), in: .circle)
@@ -113,9 +137,9 @@ struct ContentView: View {
                         let ready = brain.offlineLangs.contains(l)
                         Button { brain.lang = l } label: {
                             Text(l.short)
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(Color.primary.opacity(ready ? 1 : 0.3))
-                                .frame(width: 44, height: 38)
+                                .frame(width: 36, height: 26)
                                 .background(brain.lang == l ? Color.accentColor.opacity(0.45) : Color.clear, in: .capsule)
                                 .contentShape(Capsule())
                         }
@@ -124,7 +148,7 @@ struct ContentView: View {
                         .help(ready ? "" : brain.tr("Chưa cài nhận dạng tiếng Việt: Cài đặt (⚙) → Thành phần offline → Tải và cài đặt", "Vietnamese recognition not installed: Settings (⚙) → Offline components → Download and install"))
                     }
                 }
-                .padding(3)                 // cao 44 như các nút tròn bên cạnh
+                .padding(3)                 // cao 32 như các nút tròn bên cạnh
                 .glassEffect(.regular, in: .capsule)
 
                 // Nút cà phê kiểu MirrorTest: viên thuốc có chữ "Coffee", bấm mở thẻ mời cà phê (MoMo / Wise).
@@ -133,11 +157,11 @@ struct ContentView: View {
                     ViewThatFits(in: .horizontal) {
                         Label("Coffee", systemImage: "cup.and.saucer")
                             .fixedSize()
-                            .padding(.horizontal, 14).frame(height: 44)
+                            .padding(.horizontal, 12).frame(height: 32)
                         Image(systemName: "cup.and.saucer")
-                            .frame(width: 44, height: 44)
+                            .frame(width: 32, height: 32)
                     }
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Color.primary)
                     .contentShape(Capsule())
                 }
@@ -157,19 +181,19 @@ struct ContentView: View {
 // không kéo theo cả ContentView, nếu không các nút sẽ bị nuốt click.
 private struct LiveOrb: View {
     let brain: Brain
-    var body: some View { Orb(phase: brain.phase, level: brain.level, size: 64) { brain.orbTapped() } }
+    var body: some View { Orb(phase: brain.phase, level: brain.level, size: 44) { brain.orbTapped() } }
 }
 
 private struct LiveHeard: View {
     let brain: Brain
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .top, spacing: 4) {
-                Image(systemName: "ear").font(.system(size: 11)).foregroundStyle(.secondary)
+                Image(systemName: "ear").font(.system(size: 10)).foregroundStyle(.secondary)
                 Text(heardLine)
-                    .font(.system(size: 12))
+                    .font(.system(size: 11))
                     .foregroundStyle(brain.partial.isEmpty ? .secondary : .primary)
-                    .lineLimit(2)
+                    .lineLimit(1)
             }
             if brain.typingMode {
                 Label(brain.tr("Chế độ gõ: câu nói được gửi cho trợ lý · “thôi gõ” để tắt", "Typing mode: speech goes to the agent · “stop typing” to end"),
@@ -211,17 +235,29 @@ struct GlassButton: View {
     let symbol: String
     let active: Bool
     var highlight: Color? = nil     // màu nổi bật khi bật (mặc định chỉ sáng nhẹ)
+    var size: CGFloat = 32
     let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    /// Màu nền khi bật: nền sáng thì tươi và sáng hơn (đủ đậm, bão hoà cao); nền tối giữ như cũ.
+    private var tint: Color {
+        guard let h = highlight else { return .white.opacity(0.12) }
+        guard scheme == .light, let c = NSColor(h).usingColorSpace(.sRGB) else { return h.opacity(0.85) }
+        var hue: CGFloat = 0, sat: CGFloat = 0, bri: CGFloat = 0, a: CGFloat = 0
+        c.getHue(&hue, saturation: &sat, brightness: &bri, alpha: &a)
+        return Color(hue: Double(hue), saturation: min(1, Double(sat) * 1.05), brightness: 1)
+    }
+
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .medium))
-                .frame(width: 44, height: 44)
+                .font(.system(size: size * 0.4, weight: .medium))
+                .frame(width: size, height: size)
                 .foregroundStyle(active && highlight != nil ? Color.white : Color.primary)
                 .contentShape(Circle())     // bấm được cả vùng trong nút, không chỉ trên icon
         }
         .buttonStyle(.plain)
-        .glassEffect(active ? .regular.tint(highlight?.opacity(0.85) ?? .white.opacity(0.12)).interactive() : .regular.interactive(), in: .circle)
+        .glassEffect(active ? .regular.tint(tint).interactive() : .regular.interactive(), in: .circle)
     }
 }
 
@@ -229,6 +265,8 @@ struct GlassButton: View {
 struct TerminalTextView: NSViewRepresentable {
     var text: NSAttributedString
     var focusTick: Int
+    var isActive = true
+    var onFocus: () -> Void = {}
     var onKey: (NSEvent) -> Void
     var onClick: (Int) -> Void = { _ in }
     var onFiles: ([URL]) -> Void = { _ in }
@@ -241,6 +279,7 @@ struct TerminalTextView: NSViewRepresentable {
 
     final class KeyTextView: NSTextView {
         var onKey: (NSEvent) -> Void = { _ in }
+        var onFocus: () -> Void = {}
         var onClick: (Int) -> Void = { _ in }
         var onFiles: ([URL]) -> Void = { _ in }
         var onText: (String, Int) -> Void = { _, _ in }
@@ -262,11 +301,14 @@ struct TerminalTextView: NSViewRepresentable {
             return true
         }
         override var acceptsFirstResponder: Bool { true }
+        override func becomeFirstResponder() -> Bool {
+            let ok = super.becomeFirstResponder()
+            if ok { onFocus() }
+            return ok
+        }
         /// Bấm một lần (không kéo chọn chữ) = di chuyển con trỏ soạn thảo tới đó.
         private func clickDown(_ event: NSEvent) {
             let idx = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
-    var isActive = true
-    var onFocus: () -> Void = {}
             super.mouseDown(with: event)      // chạy hết vòng kéo chọn chữ, trả về khi nhả chuột
             guard event.clickCount == 1, selectedRange().length == 0,
                   event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return }
@@ -279,7 +321,6 @@ struct TerminalTextView: NSViewRepresentable {
             if ime == nil { ime = NSTextInputContext(client: self) }
             return ime
         }
-        var onFocus: () -> Void = {}
         private static let specialKeys: Set<UInt16> = [36, 76, 51, 117, 48, 53, 115, 119, 116, 121, 123, 124, 125, 126]
         override func keyDown(with event: NSEvent) {
             if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control)
@@ -300,11 +341,6 @@ struct TerminalTextView: NSViewRepresentable {
         }
         override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
             setComposing(plain(string))
-        }
-        override func becomeFirstResponder() -> Bool {
-            let ok = super.becomeFirstResponder()
-            if ok { onFocus() }
-            return ok
         }
         override func unmarkText() {
             // Bộ gõ bỏ trạng thái soạn mà không gọi insertText: gửi nốt chữ đang soạn.
@@ -354,6 +390,7 @@ struct TerminalTextView: NSViewRepresentable {
         tv.autoresizingMask = [.width]
         tv.textContainer?.widthTracksTextView = true
         tv.onKey = onKey
+        tv.onFocus = onFocus
         tv.onClick = onClick
         tv.onFiles = onFiles
         tv.onText = onText
@@ -367,6 +404,7 @@ struct TerminalTextView: NSViewRepresentable {
     func updateNSView(_ sv: NSScrollView, context: Context) {
         guard let tv = sv.documentView as? KeyTextView else { return }
         tv.onKey = onKey
+        tv.onFocus = onFocus
         tv.onClick = onClick
         tv.onFiles = onFiles
         tv.onText = onText
@@ -390,7 +428,6 @@ struct TerminalTextView: NSViewRepresentable {
 struct TerminalPanel: View {
     @Bindable var brain: Brain
     @Environment(\.colorScheme) private var scheme
-        tv.onFocus = onFocus
 
     private var bg: Color { scheme == .dark ? .black : .white }
     private var fg: Color { scheme == .dark ? Color(white: 0.92) : Color(white: 0.08) }
@@ -404,7 +441,6 @@ struct TerminalPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             TabStrip(brain: brain, fg: fg, fill: bg.opacity(brain.terminalAlpha))
-        tv.onFocus = onFocus
                 .padding(.horizontal, 6)
             panel
         }
@@ -1251,7 +1287,8 @@ struct TabStrip: View {
             .animation(.easeOut(duration: 0.15), value: hoverPlus)
             .padding(.leading, flare + 4)
             .help(brain.tr("Tab mới (⌘T)", "New tab (⌘T)"))
-            Spacer(minLength: 0)
+            // Chỗ trống bên phải các tab: kéo để di chuyển cửa sổ, bấm đúp để bật / tắt toàn màn hình.
+            WindowDragArea { (brain.mainWindow ?? NSApp.keyWindow)?.toggleFullScreen(nil); brain.focusTick += 1 }
         }
         .frame(height: height)
     }
@@ -1369,21 +1406,12 @@ struct TabStrip: View {
         .help(t.workingDir)
     }
 }
-
-/// Lấy NSWindow chứa view (để `Brain` biết đâu là cửa sổ chính).
-private struct WindowReader: NSViewRepresentable {
-    let onWindow: (NSWindow?) -> Void
-    final class V: NSView {
-        var onWindow: (NSWindow?) -> Void = { _ in }
-        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); onWindow(window) }
-    }
-    func makeNSView(context: Context) -> V { let v = V(); v.onWindow = onWindow; return v }
-    func updateNSView(_ v: V, context: Context) { v.onWindow = onWindow }
-}
                     // Không thả vào ô nào: như Chrome, tab vừa kéo thành tab đang mở.
                     let docked = brain.dockDrag.map { brain.finishDock($0) } ?? false
                     brain.dockDrag = nil
                     if !docked, let i = brain.tabs.firstIndex(where: { $0.id == t.id }) { brain.selectTab(i) }
+
+/// Lấy NSWindow chứa view (để `Brain` biết đâu là cửa sổ chính).
         .contextMenu {
             Button(brain.tr("Chia sang phải", "Split Right")) { brain.split(t.id, edge: .right) }
                 .disabled(t.id == brain.tab.id)
@@ -1394,3 +1422,26 @@ private struct WindowReader: NSViewRepresentable {
                 Button(brain.tr("Bỏ chia màn hình", "Unsplit")) { brain.unsplit() }
             }
         }
+private struct WindowReader: NSViewRepresentable {
+    let onWindow: (NSWindow?) -> Void
+    final class V: NSView {
+        var onWindow: (NSWindow?) -> Void = { _ in }
+/// Vùng trống kéo để di chuyển cửa sổ; bấm đúp thì chạy `onDoubleClick`.
+struct WindowDragArea: NSViewRepresentable {
+    var onDoubleClick: () -> Void
+    final class V: NSView {
+        var onDoubleClick: () -> Void = {}
+        override var mouseDownCanMoveWindow: Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 { onDoubleClick() } else { window?.performDrag(with: event) }
+        }
+    }
+    func makeNSView(context: Context) -> V { let v = V(); v.onDoubleClick = onDoubleClick; return v }
+    func updateNSView(_ v: V, context: Context) { v.onDoubleClick = onDoubleClick }
+}
+
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); onWindow(window) }
+    }
+    func makeNSView(context: Context) -> V { let v = V(); v.onWindow = onWindow; return v }
+    func updateNSView(_ v: V, context: Context) { v.onWindow = onWindow }
+}

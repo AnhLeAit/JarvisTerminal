@@ -249,6 +249,7 @@ final class Brain {
         let wasManual = defaults.bool(forKey: "manualMode")
         manualMode = wasManual
         autoApprove = defaults.bool(forKey: "autoApprove")
+        hideChrome = defaults.bool(forKey: "hideChrome")
         muted = wasManual          // vô lăng đang bật: mở app lên vẫn tắt mic và loa
         bargeIn = defaults.object(forKey: "bargeIn") as? Bool ?? true
         alertPrompts = defaults.object(forKey: "alertPrompts") as? Bool ?? true
@@ -882,6 +883,8 @@ final class Brain {
 
     /// Panel file bên phải và bảng phím tắt (bật từ nút hoặc từ thanh menu).
     var showFiles = false
+    /// Ẩn header (quả cầu, trạng thái) và footer (nút điều khiển) để terminal rộng tối đa.
+    var hideChrome = false { didSet { defaults.set(hideChrome, forKey: "hideChrome") } }
     var showHelp = false
 
     /// Phóng / thu chữ terminal (pinch, ⌘+ / ⌘-).

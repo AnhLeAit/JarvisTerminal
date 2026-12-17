@@ -66,6 +66,7 @@ import AppKit
         let view = menu("Xem", "View", [
             item("Panel file", "File Panel", "e", [.command, .shift], on: { b().showFiles }) { b().showFiles.toggle(); b().focusTick += 1 },
             .separator(),
+            item("Ẩn header & footer", "Hide Header & Footer", "h", [.command, .shift], on: { b().hideChrome }) { b().hideChrome.toggle(); b().focusTick += 1 },
             item("Phóng to chữ", "Bigger Text", "=") { b().zoom(by: 1.1) },
             item("Thu nhỏ chữ", "Smaller Text", "-") { b().zoom(by: 1 / 1.1) },
             item("Cỡ chữ mặc định", "Actual Size", "0") { b().terminalZoom = 1 },
