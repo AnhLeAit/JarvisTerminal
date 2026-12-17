@@ -284,9 +284,14 @@ struct TerminalTextView: NSViewRepresentable {
     /// Chưa chạy gì (đang hiện lời hướng dẫn): chuột giữ hình mũi tên, bấm vào thì gọi `onIdleClick` (về ô gõ lệnh).
     var idle = false
     var onIdleClick: () -> Void = {}
+    /// Chưa chạy gì (đang hiện lời hướng dẫn): chuột giữ hình mũi tên, bấm vào thì gọi `onIdleClick` (về ô gõ lệnh).
+    var idle = false
+    var onIdleClick: () -> Void = {}
 
     final class Coordinator { var tick = -1 }
     func makeCoordinator() -> Coordinator { Coordinator() }
+        var onIdleClick: () -> Void = {}
+        var idle = false { didSet { if idle != oldValue { window?.invalidateCursorRects(for: self) } } }
 
     final class KeyTextView: NSTextView {
         var onKey: (NSEvent) -> Void = { _ in }
@@ -312,12 +317,24 @@ struct TerminalTextView: NSViewRepresentable {
             guard window != nil else { blinkTimer = nil; return }
             blinkTimer = Timer.scheduledTimer(withTimeInterval: 0.53, repeats: true) { [weak self] _ in
                 guard let self else { return }
-                self.blinkOn.toggle()
+            // Dòng hiện ra đã bỏ dấu cách cuối (vd. "% " của prompt): cột vượt cuối dòng thì
+            // đặt ở cuối dòng rồi dời thêm bấy nhiêu ô chữ, không lấn sang dòng sau.
+            let lineEnd = ns.range(of: "\n", range: NSRange(location: idx, length: ns.length - idx)).location
+            let end = lineEnd == NSNotFound ? ns.length : lineEnd
+            let past = max(0, idx + c.col - end)
+            idx = min(end, idx + c.col)
                 self.needsDisplay = true
             }
         }
         private var isFocused: Bool { window?.isKeyWindow == true && window?.firstResponder === self }
-            // Dòng hiện ra đã bỏ dấu cách cuối (vd. "% " của prompt): cột vượt cuối dòng thì
+            var x = r.minX
+            if past > 0 {
+                let at = max(0, min(idx, ns.length) - 1)
+                let font = (ns.length > 0 ? textStorage?.attribute(.font, at: at, effectiveRange: nil) as? NSFont : nil)
+                    ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+                x += CGFloat(past) * (" " as NSString).size(withAttributes: [.font: font]).width
+            }
+            return NSRect(x: x, y: r.minY, width: 2, height: r.height)
             // đặt ở cuối dòng rồi dời thêm bấy nhiêu ô chữ, không lấn sang dòng sau.
             let lineEnd = ns.range(of: "\n", range: NSRange(location: idx, length: ns.length - idx)).location
             let end = lineEnd == NSNotFound ? ns.length : lineEnd
@@ -361,6 +378,16 @@ struct TerminalTextView: NSViewRepresentable {
             let ok = super.resignFirstResponder()
             needsDisplay = true
             return ok
+        // Lúc chờ: mũi tên thường thay cho con trỏ chữ (I).
+        override func resetCursorRects() {
+            if idle { addCursorRect(visibleRect, cursor: .arrow) } else { super.resetCursorRects() }
+        }
+        override func cursorUpdate(with event: NSEvent) {
+            if idle { NSCursor.arrow.set() } else { super.cursorUpdate(with: event) }
+        }
+        override func mouseMoved(with event: NSEvent) {
+            if idle { NSCursor.arrow.set() } else { super.mouseMoved(with: event) }
+        }
         }
         private var markedString = ""       // chữ bộ gõ đang soạn: chỉ hiển thị, chưa gửi vào terminal
         private var pendingEvent: NSEvent?
@@ -368,8 +395,14 @@ struct TerminalTextView: NSViewRepresentable {
         var forceBottomUntil: Date = .distantPast
         private func fileURLs(_ info: NSDraggingInfo) -> [URL] {
             info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        /// Gõ phím: cuộn xuống cuối ngay (đang xem đoạn cũ phía trên) và giữ ở cuối khi chữ vừa gõ hiện ra.
+        private func followTyping() {
+            forceBottomUntil = Date().addingTimeInterval(1)
+            scrollToEndOfDocument(nil)
         }
-        override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { fileURLs(sender).isEmpty ? [] : .copy }
+        }
+            // ⌘ + phím (trừ ⌘V dán) không gõ gì vào terminal: giữ nguyên chỗ đang xem.
+            if !event.modifierFlags.contains(.command) || event.charactersIgnoringModifiers == "v" { followTyping() }
         override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { fileURLs(sender).isEmpty ? [] : .copy }
         override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { !fileURLs(sender).isEmpty }
         override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -403,6 +436,7 @@ struct TerminalTextView: NSViewRepresentable {
         override func mouseMoved(with event: NSEvent) {
             if idle { NSCursor.arrow.set() } else { super.mouseMoved(with: event) }
         }
+            if idle { onIdleClick(); return }
             guard event.clickCount == 1, selectedRange().length == 0,
                   event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return }
             onClick(idx)
@@ -413,7 +447,7 @@ struct TerminalTextView: NSViewRepresentable {
             if idle { addCursorRect(visibleRect, cursor: .arrow) } else { super.resetCursorRects() }
         }
         override func cursorUpdate(with event: NSEvent) {
-            if idle { NSCursor.arrow.set() } else { super.cursorUpdate(with: event) }
+            case "v": followTyping(); onKey(event); return true
         }
         override func mouseMoved(with event: NSEvent) {
             if idle { NSCursor.arrow.set() } else { super.mouseMoved(with: event) }
@@ -443,6 +477,8 @@ struct TerminalTextView: NSViewRepresentable {
             setComposing("")
             let t = plain(string)
             if !t.isEmpty { onText(t, 0) }
+        tv.onIdleClick = onIdleClick
+        tv.idle = idle
         }
         override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
             setComposing(plain(string))
@@ -486,6 +522,8 @@ struct TerminalTextView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let sv = NSScrollView()
         sv.drawsBackground = false
+        tv.onIdleClick = onIdleClick
+        tv.idle = idle
         sv.hasVerticalScroller = true
         sv.autohidesScrollers = true
         let tv = KeyTextView()
@@ -549,6 +587,7 @@ struct TerminalTextView: NSViewRepresentable {
 
     func updateNSView(_ sv: NSScrollView, context: Context) {
         guard let tv = sv.documentView as? KeyTextView else { return }
+                        .onChange(of: brain.manualFocusTick) { manualFocused = true }
         tv.onKey = onKey
         tv.onFocus = onFocus
         tv.onClick = onClick
@@ -1507,10 +1546,11 @@ struct TabStrip: View {
             // Gợi ý phím chọn nhanh ⌘1…⌘9; rê chuột hoặc tab đang mở thì thay bằng nút đóng.
             ZStack {
                 if i < 9, !(active || hovered) {
+            let selfSplit = t.id == brain.tab.id
                     Text("⌘\(i + 1)")
-                        .font(.system(size: 10, weight: .medium))
+                .disabled(selfSplit && (brain.paneRoot != nil || brain.tabs.count < 2))
                         .foregroundStyle(fg.opacity(0.55))
-                        .shadow(color: halo, radius: 2)
+                .disabled(selfSplit && (brain.paneRoot != nil || brain.tabs.count < 2))
                 }
                 // Nút đóng: tab đang mở màu đỏ, tab không mở màu xanh (kính trong vì nằm trên nền aurora);
                 // rê chuột vào nút thì nền đậm, chữ trắng.

@@ -79,7 +79,7 @@ extension Brain {
     /// Ô và cạnh dưới con trỏ khi kéo tab; nil nếu con trỏ ngoài mọi ô hoặc ô đó chính là tab đang kéo.
     /// Chưa chia mà kéo chính tab đang mở: thả vào một cạnh thì nó sang cạnh đó, tab bên cạnh nó lấp phần còn lại.
     /// Chưa chia mà kéo chính tab đang mở: thả vào một cạnh thì nó sang cạnh đó, tab bên cạnh nó lấp phần còn lại.
-    func dockHit(_ d: DockDrag) -> DockHit? {
+    /// Chưa chia mà kéo chính tab đang mở: thả vào một cạnh thì nó sang cạnh đó, tab bên cạnh nó lấp phần còn lại.
         guard let shown = visible.first(where: { paneFrames[$0]?.contains(d.point) == true }),
               let r = paneFrames[shown], r.width > 0, r.height > 0 else { return nil }
         var id = shown
@@ -89,6 +89,13 @@ extension Brain {
         }
               let r = paneFrames[shown], r.width > 0, r.height > 0 else { return nil }
         var id = shown
+        if id == d.tab {
+            guard paneRoot == nil, let partner = splitPartner(of: d.tab) else { return nil }
+            id = partner
+        }
+              let r = paneFrames[shown], r.width > 0, r.height > 0 else { return nil }
+        var id = shown
+        if shown == d.tab, edge == .center { return nil }   // thả giữa: vẫn như cũ
         if id == d.tab {
             guard paneRoot == nil, let partner = splitPartner(of: d.tab) else { return nil }
             id = partner
@@ -228,7 +235,9 @@ struct TerminalPane: View {
                             string: tab.screenText.isEmpty
                                 ? brain.tr("Nói “Jarvis, mở Claude” hoặc “Jarvis, mở Kiro”.\n⌘ (nhấn riêng): nghe lệnh, ⌘ ×2: đọc vài dòng cuối. Gõ phím như terminal bình thường.",
                                            "Say “Jarvis, open Claude” or “Jarvis, open Kiro”.\n⌘ (on its own): listen for a command, ⌘ ×2: read the last lines. Type as in a normal terminal.")
-                                : tab.screenText,
+                    cursor: tab.termCursor,
+                    idle: !tab.sessionRunning && tab.screenText.isEmpty,
+                    onIdleClick: { brain.focusPane(tab.id); brain.manualFocusTick += 1 })
                             attributes: [.font: NSFont.monospacedSystemFont(ofSize: tab.screenText.isEmpty ? max(fs, 14) : fs,
                                                                          weight: tab.screenText.isEmpty ? .medium : .regular),
                                          .foregroundColor: NSColor(tab.screenText.isEmpty ? fg.opacity(0.9) : fg)])
