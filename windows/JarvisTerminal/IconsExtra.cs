@@ -18,5 +18,9 @@ public static partial class Icons
         Paths["refresh"] = "F1 M20.37,13.48 A8.5,8.5 0 1 1 18.51,6.53 L17.13,7.69 A6.7,6.7 0 1 0 18.6,13.16 Z M20.12,5.18 L20.07,9.79 L15.52,9.04 Z";
         // Trang giấy có góc gập và hai dòng chữ.
         Paths["doc"] = "F1 M6,3 L13.5,3 L19,8.5 L19,21 L6,21 Z M8.5,12 L8.5,13.5 L16.5,13.5 L16.5,12 Z M8.5,16 L8.5,17.5 L16.5,17.5 L16.5,16 Z";
+        // Ẩn header + footer: hai mũi tên chụm vào một vạch ngang (như rectangle.compress.vertical).
+        Paths["chrome-hide"] = "F1 M5,3.5 L19,3.5 L12,10.5 Z M5,20.5 L19,20.5 L12,13.5 Z M3,11.2 L21,11.2 L21,12.8 L3,12.8 Z";
+        // Hiện lại header + footer: hai mũi tên tách ra khỏi vạch ngang (như rectangle.expand.vertical).
+        Paths["chrome-show"] = "F1 M5,10.5 L19,10.5 L12,3.5 Z M5,13.5 L19,13.5 L12,20.5 Z M3,11.2 L21,11.2 L21,12.8 L3,12.8 Z";
     }
 }

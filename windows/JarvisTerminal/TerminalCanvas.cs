@@ -28,9 +28,12 @@ public sealed class TerminalCanvas : Grid
     public Action<int, int>? OnClick;                   // dòng, cột ô
     public Action<float>? OnZoomBy;                     // hệ số phóng / thu chữ (Ctrl +/-, Ctrl+cuộn, chụm touchpad)
     public Action? OnZoomReset;                         // Ctrl+0
+    public Action? OnFocused;                           // ô nhận focus (bấm hoặc gõ vào ô): chia màn hình thì chọn tab của ô
     public Color Accent = Visuals.Hex(0x64d2ff);
 
     Snapshot? _s;
+    List<List<RunView>> _rows = new();   // màn hình của ô này (tab đang chọn: Snapshot.Rows, tab khác: PaneView.Rows)
+    CursorView? _cursor;
     float _font = 13, _cellW = 8, _cellH = 17;
     float _zoom = 1;             // hệ số phóng chữ từ cài đặt, nhân với cỡ chữ tự co theo bề ngang
     int _scroll;                 // số dòng đã cuộn lên khỏi đáy
@@ -53,6 +56,13 @@ public sealed class TerminalCanvas : Grid
         foreach (var f in new[] { "Cascadia Mono", "Cascadia Code", "Consolas" })
             if (CanvasTextFormat.GetSystemFontFamilies().Contains(f)) { _fontFamily = f; break; }
 
+        GotFocus += (_, _) =>
+        {
+            Canvas.Invalidate();
+            // Chỉ khi người dùng bấm / Tab vào ô; focus do code đặt (Programmatic) không được chọn lại tab.
+            if (FocusState is FocusState.Pointer or FocusState.Keyboard) OnFocused?.Invoke();
+        };
+        LostFocus += (_, _) => Canvas.Invalidate();
         PreviewKeyDown += OnKeyDown;
         CharacterReceived += OnCharacter;
         PointerPressed += (_, e) =>
@@ -97,7 +107,7 @@ public sealed class TerminalCanvas : Grid
                 e.Handled = true;
                 return;
             }
-            int rows = _s?.Rows.Count ?? 0;
+            int rows = _rows.Count;
             _scroll = Math.Clamp(_scroll + (d > 0 ? 3 : -3), 0, Math.Max(0, rows - VisibleRows));
             Canvas.Invalidate();
             e.Handled = true;
@@ -120,7 +130,7 @@ public sealed class TerminalCanvas : Grid
 
     int VisibleRows => Math.Max(1, (int)((ActualHeight - Pad * 2) / _cellH));
 
-    int FirstRow => Math.Max(0, (_s?.Rows.Count ?? 0) - VisibleRows - _scroll);
+    int FirstRow => Math.Max(0, _rows.Count - VisibleRows - _scroll);
 
     /// <summary>Co chữ để vừa 110 cột, trong khoảng 8–15 px (như bản macOS).</summary>
     void Fit()
@@ -146,18 +156,24 @@ public sealed class TerminalCanvas : Grid
 
     (int row, int col)? CellAt(Vector2 p)
     {
-        if (_s == null || _s.Rows.Count == 0) return null;
+        if (_s == null || _rows.Count == 0) return null;
         int row = FirstRow + (int)((p.Y - Pad) / _cellH);
-        if (row < 0 || row >= _s.Rows.Count) return null;
+        if (row < 0 || row >= _rows.Count) return null;
         int col = Math.Max(0, (int)Math.Round((p.X - Pad) / _cellW - 0.3));
         return (row, col);
     }
 
-    public void Update(Snapshot s)
+    /// <summary>Tab đang chọn: màn hình lấy từ chính snapshot.</summary>
+    public void Update(Snapshot s) => Update(s, s.Rows, s.Cursor);
+
+    /// <summary>Một ô (có thể là tab không được chọn): `rows` / `cursor` là màn hình của tab của ô, phần còn lại lấy từ snapshot.</summary>
+    public void Update(Snapshot s, List<List<RunView>> rows, CursorView? cursor)
     {
-        bool grew = _s != null && s.Rows.Count != _s.Rows.Count;
+        bool grew = _s != null && rows.Count != _rows.Count;
         _s = s;
-        if (grew && _scroll > 0) _scroll = Math.Min(_scroll, Math.Max(0, s.Rows.Count - VisibleRows));
+        _rows = rows;
+        _cursor = cursor;
+        if (grew && _scroll > 0) _scroll = Math.Min(_scroll, Math.Max(0, rows.Count - VisibleRows));
         float zoom = Math.Clamp(s.Settings.TermZoom, 0.5f, 4f);
         if (Math.Abs(zoom - _zoom) > 0.001f) { _zoom = zoom; Fit(); }
         if (_font <= 0 || _cellW <= 0) Fit();
@@ -187,14 +203,14 @@ public sealed class TerminalCanvas : Grid
         var s = _s;
         if (s == null) return;
         var defFg = s.Dark ? Color.FromArgb(255, 235, 235, 235) : Color.FromArgb(255, 20, 20, 20);
-        if (s.Rows.Count == 0)
+        if (_rows.Count == 0)
         {
             using var hint = Format(false, false);
             hint.WordWrapping = CanvasWordWrapping.Wrap;
             ds.DrawText(s.Hint, new Windows.Foundation.Rect(Pad, Pad, Math.Max(10, ActualWidth - Pad * 2), Math.Max(10, ActualHeight - Pad * 2)), Color.FromArgb(115, defFg.R, defFg.G, defFg.B), hint);
             return;
         }
-        int first = FirstRow, last = Math.Min(s.Rows.Count, first + VisibleRows + 1);
+        int first = FirstRow, last = Math.Min(_rows.Count, first + VisibleRows + 1);
         using var regular = Format(false, false);
         using var bold = Format(true, false);
         using var italic = Format(false, true);
@@ -204,7 +220,7 @@ public sealed class TerminalCanvas : Grid
         for (int ri = first; ri < last; ri++)
         {
             float y = Pad + (ri - first) * _cellH;
-            var row = s.Rows[ri];
+            var row = _rows[ri];
             // Nền
             foreach (var r in row)
                 if (r.Bg is uint bg)
@@ -217,7 +233,7 @@ public sealed class TerminalCanvas : Grid
                 ds.FillRectangle(Pad + from * _cellW, y, Math.Max(1, to - from + 1) * _cellW, _cellH, Color.FromArgb(90, Accent.R, Accent.G, Accent.B));
             }
             // Con trỏ
-            if (s.Cursor is { } cur && cur.Row == ri && FocusState != FocusState.Unfocused)
+            if (_cursor is { } cur && cur.Row == ri && FocusState != FocusState.Unfocused)
                 ds.FillRectangle(Pad + cur.Col * _cellW, y, _cellW, _cellH, Color.FromArgb(220, Accent.R, Accent.G, Accent.B));
             // Chữ
             foreach (var r in row)
@@ -249,10 +265,10 @@ public sealed class TerminalCanvas : Grid
         if (_s == null || SelectionRange() is not { } range) return "";
         var ((ar, ac), (br, bc)) = range;
         var sb = new StringBuilder();
-        for (int ri = ar; ri <= br && ri < _s.Rows.Count; ri++)
+        for (int ri = ar; ri <= br && ri < _rows.Count; ri++)
         {
             var line = new SortedDictionary<int, string>();
-            foreach (var r in _s.Rows[ri])
+            foreach (var r in _rows[ri])
                 foreach (var (ch, col) in Cells(r)) line[col] = ch;
             int from = ri == ar ? ac : 0, to = ri == br ? bc : int.MaxValue;
             var text = new StringBuilder();

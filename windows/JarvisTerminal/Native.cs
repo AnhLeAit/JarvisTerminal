@@ -34,6 +34,8 @@ internal static class Native
     [DllImport(Dll)] public static extern void jb_select_tab(IntPtr e, int index);
     /// <summary>Chuyển tab `from` sang vị trí `to` (từ 0); tab đang chọn vẫn là tab đó. Chỉ số sai thì bỏ qua.</summary>
     [DllImport(Dll)] public static extern void jb_move_tab(IntPtr e, int from, int to);
+    /// <summary>Báo cho engine những tab đang hiện ở các ô (chia màn hình): snapshot kèm `panes` cho các tab đó, trừ tab đang chọn. Danh sách rỗng = không chia.</summary>
+    [DllImport(Dll)] public static extern void jb_set_visible_tabs(IntPtr e, int[]? tabs, int len);
     [DllImport(Dll)] public static extern void jb_orb_tapped(IntPtr e);
     [DllImport(Dll)] public static extern void jb_request_pick_folder(IntPtr e);
     [DllImport(Dll)] public static extern void jb_speech_ended(IntPtr e);
@@ -64,6 +66,11 @@ internal static class Native
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    /// <summary>Hàm xử lý thông điệp gắn thêm vào cửa sổ (comctl32 SetWindowSubclass).</summary>
+    public delegate IntPtr SubclassProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr data);
+    [DllImport("comctl32.dll")] public static extern bool SetWindowSubclass(IntPtr hwnd, SubclassProc proc, UIntPtr id, UIntPtr data);
+    [DllImport("comctl32.dll")] public static extern IntPtr DefSubclassProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     /// <summary>
     /// "Jarvis, lại đây / on top": đưa cửa sổ sang virtual desktop người dùng đang đứng (không nhảy sang desktop cũ

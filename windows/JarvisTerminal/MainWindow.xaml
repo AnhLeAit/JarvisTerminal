@@ -16,7 +16,7 @@
     <Grid x:Name="Root">
         <canvas:CanvasControl x:Name="Aurora" ClearColor="Transparent" IsHitTestVisible="False" />
 
-        <Grid Padding="16,0,16,14" RowSpacing="12">
+        <Grid x:Name="MainGrid" Padding="16,0,16,10" RowSpacing="8">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -25,29 +25,34 @@
             </Grid.RowDefinitions>
 
             <!-- Hàng trên, cũng là thanh tiêu đề (kéo cửa sổ ở vùng giữa). -->
-            <Grid x:Name="TopBar" Height="96" ColumnSpacing="6">
+            <Grid x:Name="TopBar" Height="66" ColumnSpacing="6">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition x:Name="CaptionSpace" Width="140" />
                 </Grid.ColumnDefinitions>
-                <canvas:CanvasControl x:Name="Orb" Width="96" Height="96" ClearColor="Transparent" Tapped="Orb_Tapped" />
-                <Grid x:Name="DragArea" Grid.Column="1" Background="Transparent">
-                    <StackPanel VerticalAlignment="Center" Spacing="3">
-                        <TextBlock x:Name="StatusText" FontSize="15" FontWeight="SemiBold" />
+                <canvas:CanvasControl x:Name="Orb" Width="66" Height="66" ClearColor="Transparent" Tapped="Orb_Tapped" />
+                <Grid x:Name="DragArea" Grid.Column="1" Background="Transparent" DoubleTapped="DragArea_DoubleTapped">
+                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                        <TextBlock x:Name="StatusText" FontSize="13" FontWeight="SemiBold" />
                         <StackPanel Orientation="Horizontal" Spacing="4">
-                            <local:IconView Icon="ear" Size="11" Opacity="0.6" />
-                            <TextBlock x:Name="HeardText" FontSize="12" Opacity="0.75" TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap" />
+                            <local:IconView Icon="ear" Size="10" Opacity="0.6" />
+                            <TextBlock x:Name="HeardText" FontSize="11" Opacity="0.75" TextTrimming="CharacterEllipsis" MaxLines="1" TextWrapping="NoWrap" />
                         </StackPanel>
-                        <canvas:CanvasControl x:Name="Bars" Width="166" Height="14" HorizontalAlignment="Left" ClearColor="Transparent" />
+                        <canvas:CanvasControl x:Name="Bars" Width="120" Height="8" HorizontalAlignment="Left" ClearColor="Transparent" />
                     </StackPanel>
                 </Grid>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <!-- Ẩn header và footer cho terminal rộng tối đa (Ctrl+Shift+H). -->
+                <Button x:Name="HideChromeButton" Width="32" Height="32" Padding="0" CornerRadius="8" VerticalAlignment="Center"
+                        Click="HideChromeButton_Click">
+                    <local:IconView Icon="chrome-hide" Size="13" />
+                </Button>
                 <!-- Bật / tắt panel duyệt file bên phải terminal. -->
-                <ToggleButton x:Name="FilesButton" Width="36" Height="32" Padding="0" CornerRadius="8" VerticalAlignment="Center"
+                <ToggleButton x:Name="FilesButton" Width="32" Height="32" Padding="0" CornerRadius="8" VerticalAlignment="Center"
                               Click="FilesButton_Click">
-                    <local:IconView Icon="sidebar-right" Size="17" />
+                    <local:IconView Icon="sidebar-right" Size="14" />
                 </ToggleButton>
                 </StackPanel>
             </Grid>
@@ -56,7 +61,7 @@
             <Canvas x:Name="TabBar" Grid.Row="1" Height="36" Margin="6,0" />
 
             <!-- Terminal. Margin trên -12 triệt khoảng cách giữa các hàng (RowSpacing) để tab nằm sát khung. -->
-            <Grid Grid.Row="2" Margin="0,-12,0,0">
+            <Grid x:Name="TermArea" Grid.Row="2" Margin="0,-8,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -69,9 +74,10 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <local:TerminalCanvas x:Name="Term" />
+                    <!-- Vùng các ô terminal (một ô, hoặc cây ô khi chia màn hình): dựng trong MainWindow.Split.cs. -->
+                    <Grid x:Name="SplitHost" />
                     <Rectangle Grid.Row="1" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Opacity="0.6" />
-                    <Grid Grid.Row="2" Padding="14,8" ColumnSpacing="8">
+                    <Grid Grid.Row="2" Padding="14,6" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
@@ -132,7 +138,7 @@
             </Grid>
 
             <!-- Hàng nút dưới -->
-            <Grid x:Name="BottomRow" Grid.Row="3" ColumnSpacing="12" SizeChanged="BottomRow_SizeChanged">
+            <Grid x:Name="BottomRow" Grid.Row="3" ColumnSpacing="8" SizeChanged="BottomRow_SizeChanged">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
@@ -146,16 +152,16 @@
                 </Grid.ColumnDefinitions>
                 <!-- Vô lăng: tự điều khiển. Bật thì nền cam, ẩn âm lượng. -->
                 <Button x:Name="SteeringButton" Style="{StaticResource GlassButton}" Click="SteeringButton_Click">
-                    <local:IconView Icon="steering-wheel" Size="18" />
+                    <local:IconView Icon="steering-wheel" Size="14" />
                 </Button>
-                <Button x:Name="FolderButton" Grid.Column="1" Style="{StaticResource GlassButton}" Padding="14,0" Click="FolderButton_Click">
+                <Button x:Name="FolderButton" Grid.Column="1" Style="{StaticResource GlassButton}" Padding="12,0" Click="FolderButton_Click">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <local:IconView Icon="folder" Size="19" />
-                        <TextBlock x:Name="FolderText" MaxWidth="170" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        <local:IconView Icon="folder" Size="14" />
+                        <TextBlock x:Name="FolderText" FontSize="12" MaxWidth="170" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
                 <Button x:Name="VolumeButton" Grid.Column="2" Style="{StaticResource GlassButton}">
-                    <local:IconView x:Name="VolumeIcon" Icon="speaker-3" Size="17" />
+                    <local:IconView x:Name="VolumeIcon" Icon="speaker-3" Size="13" />
                     <Button.Flyout>
                         <Flyout Placement="Top">
                             <StackPanel Spacing="10" HorizontalAlignment="Center">
@@ -171,7 +177,7 @@
                     </Button.Flyout>
                 </Button>
                 <Button x:Name="HelpButton" Grid.Column="3" Style="{StaticResource GlassButton}">
-                    <local:IconView Icon="commands" Size="17" />
+                    <local:IconView Icon="commands" Size="13" />
                     <Button.Flyout>
                         <Flyout x:Name="HelpFlyout" Placement="Top">
                             <StackPanel Width="380" Spacing="10">
@@ -185,30 +191,53 @@
                     </Button.Flyout>
                 </Button>
                 <Button x:Name="AgentsButton" Grid.Column="4" Style="{StaticResource GlassButton}">
-                    <local:IconView Icon="wand" Size="17" />
+                    <local:IconView Icon="wand" Size="13" />
                     <Button.Flyout>
                         <MenuFlyout x:Name="AgentsMenu" Placement="Top" Opening="AgentsMenu_Opening" />
                     </Button.Flyout>
                 </Button>
 
-                <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center" Height="44" CornerRadius="22"
+                <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center" Height="32" CornerRadius="16"
                             Background="{ThemeResource SubtleFillColorSecondaryBrush}">
-                    <ToggleButton x:Name="ViButton" Content="VI" Width="46" Height="44" CornerRadius="22" Click="Lang_Click" Tag="vi" BorderThickness="0" />
-                    <ToggleButton x:Name="EnButton" Content="EN" Width="46" Height="44" CornerRadius="22" Click="Lang_Click" Tag="en" BorderThickness="0" />
+                    <ToggleButton x:Name="ViButton" Content="VI" Width="36" Height="26" Padding="0" FontSize="12" CornerRadius="13" Margin="3,0,0,0" VerticalAlignment="Center" Click="Lang_Click" Tag="vi" BorderThickness="0" />
+                    <ToggleButton x:Name="EnButton" Content="EN" Width="36" Height="26" Padding="0" FontSize="12" CornerRadius="13" Margin="0,0,3,0" VerticalAlignment="Center" Click="Lang_Click" Tag="en" BorderThickness="0" />
                 </StackPanel>
                 <!-- Bấm: thẻ mời cà phê dạng TeachingTip có mũi tên chỉ vào nút (như popover của bản macOS). -->
-                <Button x:Name="CoffeeButton" Grid.Column="7" Style="{StaticResource GlassButton}" Padding="14,0" Click="CoffeeButton_Click">
+                <Button x:Name="CoffeeButton" Grid.Column="7" Style="{StaticResource GlassButton}" Padding="12,0" Click="CoffeeButton_Click">
                     <StackPanel x:Name="CoffeeContent" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                        <local:IconView Icon="coffee" Size="16" />
-                        <TextBlock x:Name="CoffeeLabel" Text="Coffee" VerticalAlignment="Center" FontWeight="Medium" />
+                        <local:IconView Icon="coffee" Size="13" />
+                        <TextBlock x:Name="CoffeeLabel" Text="Coffee" FontSize="12" VerticalAlignment="Center" FontWeight="Medium" />
                     </StackPanel>
                 </Button>
                 <!-- Bấm: bảng cài đặt nhanh. Ctrl+, (như ⌘, trên bản macOS) mở cửa sổ Cài đặt đầy đủ, gắn trong MainWindow.xaml.cs. -->
                 <Button x:Name="SettingsButton" Grid.Column="8" Style="{StaticResource GlassButton}" Click="SettingsButton_Click">
-                    <local:IconView Icon="gear" Size="17" />
+                    <local:IconView Icon="gear" Size="13" />
                 </Button>
             </Grid>
         </Grid>
+
+        <!-- Header và footer đang ẩn: hai nút nhỏ 28 px ở góc trên phải (trái: hiện lại header + footer, phải: panel file),
+             nằm ngay bên trái nút hệ thống (thu nhỏ / phóng to / đóng). Vị trí do MainWindow.Chrome.cs đặt. -->
+        <StackPanel x:Name="FloatBar" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Top"
+                    Margin="0,10,148,0" Visibility="Collapsed">
+            <Button x:Name="ShowChromeButton" Width="28" Height="28" Padding="0" CornerRadius="14" Click="ShowChromeButton_Click"
+                    Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}">
+                <local:IconView Icon="chrome-show" Size="12" />
+            </Button>
+            <ToggleButton x:Name="FloatFilesButton" Width="28" Height="28" Padding="0" CornerRadius="14" Click="FloatFilesButton_Click"
+                          Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}">
+                <local:IconView Icon="sidebar-right" Size="12" />
+            </ToggleButton>
+        </StackPanel>
+
+        <!-- Gợi ý vùng thả (khi kéo tab xuống terminal để chia màn hình) và nhãn tab đi theo con trỏ. Không nhận chuột. -->
+        <Canvas x:Name="DockLayer" IsHitTestVisible="False" Visibility="Collapsed">
+            <Rectangle x:Name="DockRect" RadiusX="6" RadiusY="6" StrokeThickness="2" />
+            <Border x:Name="DockLabel" CornerRadius="12" Padding="10,4"
+                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                <TextBlock x:Name="DockLabelText" FontSize="12" FontWeight="Medium" />
+            </Border>
+        </Canvas>
 
         <!-- Huy hiệu phím: lớp vẽ trên cùng, không nhận chuột. -->
         <canvas:CanvasControl x:Name="Badges" ClearColor="Transparent" IsHitTestVisible="False" />

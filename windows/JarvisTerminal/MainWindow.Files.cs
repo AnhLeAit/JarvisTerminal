@@ -33,11 +33,7 @@ public sealed partial class MainWindow
         };
         KeysPanel.Children.Add(_autoBtn);
 
-        // Kéo thả file vào terminal: chèn đường dẫn.
-        Term.AllowDrop = true;
-        Term.DragOver += Term_DragOver;
-        Term.Drop += Term_Drop;
-        Term.OnPasteFiles = paths => PasteFiles(paths);
+        // Kéo thả file vào terminal (chèn đường dẫn): gắn cho từng ô terminal ở MakeTerm() (MainWindow.Split.cs).
     }
 
     /// <summary>Gọi cuối mỗi lần Update(): đồng bộ nút Tự duyệt, vô lăng và thư mục gốc của panel file.</summary>
@@ -60,13 +56,13 @@ public sealed partial class MainWindow
             }
         }
 
-        // Vô lăng: bật thì nền cam, icon trắng, ẩn âm lượng.
+        // Vô lăng: bật thì nền cam, icon trắng, ẩn âm lượng. Theme sáng dùng cam đậm, rực hơn để nổi trên nền sáng.
         bool manual = s.Settings.ManualMode;
         VolumeButton.Visibility = manual ? Visibility.Collapsed : Visibility.Visible;
         if (manual != _lastManual) { _lastManual = manual; UpdateCoffeeLayout(); } // nút âm lượng ẩn / hiện đổi chỗ trống của hàng
         if (manual)
         {
-            SteeringButton.Background = new SolidColorBrush(Visuals.Hex(0xff9f0a));
+            SteeringButton.Background = new SolidColorBrush(Visuals.Hex(s.Dark ? 0xff9f0au : 0xff7800u));
             SteeringButton.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
         }
         else
@@ -140,13 +136,14 @@ public sealed partial class MainWindow
         if (list.Count == 0) return;
         Native.jb_paste_files(E, string.Join("\n", list));
         Refresh();
-        Term.Focus(FocusState.Programmatic);
+        _needFocus = true;
     }
 
     // ---------- Panel file ----------
     void FilesButton_Click(object sender, RoutedEventArgs e)
     {
         _fpOpen = FilesButton.IsChecked == true;
+        FloatFilesButton.IsChecked = _fpOpen;
         FilesPanel.Visibility = _fpOpen ? Visibility.Visible : Visibility.Collapsed;
         if (!_fpOpen) return;
         if (string.IsNullOrEmpty(_fpDir)) _fpDir = _fpRoot;

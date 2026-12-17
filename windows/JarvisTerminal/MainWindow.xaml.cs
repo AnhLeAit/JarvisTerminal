@@ -39,18 +39,22 @@ public sealed partial class MainWindow : Window
         SetTitleBar(DragArea);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
         // Bề rộng tối thiểu (DIP) để hàng nút dưới, Coffee đã co về icon, không bị cắt:
-        // 5 nút tròn 44 (vô lăng, âm lượng, lệnh, trợ lý, Coffee) + cài đặt 44 = 6×44 = 264
-        // + thư mục (đệm 14+14, icon 19, cách 8, nhãn tối đa 170) = 225
-        // + VI/EN 2×46 = 92 + 8 khoảng cách × 12 = 96 + lề Root 2×16 = 32  → 709;
-        // cộng ~16 viền cửa sổ, làm tròn 740.
-        const int MinWidthDip = 740;
+        // 5 nút tròn 32 (vô lăng, âm lượng, lệnh, trợ lý, Coffee) + cài đặt 32 = 6×32 = 192
+        // + thư mục (đệm 12+12, icon 14, cách 8, nhãn tối đa 170) = 216
+        // + VI/EN 2×36 + đệm 6 = 78 + 8 khoảng cách × 8 = 64 + lề Root 2×16 = 32  → 582;
+        // cộng ~16 viền cửa sổ, làm tròn 620.
+        const int MinWidthDip = 620, MinHeightDip = 480;
         double scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
-        if (AppWindow.Presenter is OverlappedPresenter op) op.PreferredMinimumWidth = (int)Math.Ceiling(MinWidthDip * scale);
+        if (AppWindow.Presenter is OverlappedPresenter op)
+        {
+            op.PreferredMinimumWidth = (int)Math.Ceiling(MinWidthDip * scale);
+            op.PreferredMinimumHeight = (int)Math.Ceiling(MinHeightDip * scale);
+        }
         AppWindow.Resize(new SizeInt32((int)Math.Ceiling(Math.Max(1000, MinWidthDip) * scale), (int)(800 * scale)));
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
 
         Aurora.Draw += (s, e) => { _tint.Step(); Visuals.DrawAurora(e.DrawingSession, (float)s.ActualWidth, (float)s.ActualHeight, Snap.Dark, _tint); };
-        Orb.Draw += (s, e) => Visuals.DrawOrb(e.DrawingSession, (float)s.ActualWidth, (float)s.ActualHeight, 64, _tint);
+        Orb.Draw += (s, e) => Visuals.DrawOrb(e.DrawingSession, (float)s.ActualWidth, (float)s.ActualHeight, 44, _tint);
         Bars.Draw += (s, e) => Visuals.DrawBars(e.DrawingSession, (float)s.ActualWidth, (float)s.ActualHeight, _tint);
         Badges.Draw += (s, e) =>
         {
@@ -66,27 +70,8 @@ public sealed partial class MainWindow : Window
             if (_flashes.Count > 0) Badges.Invalidate();
         };
 
-        // Không Refresh ngay: vòng lặp 33 ms sẽ vẽ lại. Refresh đồng bộ mỗi lần lặp phím làm giữ mũi tên bị dựt.
-        Term.OnNamedKey = (code, shift) => Native.jb_key_named(E, code, shift ? 1 : 0) != 0;
-        Term.OnText = (text, ctrl, alt) =>
-        {
-            bool handled = Native.jb_key_text(E, text, ctrl ? 1 : 0, alt ? 1 : 0) != 0;
-            // Chưa có phiên: chữ gõ trong khung terminal chuyển sang ô lệnh.
-            if (!handled && !ctrl && !alt)
-            {
-                CmdBox.Focus(FocusState.Keyboard);
-                CmdBox.Text += text;
-                CmdBox.SelectionStart = CmdBox.Text.Length;
-                handled = true;
-            }
-            return After(handled);
-        };
-        Term.OnPaste = t => { Native.jb_paste(E, t); Refresh(); };
-        Term.OnClick = (r, c) => { Native.jb_terminal_click(E, r, c); Refresh(); };
-        Term.OnZoomBy = k => { Native.jb_zoom_by(E, k); Refresh(); };
-        Term.OnZoomReset = () => { Native.jb_set_term_zoom(E, 1f); Refresh(); };
-
         InitExtras();
+        InitChrome();
         // Phím tắt tab bắt ở gốc (pha tunneling) để chạy trước terminal: Ctrl+T / Ctrl+W nếu không sẽ thành mã điều khiển gửi vào CLI.
         Root.PreviewKeyDown += Root_PreviewKeyDown;
 
@@ -105,6 +90,7 @@ public sealed partial class MainWindow : Window
         {
             SettingsWindow.CloseIfOpen();
             AboutWindow.CloseIfOpen();
+            HelpWindow.CloseIfOpen();
             _timer?.Stop();
             Speech.Stop();
             Native.jb_close_session(E);
@@ -119,7 +105,6 @@ public sealed partial class MainWindow : Window
 
         Engine.Tick();
         Update();
-        Term.Focus(FocusState.Programmatic);
     }
 
     static bool SystemDark()
@@ -193,11 +178,9 @@ public sealed partial class MainWindow : Window
         StatusText.Text = s.Status;
         HeardText.Text = s.Heard;
 
-        Term.Accent = Visuals.PhaseColors(s.Phase == "off" ? "ready" : s.Phase)[0];
-        Term.Update(s);
         CmdBox.PlaceholderText = s.SessionRunning
             ? Tr("Lệnh cho Jarvis: dừng, làm đi, trạng thái, gõ …, xuống 2 lần…", "Jarvis command: stop, do it, status, type …, down 2 times…")
-            : Tr("Gõ “open claude” hoặc “open kiro” rồi Enter…", "Type “open claude” or “open kiro”, then Enter…");
+            : Tr("Gõ lệnh bất kỳ rồi Enter để mở terminal và chạy, hoặc “open claude” / “open kiro”…", "Type any command and press Enter to open a terminal and run it, or “open claude” / “open kiro”…");
         QuitButton.Visibility = KeysPanel.Visibility = s.SessionRunning ? Visibility.Visible : Visibility.Collapsed;
         QuitButton.Content = Tr("✕ Thoát", "✕ Quit");
         ToolTipService.SetToolTip(QuitButton, Tr($"Đóng phiên {s.AgentTitle} và xoá terminal", $"Close the {s.AgentTitle} session and clear the terminal"));
@@ -252,14 +235,13 @@ public sealed partial class MainWindow : Window
 
         RebuildHelp(s);
         UpdateTabs(s);
+        SyncLayout();
         UpdateExtras(s);
+        UpdateChrome(s);
         SettingsWindow.RefreshIfOpen();
+        HelpWindow.RefreshIfOpen();
         _updating = false;
-        if (s.FocusTick != _lastFocusTick)
-        {
-            _lastFocusTick = s.FocusTick;
-            Term.Focus(FocusState.Programmatic);
-        }
+        FocusActiveTerm(s.FocusTick);
     }
 
     void RebuildHelp(Snapshot s)
@@ -286,6 +268,9 @@ public sealed partial class MainWindow : Window
             };
             HelpList.Children.Add(b);
         }
+        var more = new HyperlinkButton { Content = Tr("Mở Trợ giúp JarvisTerminal (F1)…", "Open JarvisTerminal Help (F1)…"), Padding = new Thickness(8, 5, 8, 5) };
+        more.Click += (_, _) => { HelpFlyout.Hide(); HelpWindow.Show(this); };
+        HelpList.Children.Add(more);
     }
 
     // ---------- Sự kiện ----------
@@ -335,7 +320,7 @@ public sealed partial class MainWindow : Window
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern uint GetDpiForWindow(IntPtr hwnd);
 
-    // Coffee tự co: đủ chỗ thì “icon + Coffee”, thiếu thì chỉ icon tròn 44×44 (bỏ nhãn khỏi layout, không đệm, không cách).
+    // Coffee tự co: đủ chỗ thì “icon + Coffee”, thiếu thì chỉ icon tròn 32×32 (bỏ nhãn khỏi layout, không đệm, không cách).
     void BottomRow_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateCoffeeLayout();
 
     void UpdateCoffeeLayout()
@@ -350,8 +335,8 @@ public sealed partial class MainWindow : Window
     {
         CoffeeLabel.Visibility = full ? Visibility.Visible : Visibility.Collapsed;
         CoffeeContent.Spacing = full ? 6 : 0;
-        if (full) { CoffeeButton.ClearValue(FrameworkElement.WidthProperty); CoffeeButton.Padding = new Thickness(14, 0, 14, 0); }
-        else { CoffeeButton.Width = 44; CoffeeButton.Padding = new Thickness(0); }
+        if (full) { CoffeeButton.ClearValue(FrameworkElement.WidthProperty); CoffeeButton.Padding = new Thickness(12, 0, 12, 0); }
+        else { CoffeeButton.Width = 32; CoffeeButton.Padding = new Thickness(0); }
         CoffeeButton.HorizontalContentAlignment = HorizontalAlignment.Center;
         CoffeeButton.VerticalAlignment = VerticalAlignment.Center;
     }

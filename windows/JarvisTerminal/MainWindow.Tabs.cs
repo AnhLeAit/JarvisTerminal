@@ -19,10 +19,15 @@ public sealed partial class MainWindow
     // và liền với nó, tab khác không có nền, ngăn nhau bằng vạch mảnh. Tab chia đều chiều ngang, kéo để đổi chỗ (chỉ theo chiều ngang).
     const double TabHeight = 36, TabTop = 4, TabRadius = 9, TabFlare = 8, TabMinW = 110, TabMaxW = 230, TabPlus = 28;
     const double TabSwapAt = 0.75, TabDragStart = 6, TabSlideMs = 180;
+    /// <summary>Kéo tab xuống quá 28 px (hoặc còn quá 14 px khi đã vào chế độ thả) thì chuyển từ đổi chỗ tab sang thả vào khung terminal.</summary>
+    const double TabDockAway = 28, TabDockBack = 14;
+    static int _tabUid;
 
     /// <summary>Một tab trên thanh. Tab thứ i của giao diện luôn là tab thứ i của engine (đổi chỗ thì đổi cả hai cùng lúc).</summary>
     sealed class TabItem
     {
+        /// <summary>Số định danh ổn định (chỉ số trên thanh tab đổi khi kéo / đóng tab).</summary>
+        public readonly int Uid = ++_tabUid;
         public Grid Root = new();
         public Microsoft.UI.Xaml.Shapes.Path Shape = new();
         public Border Hover = new();
@@ -47,6 +52,8 @@ public sealed partial class MainWindow
         public TabItem Item = null!;
         public double PressX, PressY, Base, Off;
         public bool Started;
+        /// <summary>Đang kéo xuống khung terminal để thả vào một ô (không đổi chỗ tab).</summary>
+        public bool Docking;
     }
 
     readonly List<TabItem> _tabItems = new();
@@ -73,7 +80,8 @@ public sealed partial class MainWindow
         switch (e.Key)
         {
             case VirtualKey.Tab:
-                Native.jb_select_tab(E, (cur + (shift ? n - 1 : 1)) % n);
+                // Đang chia màn hình: chuyển giữa các ô.
+                if (!CyclePane(shift ? -1 : 1)) Native.jb_select_tab(E, (cur + (shift ? n - 1 : 1)) % n);
                 break;
             case VirtualKey.T when !shift:
                 Native.jb_new_tab(E);
@@ -94,7 +102,7 @@ public sealed partial class MainWindow
 
     /// <summary>
     /// Phím tắt của app (tương ứng menu Xem / Phiên / Giọng nói của bản macOS). Tránh Ctrl+chữ trơn vì CLI dùng làm mã điều khiển:
-    /// F11 toàn màn hình, F1 danh sách lệnh, Ctrl+Shift+E panel file, Ctrl+Shift+O chọn thư mục, Ctrl+Shift+W đóng phiên,
+    /// F11 toàn màn hình, F1 cửa sổ Trợ giúp, Ctrl+Shift+H ẩn / hiện header và footer, Ctrl+Shift+E panel file, Ctrl+Shift+O chọn thư mục, Ctrl+Shift+W đóng phiên,
     /// Ctrl+Alt+K / L mở Kiro / Claude, Ctrl+Alt+A tự duyệt, Ctrl+Alt+M tắt tiếng, Ctrl+Alt+S chế độ vô lăng.
     /// </summary>
     bool AppShortcut(KeyRoutedEventArgs e, Func<VirtualKey, bool> down)
@@ -102,13 +110,8 @@ public sealed partial class MainWindow
         bool ctrl = down(VirtualKey.Control), shift = down(VirtualKey.Shift), alt = down(VirtualKey.Menu);
         if (!ctrl && !shift && !alt)
         {
-            if (e.Key == VirtualKey.F11)
-            {
-                bool full = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
-                AppWindow.SetPresenter(full ? AppWindowPresenterKind.Overlapped : AppWindowPresenterKind.FullScreen);
-                return true;
-            }
-            if (e.Key == VirtualKey.F1) { HelpFlyout.ShowAt(HelpButton); return true; }
+            if (e.Key == VirtualKey.F11) { ToggleFullScreen(); return true; }
+            if (e.Key == VirtualKey.F1) { HelpWindow.Show(this); return true; }
             return false;
         }
         var s = Snap.Settings;
@@ -120,6 +123,7 @@ public sealed partial class MainWindow
                     FilesButton.IsChecked = FilesButton.IsChecked != true;
                     FilesButton_Click(FilesButton, null!);
                     return true;
+                case VirtualKey.H: ToggleChrome(); return true;
                 case VirtualKey.O: Native.jb_request_pick_folder(E); return true;
                 case VirtualKey.W: Native.jb_close_session(E); return true;
             }
@@ -145,7 +149,8 @@ public sealed partial class MainWindow
     {
         if (_closeAsking || i < 0 || i >= Snap.Tabs.Count) return;
         var t = Snap.Tabs[i];
-        if (!t.Running) { Native.jb_close_tab(E, i); Refresh(); return; }
+        var item = i < _tabItems.Count ? _tabItems[i] : null;
+        if (!t.Running) { CloseTabNow(i); Refresh(); return; }
         var dlg = new ContentDialog
         {
             XamlRoot = Content.XamlRoot,
@@ -163,7 +168,8 @@ public sealed partial class MainWindow
         _closeAsking = true;
         try
         {
-            if (await dlg.ShowAsync() == ContentDialogResult.Primary) Native.jb_close_tab(E, i);
+            // Tab có thể đã đổi chỗ khi hộp thoại đang mở: tìm lại theo tab.
+            if (await dlg.ShowAsync() == ContentDialogResult.Primary && item != null) CloseTabNow(_tabItems.IndexOf(item));
         }
         finally { _closeAsking = false; }
         Refresh();
@@ -253,6 +259,7 @@ public sealed partial class MainWindow
 
         it.Root.PointerEntered += (_, _) => { _tabHover = it; StyleTabs(); };
         it.Root.PointerExited += (_, _) => { if (_tabHover == it) { _tabHover = null; StyleTabs(); } };
+        it.Root.RightTapped += TabRightTapped;
         it.Root.PointerPressed += TabPressed;
         it.Root.PointerMoved += TabMoved;
         it.Root.PointerReleased += TabReleased;
@@ -495,28 +502,38 @@ public sealed partial class MainWindow
             if (Math.Sqrt(dx * dx + dy * dy) < TabDragStart) return;
             d.Started = true;
             d.Base = 0;
-            Native.jb_select_tab(E, idx); // kéo tab nào thì chọn tab đó
-            changed = true;
         }
+        // Kéo xuống khỏi thanh tab: chuyển sang thả vào khung terminal để chia màn hình (kéo lại gần thì quay về đổi chỗ tab).
+        double away = Math.Abs(dy);
+        if (away > TabDockAway || (d.Docking && away > TabDockBack))
+        {
+            if (!d.Docking)
+            {
+                d.Docking = true;
+                d.Off = 0;
+                LayoutTabs(true);
+            }
+            ShowDock(d.Item, e.GetCurrentPoint(Root).Position);
+            return;
+        }
+        if (d.Docking) { d.Docking = false; HideDock(); }
         double pitch = _tabW - TabFlare, off = dx - d.Base;
         while (idx + 1 < n && off > pitch * TabSwapAt)
         {
             SwapTabs(idx, idx + 1);
             d.Base += pitch; off -= pitch; idx++; changed = true;
+            SelectWhenReordering(idx);
         }
         while (idx > 0 && off < -pitch * TabSwapAt)
         {
             SwapTabs(idx, idx - 1);
             d.Base -= pitch; off += pitch; idx--; changed = true;
+            SelectWhenReordering(idx);
         }
         if (idx == 0) off = Math.Max(off, 0);
         if (idx == n - 1) off = Math.Min(off, 0);
         d.Off = off;
-        if (changed)
-        {
-            _tabActive = idx;
-            StyleTabs();
-        }
+        if (changed) StyleTabs();
         LayoutTabs(true);
         if (changed) Refresh();
     }
@@ -526,15 +543,28 @@ public sealed partial class MainWindow
     {
         (_tabItems[from], _tabItems[to]) = (_tabItems[to], _tabItems[from]);
         Native.jb_move_tab(E, from, to);
+        if (_tabActive == from) _tabActive = to;
+        else if (_tabActive == to) _tabActive = from;
+    }
+
+    /// <summary>Không chia màn hình: kéo đổi chỗ tab nào thì chọn tab đó. Đang chia thì chỉ chọn khi thả (chọn tab chưa hiện sẽ thay tab của ô đang mở).</summary>
+    void SelectWhenReordering(int index)
+    {
+        if (_layout != null) return;
+        Native.jb_select_tab(E, index);
+        _tabActive = index;
     }
 
     void TabReleased(object sender, PointerRoutedEventArgs e)
     {
-        // Thả chuột mà chưa kéo: bấm chọn tab.
-        if (_tabDrag is { Started: false } d)
+        // Bấm (chưa kéo) hoặc kéo xong: tab đó thành tab đang mở, trừ khi đã thả vào một ô (DockTab đã chọn).
+        var d = _tabDrag;
+        bool docked = false;
+        if (d is { Started: true, Docking: true }) docked = FinishDock(d.Item, e.GetCurrentPoint(Root).Position);
+        if (d != null && !docked)
         {
             int i = _tabItems.IndexOf(d.Item);
-            if (i >= 0) { Native.jb_select_tab(E, i); }
+            if (i >= 0) Native.jb_select_tab(E, i);
         }
         ((UIElement)sender).ReleasePointerCapture(e.Pointer);
         EndTabDrag();
@@ -546,6 +576,7 @@ public sealed partial class MainWindow
     {
         if (_tabDrag == null) return;
         _tabDrag = null;
+        HideDock();
         StyleTabs();
         LayoutTabs(true);
     }

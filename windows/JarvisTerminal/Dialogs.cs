@@ -221,6 +221,19 @@ internal static class Dialogs
         choose.Click += (_, _) => { dlg.IsOpen = false; Native.jb_request_pick_folder(e); Apply(); };
         list.Children.Add(Row(s.WorkDirLabel, "folder", choose, set.WorkDir));
 
+        // Trợ giúp: cửa sổ Trợ giúp (F1) và vài chủ đề hay cần.
+        list.Children.Add(Header(w.Tr("Trợ giúp", "Help")));
+        var helpMain = new HyperlinkButton { Content = w.Tr("Trợ giúp JarvisTerminal (F1)", "JarvisTerminal Help (F1)"), Padding = new Thickness(0, 2, 0, 2) };
+        helpMain.Click += (_, _) => { dlg.IsOpen = false; HelpWindow.Show(w); };
+        list.Children.Add(helpMain);
+        foreach (var (topic, vi, en) in new[] { ("tabs", "Tab và chia màn hình", "Tabs and split panes"), ("shortcuts", "Phím tắt", "Keyboard shortcuts"), ("troubleshooting", "Xử lý sự cố", "Troubleshooting") })
+        {
+            var id = topic;
+            var link = new HyperlinkButton { Content = w.Tr(vi, en), Padding = new Thickness(0, 2, 0, 2) };
+            link.Click += (_, _) => { dlg.IsOpen = false; HelpWindow.Show(w, id); };
+            list.Children.Add(link);
+        }
+
         list.Children.Add(Header(w.Tr("Giới thiệu", "About")));
         var ver = typeof(Dialogs).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
         list.Children.Add(Caption($"JarvisTerminal {ver} · {Name} · {Email}"));

@@ -665,7 +665,8 @@ public sealed class SettingsWindow : Window
             ("Ctrl+Alt+A", Tr("Tự duyệt", "Auto approve")),
             ("Ctrl+Alt+M", Tr("Tắt tiếng giọng đọc", "Mute voice")),
             ("Ctrl+Alt+S", Tr("Vô lăng (tắt mic và loa)", "Steering wheel (mic and speaker off)")),
-            ("F1", Tr("Danh sách lệnh", "Command list")),
+            ("Ctrl+Shift+H", Tr("Ẩn / hiện header và footer", "Hide / show header and footer")),
+            ("F1", Tr("Trợ giúp", "Help")),
             ("F11", Tr("Toàn màn hình", "Full screen")),
             ("Esc", Tr("Đóng cửa sổ cài đặt", "Close the settings window")),
         })

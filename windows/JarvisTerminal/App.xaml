@@ -8,12 +8,12 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- Nút kính tròn 44 px như GlassButton của bản macOS. -->
+            <!-- Nút kính tròn 32 px như GlassButton của bản macOS. -->
             <Style x:Key="GlassButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
-                <Setter Property="MinWidth" Value="44" />
-                <Setter Property="Height" Value="44" />
-                <Setter Property="Padding" Value="12,0" />
-                <Setter Property="CornerRadius" Value="22" />
+                <Setter Property="MinWidth" Value="32" />
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="10,0" />
+                <Setter Property="CornerRadius" Value="16" />
                 <Setter Property="VerticalAlignment" Value="Center" />
                 <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />

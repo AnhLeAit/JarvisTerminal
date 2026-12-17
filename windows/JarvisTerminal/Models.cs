@@ -98,6 +98,14 @@ public sealed class TabView
     public bool Attention { get; set; }
 }
 
+/// <summary>Màn hình của một tab đang hiện ở một ô khác khi chia màn hình (PaneView trong engine.rs).</summary>
+public sealed class PaneView
+{
+    public int Tab { get; set; }
+    public List<List<RunView>> Rows { get; set; } = new();
+    public CursorView? Cursor { get; set; }
+}
+
 public sealed class Snapshot
 {
     public string Phase { get; set; } = "ready";
@@ -117,6 +125,8 @@ public sealed class Snapshot
     public int FocusTick { get; set; }
     public List<TabView> Tabs { get; set; } = new();
     public int ActiveTab { get; set; }
+    /// <summary>Các tab đang hiện (theo jb_set_visible_tabs), trừ tab đang chọn; màn hình tab đang chọn nằm ở Rows / Cursor.</summary>
+    public List<PaneView> Panes { get; set; } = new();
 }
 
 /// <summary>Việc app làm hộ backend (HostAction trong engine.rs).</summary>
