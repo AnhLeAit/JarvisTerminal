@@ -1471,7 +1471,6 @@ final class Brain {
                   !(min(line, cur.line)...max(line, cur.line)).contains(where: { Self.isBorder(lines[$0]) }) else { return }
             let up = line < cur.line
             for _ in 0..<abs(line - cur.line) { session?.sendKey(up ? [27, 91, 65] : [27, 91, 66]) }
-            flash(up ? "↑" : "↓")
             // Chờ màn hình vẽ lại rồi chỉnh cột trên dòng mới.
             seekTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(300))
@@ -1500,7 +1499,6 @@ final class Brain {
         guard d > 0 else { return }
         let k: [UInt8] = to > from ? [27, 91, 67] : [27, 91, 68]
         for _ in 0..<d { session?.sendKey(k) }      // từng phím một: lõi Rust đổi sang ESC O x khi CLI bật DECCKM
-        flash(to > from ? "→ \(d)" : "← \(d)", wide: true)
     }
 
     /// Vị trí con trỏ đang soạn: con trỏ thật nếu đang hiện; Claude Code ẩn con trỏ thật và tự vẽ một ô đảo màu,

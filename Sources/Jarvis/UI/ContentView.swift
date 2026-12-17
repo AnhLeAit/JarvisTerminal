@@ -273,6 +273,8 @@ struct TerminalTextView: NSViewRepresentable {
     var onText: (String, Int) -> Void = { _, _ in }
     var onZoom: (CGFloat) -> Void = { _ in }
     var onCompose: (String) -> Void = { _ in }
+    /// Con trỏ thật của terminal (dòng trong `text`, cột UTF-16): vẽ thanh nháy khi khung đang giữ focus.
+    var cursor: (line: Int, col: Int, visible: Bool)? = nil
 
     final class Coordinator { var tick = -1 }
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -286,6 +288,53 @@ struct TerminalTextView: NSViewRepresentable {
         var onZoom: (CGFloat) -> Void = { _ in }
         var onCompose: (String) -> Void = { _ in }
         private var ime: NSTextInputContext?
+        var cursor: (line: Int, col: Int, visible: Bool)? { didSet { if cursor?.line != oldValue?.line || cursor?.col != oldValue?.col || cursor?.visible != oldValue?.visible { blinkOn = true; needsDisplay = true } } }
+        private var blinkOn = true
+        private var blinkTimer: Timer?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            blinkTimer?.invalidate()
+            guard window != nil else { blinkTimer = nil; return }
+            blinkTimer = Timer.scheduledTimer(withTimeInterval: 0.53, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                self.blinkOn.toggle()
+                self.needsDisplay = true
+            }
+        }
+        private var isFocused: Bool { window?.isKeyWindow == true && window?.firstResponder === self }
+        private func caretRect() -> NSRect? {
+            guard let c = cursor, c.visible, let win = window else { return nil }
+            let ns = string as NSString
+            var idx = 0
+            var line = 0
+            while line < c.line {
+                let r = ns.range(of: "\n", range: NSRange(location: idx, length: ns.length - idx))
+                if r.location == NSNotFound { return nil }
+                idx = NSMaxRange(r); line += 1
+            }
+            idx = min(ns.length, idx + c.col)
+            var actual = NSRange()
+            let screen = firstRect(forCharacterRange: NSRange(location: idx, length: 0), actualRange: &actual)
+            guard !screen.isEmpty || screen.height > 0 else { return nil }
+            let r = convert(win.convertFromScreen(screen), from: nil)
+            return NSRect(x: r.minX, y: r.minY, width: 2, height: r.height)
+        }
+        override func draw(_ dirtyRect: NSRect) {
+            super.draw(dirtyRect)
+            guard blinkOn, isFocused, let r = caretRect() else { return }
+            NSColor.controlAccentColor.setFill()
+            r.fill()
+        }
+        override func becomeFirstResponder() -> Bool {
+            let ok = super.becomeFirstResponder()
+            if ok { onFocus(); blinkOn = true; needsDisplay = true }
+            return ok
+        }
+        override func resignFirstResponder() -> Bool {
+            let ok = super.resignFirstResponder()
+            needsDisplay = true
+            return ok
+        }
         private var markedString = ""       // chữ bộ gõ đang soạn: chỉ hiển thị, chưa gửi vào terminal
         private var pendingEvent: NSEvent?
         /// Sau ↑/↓ (duyệt lịch sử lệnh) cuộn xuống cuối khi nội dung đổi, để thấy dòng lệnh đang soạn.
@@ -303,11 +352,6 @@ struct TerminalTextView: NSViewRepresentable {
             return true
         }
         override var acceptsFirstResponder: Bool { true }
-        override func becomeFirstResponder() -> Bool {
-            let ok = super.becomeFirstResponder()
-            if ok { onFocus() }
-            return ok
-        }
         /// Bấm một lần (không kéo chọn chữ) = di chuyển con trỏ soạn thảo tới đó.
         private func clickDown(_ event: NSEvent) {
             let idx = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
@@ -442,6 +486,7 @@ struct TerminalTextView: NSViewRepresentable {
         tv.onText = onText
         tv.onZoom = onZoom
         tv.onCompose = onCompose
+        tv.cursor = cursor
         if let storage = tv.textStorage, !storage.isEqual(to: text) {
             let clip = sv.contentView.bounds
             let atBottom = clip.maxY >= tv.frame.height - 24
@@ -465,6 +510,7 @@ struct TerminalTextView: NSViewRepresentable {
 
 struct TerminalPanel: View {
     @Bindable var brain: Brain
+    @FocusState private var manualFocused: Bool
     @Environment(\.colorScheme) private var scheme
 
     private var bg: Color { scheme == .dark ? .black : .white }
@@ -500,7 +546,16 @@ struct TerminalPanel: View {
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5, design: .monospaced))
                         .foregroundStyle(fg)
+                        .focused($manualFocused)
                         .onSubmit { brain.submitManual() }
+                        .task { manualFocused = true }
+                        .onChange(of: brain.focusTick) {
+                            // Terminal giành focus sau mỗi focusTick: chờ nó xong rồi trả focus lại ô gõ lệnh để con trỏ nháy.
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(80))
+                                if !brain.sessionRunning, brain.phase != .capturing, brain.phase != .speaking { manualFocused = true }
+                            }
+                        }
                 }
                 Image(systemName: "circle.lefthalf.filled").font(.system(size: 11)).foregroundStyle(fg.opacity(0.5))
                 Slider(value: $brain.terminalAlpha, in: 0.1...1, onEditingChanged: { if !$0 { brain.focusTick += 1 } })

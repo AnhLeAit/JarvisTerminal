@@ -227,7 +227,8 @@ struct TerminalPane: View {
                     onFiles: { brain.focusPane(tab.id); brain.pasteFiles($0) },
                     onText: { brain.focusPane(tab.id); brain.terminalText($0, deleting: $1) },
                     onZoom: { brain.terminalZoom = min(4, max(0.5, brain.terminalZoom * (1 + Double($0)))) },
-                    onCompose: { brain.composing = $0 })
+                    onCompose: { brain.composing = $0 },
+                    cursor: tab.termCursor)
                 .overlay(alignment: .bottomLeading) {
                     if active, !brain.composing.isEmpty {
                         Text(brain.composing)
