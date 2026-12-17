@@ -1285,13 +1285,15 @@ impl Ui {
     /// Thanh tab: chấm xanh khi đang chạy, chấm cam khi cần chú ý, tên, gợi ý Ctrl+số / nút ×; nút + ở cuối tạo tab mới.
     fn rebuild_tabs(self: &Rc<Self>, s: &Snapshot) {
         let split = self.split.is_split();
-        let sig = format!("{}|{}|{split}|{:?}", s.settings.lang, s.active_tab, s.tabs.iter().map(|t| (&t.title, t.running, t.attention)).collect::<Vec<_>>());
+        let leaves = self.split.leaves();
+        let sig = format!("{}|{}|{split}|{leaves:?}|{:?}", s.settings.lang, s.active_tab, s.tabs.iter().map(|t| (&t.title, t.running, t.attention)).collect::<Vec<_>>());
         if *self.tabs_sig.borrow() == sig {
             return;
         }
         *self.tabs_sig.borrow_mut() = sig;
         self.tabs.set_menu([self.tr("Chia sang phải", "Split Right"), self.tr("Chia xuống dưới", "Split Down"), self.tr("Bỏ chia màn hình", "Unsplit")], split);
         self.split.set_texts(&self.tr("Kéo để đổi kích thước", "Drag to resize"), &self.tr("Bỏ ô này khỏi màn hình chia (tab vẫn còn)", "Remove this pane from the split (the tab stays open)"));
+        self.tabs.set_hidden((0..s.tabs.len()).map(|i| leaves.contains(&i)).collect());
         self.tabs.update(&s.tabs, s.active_tab, &self.tr("Đóng tab (Ctrl+W)", "Close tab (Ctrl+W)"), &self.tr("Tab mới (Ctrl+T)", "New tab (Ctrl+T)"));
     }
 

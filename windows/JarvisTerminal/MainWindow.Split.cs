@@ -47,6 +47,8 @@ public sealed partial class MainWindow
         public TabItem Item = null!;
         public Border Frame = new();
         public Grid Header = new();
+        /// <summary>Tab của ô, nằm ở góc trên trái của ô (kiểu tab Chrome, bo hai góc trên).</summary>
+        public Border Chip = new();
         public Ellipse Dot = new();
         public TextBlock Title = new();
         public Button Close = new();
@@ -307,7 +309,6 @@ public sealed partial class MainWindow
 
         p.Dot.Width = p.Dot.Height = 6;
         p.Dot.VerticalAlignment = VerticalAlignment.Center;
-        p.Title.FontSize = 11;
         p.Title.VerticalAlignment = VerticalAlignment.Center;
         p.Title.TextTrimming = TextTrimming.CharacterEllipsis;
         p.Title.MaxLines = 1;
@@ -322,18 +323,27 @@ public sealed partial class MainWindow
         p.Close.Click += (_, _) => RemovePane(item);
         p.Close.Tapped += (_, e) => e.Handled = true;
 
-        p.Header.Height = 24;
-        p.Header.Padding = new Thickness(10, 0, 10, 0);
-        p.Header.ColumnSpacing = 6;
-        p.Header.CornerRadius = new CornerRadius(7, 7, 0, 0);
+        p.Title.FontSize = 12;
+        p.Header.Height = 28;
         p.Header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         p.Header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        p.Header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var chipRow = new Grid { ColumnSpacing = 6 };
+        chipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        chipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        chipRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(p.Title, 1);
         Grid.SetColumn(p.Close, 2);
-        p.Header.Children.Add(p.Dot);
-        p.Header.Children.Add(p.Title);
-        p.Header.Children.Add(p.Close);
+        chipRow.Children.Add(p.Dot);
+        chipRow.Children.Add(p.Title);
+        chipRow.Children.Add(p.Close);
+        p.Chip.Child = chipRow;
+        p.Chip.Height = 26;
+        p.Chip.MaxWidth = 230;
+        p.Chip.Padding = new Thickness(10, 0, 6, 0);
+        p.Chip.CornerRadius = new CornerRadius(8, 8, 0, 0);
+        p.Chip.HorizontalAlignment = HorizontalAlignment.Left;
+        p.Chip.VerticalAlignment = VerticalAlignment.Bottom;
+        p.Header.Children.Add(p.Chip);
         p.Header.Tapped += (_, _) => FocusPane(item);
 
         var body = new Grid();
@@ -509,11 +519,12 @@ public sealed partial class MainWindow
         p.Frame.BorderThickness = new Thickness(active ? 2 : 1);
         p.Frame.Padding = new Thickness(active ? 0 : 1);
         p.Frame.BorderBrush = active ? WithAlpha(accent, 0xE6) : WithAlpha(fg, 0x4D);
-        p.Header.Background = WithAlpha(fg, active ? (byte)0x1A : (byte)0x0A);
+        p.Header.Background = WithAlpha(fg, (byte)0x0A);
+        p.Chip.Background = WithAlpha(fg, active ? (byte)0x24 : (byte)0x10);
         var tab = tabIndex >= 0 && tabIndex < Snap.Tabs.Count ? Snap.Tabs[tabIndex] : null;
         p.Title.Text = tab?.Title ?? p.Item.Text;
         p.Title.FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
-        p.Title.Foreground = WithAlpha(fg, active ? (byte)0xF2 : (byte)0x8C);
+        p.Title.Foreground = WithAlpha(fg, active ? (byte)0xF2 : (byte)0x99);
         p.Dot.Fill = new SolidColorBrush(tab?.Attention == true ? Visuals.Hex(0xff9f0a) : tab?.Running == true ? Visuals.Hex(0x30d158) : Windows.UI.Color.FromArgb(0x40, fg.R, fg.G, fg.B));
         p.Close.Foreground = WithAlpha(fg, 0x8C);
         ToolTipService.SetToolTip(p.Close, Tr("Bỏ ô này khỏi màn hình chia (tab vẫn còn)", "Remove this pane from the split (the tab stays open)"));
@@ -567,6 +578,8 @@ public sealed partial class MainWindow
             else if (!p.HasData) p.Term.Update(s, NoRows, null);
             StylePane(p, split, i == ai, i);
         }
+
+        SyncTabVisibility();
 
         // Không chia: danh sách rỗng (engine không phải gửi thêm màn hình nào).
         var vis = split ? indexes.ToArray() : Array.Empty<int>();

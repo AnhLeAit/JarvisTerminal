@@ -345,6 +345,29 @@ public sealed partial class MainWindow
 
     static SolidColorBrush Argb(byte a, Windows.UI.Color c) => new(Windows.UI.Color.FromArgb(a, c.R, c.G, c.B));
 
+    /// <summary>Tab đã nằm trong một ô của màn hình chia: hiện ở góc trên trái của ô, không lặp lại trên thanh tab.</summary>
+    bool IsPaneTab(TabItem it) => _layout != null && LeavesOf(_layout).Contains(it);
+
+    /// <summary>Tab hiện kế bên vị trí `idx` theo chiều `dir` (+1 / -1), bỏ qua tab ẩn; -1 nếu không còn.</summary>
+    int VisibleNeighbor(int idx, int dir)
+    {
+        for (int j = idx + dir; j >= 0 && j < _tabItems.Count; j += dir)
+            if (!IsPaneTab(_tabItems[j])) return j;
+        return -1;
+    }
+
+    string _paneTabSig = "";
+
+    /// <summary>Gọi sau khi bố cục ô đổi: ẩn / hiện các tab trên thanh cho khớp.</summary>
+    void SyncTabVisibility()
+    {
+        string sig = _layout == null ? "" : string.Join(",", LeavesOf(_layout).Select(x => x.Uid));
+        if (sig == _paneTabSig) return;
+        _paneTabSig = sig;
+        StyleTabs();
+        LayoutTabs(true);
+    }
+
     /// <summary>Trạng thái hiển thị từng tab: đang mở / rê chuột / vạch ngăn / chữ.</summary>
     void StyleTabs()
     {
@@ -360,12 +383,14 @@ public sealed partial class MainWindow
         for (int k = 0; k < n; k++)
         {
             var it = _tabItems[k];
+            if (IsPaneTab(it)) continue;
             bool active = k == _tabActive, hovered = _tabHover == it;
             it.Shape.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
             it.Hover.Visibility = hovered && !active ? Visibility.Visible : Visibility.Collapsed;
             it.Hover.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1A, fg.R, fg.G, fg.B));
             // Vạch ngăn ẩn khi tab này hoặc tab kế bên đang mở / đang rê chuột.
-            bool divider = !active && !hovered && k + 1 < n && k + 1 != _tabActive && _tabHover != _tabItems[k + 1];
+            int next = VisibleNeighbor(k, 1);
+            bool divider = !active && !hovered && next >= 0 && next != _tabActive && _tabHover != _tabItems[next];
             it.Divider.Visibility = divider ? Visibility.Visible : Visibility.Collapsed;
             it.Divider.Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(0x4D, fg.R, fg.G, fg.B));
             // WinUI không có bóng chữ nên tab không mở không có quầng sáng như macOS: thay bằng độ tương phản cao hơn
@@ -418,21 +443,27 @@ public sealed partial class MainWindow
         int n = _tabItems.Count;
         double page = TabBar.ActualWidth;
         if (n == 0 || page <= 0 || _tabAdd == null) return;
-        double w = Math.Clamp(Math.Floor((page - TabPlus - 4 + (n - 1) * TabFlare) / n), TabMinW, TabMaxW);
+        int nv = _tabItems.Count(x => !IsPaneTab(x));
+        int nw = Math.Max(nv, 1);
+        double w = Math.Clamp(Math.Floor((page - TabPlus - 4 + (nw - 1) * TabFlare) / nw), TabMinW, TabMaxW);
         bool resized = Math.Abs(w - _tabW) > 0.5;
         _tabW = w;
         double pitch = w - TabFlare;
         var drag = _tabDrag is { Started: true } d0 ? d0 : null;
+        int slot = 0;
         for (int k = 0; k < n; k++)
         {
             var it = _tabItems[k];
+            bool hide = IsPaneTab(it);
+            it.Root.Visibility = hide ? Visibility.Collapsed : Visibility.Visible;
             if (resized)
             {
                 it.Root.Width = w;
                 it.Shape.Data = ChromeGeometry(w, TabHeight);
                 FitTitle(it);
             }
-            double left = k * pitch;
+            if (hide) continue;
+            double left = slot++ * pitch;
             bool moved = Math.Abs(left - it.Left) > 0.01;
             double tx = it.Move.X;
             if (drag?.Item == it)
@@ -458,7 +489,7 @@ public sealed partial class MainWindow
             it.Move.X = tx;
             Canvas.SetLeft(it.Root, left);
         }
-        Canvas.SetLeft(_tabAdd, (n - 1) * pitch + w + 4);
+        Canvas.SetLeft(_tabAdd, nv > 0 ? nv * pitch + TabFlare + 4 : 4);
         Canvas.SetTop(_tabAdd, TabTop);
     }
 
@@ -518,20 +549,25 @@ public sealed partial class MainWindow
         }
         if (d.Docking) { d.Docking = false; HideDock(); }
         double pitch = _tabW - TabFlare, off = dx - d.Base;
-        while (idx + 1 < n && off > pitch * TabSwapAt)
+        // Chỉ đổi chỗ với tab đang hiện kế bên; đi qua các tab ẩn (đã nằm trong ô chia) bằng các bước đổi chỗ liền kề.
+        while (off > pitch * TabSwapAt)
         {
-            SwapTabs(idx, idx + 1);
-            d.Base += pitch; off -= pitch; idx++; changed = true;
+            int to = VisibleNeighbor(idx, 1);
+            if (to < 0) break;
+            while (idx < to) { SwapTabs(idx, idx + 1); idx++; }
+            d.Base += pitch; off -= pitch; changed = true;
             SelectWhenReordering(idx);
         }
-        while (idx > 0 && off < -pitch * TabSwapAt)
+        while (off < -pitch * TabSwapAt)
         {
-            SwapTabs(idx, idx - 1);
-            d.Base -= pitch; off += pitch; idx--; changed = true;
+            int to2 = VisibleNeighbor(idx, -1);
+            if (to2 < 0) break;
+            while (idx > to2) { SwapTabs(idx, idx - 1); idx--; }
+            d.Base -= pitch; off += pitch; changed = true;
             SelectWhenReordering(idx);
         }
-        if (idx == 0) off = Math.Max(off, 0);
-        if (idx == n - 1) off = Math.Min(off, 0);
+        if (VisibleNeighbor(idx, -1) < 0) off = Math.Max(off, 0);
+        if (VisibleNeighbor(idx, 1) < 0) off = Math.Min(off, 0);
         d.Off = off;
         if (changed) StyleTabs();
         LayoutTabs(true);

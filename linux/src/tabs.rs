@@ -99,6 +99,8 @@ pub struct TabBar {
     on_action: Rc<dyn Fn(TabAction)>,
     /// Nhãn menu chuột phải (chia phải, chia xuống, bỏ chia) và đang chia màn hình hay không.
     menu: RefCell<([String; 3], bool)>,
+    /// Tab đã nằm trong một ô của màn hình chia: hiện ở góc trên trái của ô, không lặp lại trên thanh này.
+    hidden: RefCell<Vec<bool>>,
 }
 
 /// Cung bậc hai → bậc ba (cairo chỉ có Bézier bậc ba).
@@ -175,6 +177,7 @@ impl TabBar {
             ticking: Cell::new(false),
             on_action: Rc::new(on_action),
             menu: RefCell::new(([String::new(), String::new(), String::new()], false)),
+            hidden: RefCell::new(vec![]),
         });
 
         let w = Rc::downgrade(&bar);
@@ -251,6 +254,42 @@ impl TabBar {
     /// Nhãn menu chuột phải: [Chia sang phải, Chia xuống dưới, Bỏ chia màn hình], và đang chia hay không.
     pub fn set_menu(&self, labels: [String; 3], split: bool) {
         *self.menu.borrow_mut() = (labels, split);
+    }
+
+    /// Đặt các tab ẩn khỏi thanh (đã nằm trong ô chia). Gọi trước `update`.
+    pub fn set_hidden(&self, hidden: Vec<bool>) {
+        *self.hidden.borrow_mut() = hidden;
+    }
+
+    fn is_hidden(hidden: &[bool], i: usize) -> bool {
+        hidden.get(i).copied().unwrap_or(false)
+    }
+
+    /// Tab hiện kế bên `i` theo chiều `dir` (+1 / -1), bỏ qua tab ẩn.
+    fn visible_neighbor(hidden: &[bool], n: usize, i: usize, dir: isize) -> Option<usize> {
+        let mut j = i as isize + dir;
+        while j >= 0 && (j as usize) < n {
+            if !Self::is_hidden(hidden, j as usize) {
+                return Some(j as usize);
+            }
+            j += dir;
+        }
+        None
+    }
+
+    /// Đưa tab đang kéo từ `d.index` tới `to` bằng các bước đổi chỗ liền kề (ghi vào `moves`, cập nhật `hid` theo).
+    fn step_move(hid: &mut [bool], d: &mut Drag, to: usize, moves: &mut Vec<(usize, usize)>) {
+        let dir: isize = if to > d.index { 1 } else { -1 };
+        let mut i = d.index;
+        while i != to {
+            let j = (i as isize + dir) as usize;
+            moves.push((i, j));
+            if i < hid.len() && j < hid.len() {
+                hid.swap(i, j);
+            }
+            i = j;
+        }
+        d.index = to;
     }
 
     /// Tab dưới con trỏ (None nếu trúng nút + hoặc khoảng trống).
@@ -411,6 +450,12 @@ impl TabBar {
                 it.dot.add_css_class("on");
             }
         }
+        {
+            let hidden = self.hidden.borrow();
+            for (i, it) in self.items.borrow().iter().enumerate() {
+                it.root.set_visible(!Self::is_hidden(&hidden, i));
+            }
+        }
         self.restyle();
         self.layout(!count_changed);
     }
@@ -420,10 +465,15 @@ impl TabBar {
         let items = self.items.borrow();
         let active = self.active.get();
         let hover = self.hover.borrow().as_ref().and_then(|h| items.iter().position(|it| &it.root == h));
+        let hidden = self.hidden.borrow();
         for (k, it) in items.iter().enumerate() {
+            if Self::is_hidden(&hidden, k) {
+                continue;
+            }
             let (is_active, hovered) = (k == active, hover == Some(k));
-            // Vạch ngăn ẩn khi tab này hoặc tab kế bên đang mở / đang rê chuột.
-            let divider = !is_active && !hovered && k + 1 < items.len() && k + 1 != active && hover != Some(k + 1);
+            // Vạch ngăn ẩn khi tab này hoặc tab kế bên đang mở / đang rê chuột / không còn tab kế bên.
+            let next = Self::visible_neighbor(&hidden, items.len(), k, 1);
+            let divider = !is_active && !hovered && next.is_some_and(|nx| nx != active && hover != Some(nx));
             let look = Look { active: is_active, hover: hovered, divider };
             if it.look.get() != look {
                 it.look.set(look);
@@ -447,10 +497,12 @@ impl TabBar {
     fn layout(self: &Rc<Self>, animate: bool) {
         let page = self.widget.hadjustment().page_size();
         let n = self.items.borrow().len();
+        let hidden = self.hidden.borrow().clone();
+        let nv = (0..n).filter(|i| !Self::is_hidden(&hidden, *i)).count();
         if page <= 0.0 || n == 0 {
             return;
         }
-        let nf = n as f64;
+        let nf = nv.max(1) as f64;
         let w = ((page - PLUS - 4.0 + (nf - 1.0) * FLARE) / nf).clamp(MIN_W, MAX_W).floor();
         let resized = (w - self.tab_w.get()).abs() > 0.5;
         self.tab_w.set(w);
@@ -458,11 +510,16 @@ impl TabBar {
         let dragging = self.drag.borrow().as_ref().filter(|d| d.started).map(|d| (d.index, d.off));
         let now = Instant::now();
         let mut start_tick = false;
+        let mut slot = 0usize;
         for (k, it) in self.items.borrow_mut().iter_mut().enumerate() {
             if resized {
                 it.root.set_size_request(w as i32, HEIGHT as i32);
             }
-            let target = k as f64 * p;
+            if Self::is_hidden(&hidden, k) {
+                continue;
+            }
+            let target = slot as f64 * p;
+            slot += 1;
             match dragging {
                 // Tab đang kéo đi theo chuột, không hiệu ứng.
                 Some((d, off)) if d == k => {
@@ -488,7 +545,8 @@ impl TabBar {
             }
             self.fixed.move_(&it.root, it.x, 0.0);
         }
-        self.fixed.move_(&self.add, (nf - 1.0) * p + w + 4.0, TOP_PAD);
+        let add_x = if nv > 0 { nv as f64 * p + FLARE + 4.0 } else { 4.0 };
+        self.fixed.move_(&self.add, add_x, TOP_PAD);
         if start_tick {
             self.ensure_tick();
         }
@@ -580,23 +638,25 @@ impl TabBar {
                     dock = Some(None);
                 }
                 let (n, pitch) = (self.items.borrow().len(), self.pitch());
+                // Chỉ đổi chỗ với tab đang hiện kế bên (tab ẩn trong ô chia bị bỏ qua: đi qua chúng bằng các bước đổi chỗ liền kề).
+                let mut hid = self.hidden.borrow().clone();
                 let mut off = dx - d.base;
-                while d.index + 1 < n && off > pitch * SWAP_AT {
-                    moves.push((d.index, d.index + 1));
+                while off > pitch * SWAP_AT {
+                    let Some(to) = Self::visible_neighbor(&hid, n, d.index, 1) else { break };
+                    Self::step_move(&mut hid, d, to, &mut moves);
                     d.base += pitch;
                     off -= pitch;
-                    d.index += 1;
                 }
-                while d.index > 0 && off < -pitch * SWAP_AT {
-                    moves.push((d.index, d.index - 1));
+                while off < -pitch * SWAP_AT {
+                    let Some(to) = Self::visible_neighbor(&hid, n, d.index, -1) else { break };
+                    Self::step_move(&mut hid, d, to, &mut moves);
                     d.base -= pitch;
                     off += pitch;
-                    d.index -= 1;
                 }
-                if d.index == 0 {
+                if Self::visible_neighbor(&hid, n, d.index, -1).is_none() {
                     off = off.max(0.0);
                 }
-                if d.index + 1 == n {
+                if Self::visible_neighbor(&hid, n, d.index, 1).is_none() {
                     off = off.min(0.0);
                 }
                 d.off = off;
@@ -604,6 +664,12 @@ impl TabBar {
         }
         for (a, b) in moves {
             self.items.borrow_mut().swap(a, b);
+            {
+                let mut h = self.hidden.borrow_mut();
+                if a < h.len() && b < h.len() {
+                    h.swap(a, b);
+                }
+            }
             (self.on_action)(TabAction::Move(a, b));
         }
         if let Some(d) = dock {

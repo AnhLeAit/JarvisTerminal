@@ -1275,7 +1275,8 @@ struct TabStrip: View {
 
     var body: some View {
         HStack(spacing: -flare) {
-            ForEach(Array(brain.tabs.enumerated()), id: \.element.id) { i, t in
+            // Đang chia màn hình: tab đã nằm trong một ô hiện ở góc trên trái của ô đó, không lặp lại trên thanh này.
+            ForEach(Array(brain.tabs.enumerated()).filter { brain.paneRoot?.contains($0.element.id) != true }, id: \.element.id) { i, t in
                 cell(i, t).zIndex(dragID == t.id ? 2 : (i == brain.activeTab ? 1 : 0))
             }
             // Nút + kiểu liquid glass: kính nhuộm nhẹ màu nền terminal, rê chuột thì sáng hơn.

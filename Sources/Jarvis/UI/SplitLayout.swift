@@ -251,28 +251,34 @@ struct TerminalPane: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { brain.paneFrames[tab.id] = $0 }
     }
 
+    /// Tab của ô, nằm ở góc trên trái của chính ô đó (kiểu tab Chrome, bo hai góc trên).
     private var header: some View {
-        HStack(spacing: 6) {
-            Circle()
-                .fill(tab.attention ? Color.orange : (tab.sessionRunning ? Color.green : fg.opacity(0.25)))
-                .frame(width: 6, height: 6)
-            Text(tab.title)
-                .font(.system(size: 11, weight: active ? .semibold : .regular))
-                .foregroundStyle(fg.opacity(active ? 0.95 : 0.55))
-                .lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 0)
-            Button { brain.removePane(tab.id) } label: {
-                Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(fg.opacity(0.55))
-                    .frame(width: 16, height: 16)
-                    .contentShape(Rectangle())
+        HStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(tab.attention ? Color.orange : (tab.sessionRunning ? Color.green : fg.opacity(0.25)))
+                    .frame(width: 7, height: 7)
+                Text(tab.title)
+                    .font(.system(size: 12, weight: active ? .semibold : .medium))
+                    .foregroundStyle(fg.opacity(active ? 1 : 0.6))
+                    .lineLimit(1).truncationMode(.middle)
+                Button { brain.removePane(tab.id) } label: {
+                    Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(fg.opacity(0.55))
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(brain.tr("Bỏ ô này khỏi màn hình chia (tab vẫn còn)", "Remove this pane from the split (the tab stays open)"))
             }
-            .buttonStyle(.plain)
-            .help(brain.tr("Bỏ ô này khỏi màn hình chia (tab vẫn còn)", "Remove this pane from the split (the tab stays open)"))
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .frame(maxWidth: 230)
+            .background(UnevenRoundedRectangle(topLeadingRadius: 8, topTrailingRadius: 8).fill(fg.opacity(active ? 0.14 : 0.06)))
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
-        .frame(height: 24)
-        .background(fg.opacity(active ? 0.1 : 0.04))
+        .frame(height: 28, alignment: .bottom)
+        .background(fg.opacity(0.04))
         .contentShape(Rectangle())
         .onTapGesture { brain.focusPane(tab.id) }
     }

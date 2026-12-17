@@ -610,17 +610,20 @@ impl SplitView {
             b.remove(&term.scroller);
         }
         let dot = gtk::Box::builder().css_classes(["dot"]).valign(gtk::Align::Center).build();
-        let title = gtk::Label::builder().css_classes(["pane-title"]).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
+        let title = gtk::Label::builder().css_classes(["pane-title"]).xalign(0.0).max_width_chars(24).ellipsize(gtk::pango::EllipsizeMode::Middle).build();
         let close = gtk::Button::from_icon_name("jarvis-xmark-symbolic");
         close.add_css_class("flat");
         close.add_css_class("pane-close");
         close.set_focusable(false);
         close.set_valign(gtk::Align::Center);
         close.set_tooltip_text(Some(&self.tr.borrow().1));
-        let header = gtk::Box::builder().spacing(6).css_classes(["pane-header"]).height_request(24).build();
-        header.append(&dot);
-        header.append(&title);
-        header.append(&close);
+        // Tab của ô nằm ở góc trên trái của chính ô đó (kiểu tab Chrome, bo hai góc trên).
+        let chip = gtk::Box::builder().spacing(6).css_classes(["pane-tab"]).halign(gtk::Align::Start).valign(gtk::Align::End).build();
+        chip.append(&dot);
+        chip.append(&title);
+        chip.append(&close);
+        let header = gtk::Box::builder().css_classes(["pane-header"]).height_request(28).build();
+        header.append(&chip);
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         content.append(&header);
         content.append(&term.scroller);
