@@ -25,6 +25,8 @@ pub enum Input {
     /// Dán / thả file: mỗi dòng một đường dẫn.
     PasteFiles(String),
     Click(usize, usize),
+    /// Ctrl+X: xoá phần chọn (dòng, cột ô đầu, cột ô cuối) khỏi dòng lệnh; chữ đã được copy.
+    Cut(usize, usize, usize),
     /// Phóng / thu chữ theo hệ số (Ctrl +/-, Ctrl+cuộn, chụm hai ngón).
     ZoomBy(f64),
     /// Về cỡ chữ mặc định (Ctrl+0).
@@ -148,6 +150,14 @@ impl Terminal {
             // Phím terminal không dùng (vd Tab khi chưa có phiên) trả lại cho GTK để chuyển focus.
             if let Some(k) = named {
                 return if cb(Input::Named(k, shift)) { glib::Propagation::Stop } else { glib::Propagation::Proceed };
+            }
+            // Ctrl+X khi đang chọn chữ trên dòng lệnh: copy rồi xoá khỏi dòng lệnh (không chọn gì thì vẫn là mã ^X).
+            if ctrl && !shift && !alt && matches!(key, gdk::Key::X | gdk::Key::x) {
+                if let Some((row, from, to)) = me_keys.upgrade().and_then(|t| t.selection_cells()) {
+                    view.emit_copy_clipboard();
+                    cb(Input::Cut(row, from, to));
+                    return glib::Propagation::Stop;
+                }
             }
             // Như terminal trên Linux: Ctrl+Shift+C / V để sao chép / dán, Ctrl+chữ là mã điều khiển.
             if ctrl && shift && matches!(key, gdk::Key::C | gdk::Key::c) {
@@ -324,6 +334,20 @@ impl Terminal {
         let (nx, ny) = native.surface_transform();
         let p = native.upcast_ref::<gtk::Widget>().compute_point(&self.view, &graphene::Point::new((x - nx) as f32, (y - ny) as f32))?;
         Some((p.x() as f64, p.y() as f64))
+    }
+
+    /// Phần chọn trên một dòng: (dòng, cột ô đầu, cột ô cuối). None nếu không chọn gì hoặc chọn nhiều dòng.
+    fn selection_cells(&self) -> Option<(usize, usize, usize)> {
+        let (a, b) = self.buffer.selection_bounds()?;
+        if a.line() != b.line() {
+            return None;
+        }
+        let row = a.line() as usize;
+        let cells = self.cells.borrow();
+        let line = cells.get(row)?;
+        let col = |o: i32| line.get(o as usize).copied().unwrap_or_else(|| line.last().map_or(0, |c| c + 1));
+        let (from, to) = (col(a.line_offset()), col(b.line_offset()));
+        (to > from).then_some((row, from, to))
     }
 
     fn cell_at(&self, pos: (f64, f64)) -> Option<(usize, usize)> {

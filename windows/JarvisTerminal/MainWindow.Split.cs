@@ -442,6 +442,7 @@ public sealed partial class MainWindow
         };
         t.OnPaste = s => { Native.jb_paste(E, s); Refresh(); };
         t.OnClick = (r, c) => { Native.jb_terminal_click(E, r, c); Refresh(); };
+        t.OnCut = (r, f, to) => { Native.jb_terminal_cut(E, r, f, to); Refresh(); };
         t.OnZoomBy = k => { Native.jb_zoom_by(E, k); Refresh(); };
         t.OnZoomReset = () => { Native.jb_set_term_zoom(E, 1f); Refresh(); };
         // Kéo thả file vào terminal: chèn đường dẫn.

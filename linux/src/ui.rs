@@ -123,6 +123,10 @@ impl Ui {
                     e.terminal_click(*r, *c);
                     true
                 }
+                Input::Cut(r, f, t) => {
+                    e.terminal_cut(*r, *f, *t);
+                    true
+                }
                 Input::ZoomBy(k) => {
                     e.zoom_by(*k as f32);
                     true

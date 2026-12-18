@@ -26,6 +26,7 @@ public sealed class TerminalCanvas : Grid
     public Action<string>? OnPaste;
     public Action<IReadOnlyList<string>>? OnPasteFiles;   // đường dẫn file đang nằm trong clipboard
     public Action<int, int>? OnClick;                   // dòng, cột ô
+    public Action<int, int, int>? OnCut;                // Ctrl+X: dòng, cột ô đầu, cột ô cuối (không gồm) của phần chọn cần xoá khỏi dòng lệnh
     public Action<float>? OnZoomBy;                     // hệ số phóng / thu chữ (Ctrl +/-, Ctrl+cuộn, chụm touchpad)
     public Action? OnZoomReset;                         // Ctrl+0
     public Action? OnFocused;                           // ô nhận focus (bấm hoặc gõ vào ô): chia màn hình thì chọn tab của ô
@@ -345,6 +346,15 @@ public sealed class TerminalCanvas : Grid
             if (vk == 187 || e.Key == VirtualKey.Add) { OnZoomBy?.Invoke(1.1f); e.Handled = true; return; }
             if (vk == 189 || e.Key == VirtualKey.Subtract) { OnZoomBy?.Invoke(1 / 1.1f); e.Handled = true; return; }
             if (e.Key == VirtualKey.Number0 || e.Key == VirtualKey.NumberPad0) { OnZoomReset?.Invoke(); e.Handled = true; return; }
+        }
+        // Ctrl+X khi đang chọn chữ trên một dòng: copy rồi xoá khỏi dòng lệnh (không chọn gì thì vẫn là mã ^X ở dưới).
+        if (ctrl && !shift && !alt && e.Key == VirtualKey.X && SelectionRange() is { } sel && sel.Item1.Item1 == sel.Item2.Item1 && SelectedText().Length > 0)
+        {
+            int row = sel.Item1.Item1, from = sel.Item1.Item2, to = sel.Item2.Item2 + 1;
+            CopySelection();
+            OnCut?.Invoke(row, from, to);
+            e.Handled = true;
+            return;
         }
         if (ctrl && e.Key == VirtualKey.C && (shift || SelectedText().Length > 0)) { CopySelection(); e.Handled = true; return; }
         if (ctrl && e.Key == VirtualKey.V) { _ = PasteClipboard(); e.Handled = true; return; }

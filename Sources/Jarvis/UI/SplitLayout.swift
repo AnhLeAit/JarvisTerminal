@@ -233,6 +233,7 @@ struct TerminalPane: View {
                     onFocus: { brain.focusPane(tab.id) },
                     onKey: { brain.focusPane(tab.id); brain.terminalKey($0) },
                     onClick: { brain.focusPane(tab.id); brain.terminalClick(at: $0) },
+                    onCut: { brain.focusPane(tab.id); brain.terminalCut($0) },
                     onFiles: { brain.focusPane(tab.id); brain.pasteFiles($0) },
                     onText: { brain.focusPane(tab.id); brain.terminalText($0, deleting: $1) },
                     // Chụm hai ngón trên một ô: chỉ ô đó đổi cỡ chữ.

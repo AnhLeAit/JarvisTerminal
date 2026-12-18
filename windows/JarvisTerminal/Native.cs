@@ -42,6 +42,7 @@ internal static class Native
     [DllImport(Dll)] public static extern void jb_request_pick_folder(IntPtr e);
     [DllImport(Dll)] public static extern void jb_speech_ended(IntPtr e);
     [DllImport(Dll)] public static extern void jb_terminal_click(IntPtr e, int row, int col);
+    [DllImport(Dll)] public static extern void jb_terminal_cut(IntPtr e, int row, int from, int to);
 
     [DllImport(Dll)] public static extern void jb_set_muted(IntPtr e, int v);
     [DllImport(Dll)] public static extern void jb_set_alert_prompts(IntPtr e, int v);

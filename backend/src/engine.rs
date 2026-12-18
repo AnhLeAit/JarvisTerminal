@@ -874,6 +874,38 @@ impl Engine {
         self.focus_tick += 1;
     }
 
+    /// Ctrl+X / ⌘X: chữ đã được copy; xoá phần chọn nằm trên dòng của con trỏ (cột ô `from`..`to`) khỏi dòng lệnh đang soạn:
+    /// đưa con trỏ tới cuối vùng chọn rồi gửi Backspace đúng số ký tự. Vùng chọn ngoài dòng con trỏ thì bỏ qua.
+    pub fn terminal_cut(&mut self, row: usize, from: usize, to: usize) {
+        if !self.running() || from >= to {
+            return;
+        }
+        let row = row + self.row_offset();
+        let Some((cl, cc)) = self.cursor_position() else { return };
+        if row != cl || row >= self.tabs[self.active].lines.len() {
+            return;
+        }
+        let mut w = 0;
+        let mut n = 0;
+        for r in &self.tabs[self.active].lines[row] {
+            for ch in r.text.chars() {
+                if w >= from && w < to {
+                    n += 1;
+                }
+                w += char_width(ch).max(1);
+            }
+        }
+        if n == 0 {
+            return;
+        }
+        self.move_column(row, cc, to);
+        for _ in 0..n.min(2000) {
+            self.send_bytes(&[127]);
+        }
+        self.tabs[self.active].typed = 0;
+        self.focus_tick += 1;
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let skip = self.row_offset();
         let dark = self.is_dark();

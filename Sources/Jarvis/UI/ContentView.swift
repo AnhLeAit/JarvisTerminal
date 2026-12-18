@@ -263,6 +263,8 @@ struct TerminalTextView: NSViewRepresentable {
     var onFocus: () -> Void = {}
     var onKey: (NSEvent) -> Void
     var onClick: (Int) -> Void = { _ in }
+    /// ⌘X: đã copy chữ đang chọn; gọi với vùng chọn (UTF-16) để xoá nó khỏi dòng lệnh đang soạn.
+    var onCut: (NSRange) -> Void = { _ in }
     var onFiles: ([URL]) -> Void = { _ in }
     var onText: (String, Int) -> Void = { _, _ in }
     var onZoom: (CGFloat) -> Void = { _ in }
@@ -280,6 +282,7 @@ struct TerminalTextView: NSViewRepresentable {
         var onKey: (NSEvent) -> Void = { _ in }
         var onFocus: () -> Void = {}
         var onClick: (Int) -> Void = { _ in }
+        var onCut: (NSRange) -> Void = { _ in }
         var onFiles: ([URL]) -> Void = { _ in }
         var onText: (String, Int) -> Void = { _, _ in }
         var onZoom: (CGFloat) -> Void = { _ in }
@@ -371,6 +374,13 @@ struct TerminalTextView: NSViewRepresentable {
                   event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return }
             onClick(idx)
         }
+        /// ⌘X: copy chữ đang chọn rồi xoá nó khỏi dòng lệnh (không có vùng chọn thì không làm gì).
+        override func cut(_ sender: Any?) {
+            let r = selectedRange()
+            guard r.length > 0 else { return }
+            copy(sender)
+            onCut(r)
+        }
         override func magnify(with event: NSEvent) { onZoom(event.magnification) }
         // Lúc chờ: mũi tên thường thay cho con trỏ chữ (I).
         override func resetCursorRects() {
@@ -443,6 +453,7 @@ struct TerminalTextView: NSViewRepresentable {
             switch event.charactersIgnoringModifiers {
             case "v": followTyping(); onKey(event); return true
             case "c": copy(nil); return true
+            case "x": cut(nil); return true
             case "a": selectAll(nil); return true
             default: return false
             }
@@ -467,6 +478,7 @@ struct TerminalTextView: NSViewRepresentable {
         tv.onKey = onKey
         tv.onFocus = onFocus
         tv.onClick = onClick
+        tv.onCut = onCut
         tv.onFiles = onFiles
         tv.onText = onText
         tv.onZoom = onZoom
@@ -530,6 +542,7 @@ struct TerminalTextView: NSViewRepresentable {
         tv.onKey = onKey
         tv.onFocus = onFocus
         tv.onClick = onClick
+        tv.onCut = onCut
         tv.onFiles = onFiles
         tv.onText = onText
         tv.onZoom = onZoom

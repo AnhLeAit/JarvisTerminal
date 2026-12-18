@@ -170,6 +170,15 @@ pub unsafe extern "C" fn jb_terminal_click(e: *mut JbEngine, row: i32, col: i32)
     eng!(e).terminal_click(row.max(0) as usize, col.max(0) as usize);
 }
 
+/// Xoá phần chọn (cột ô `from`..`to` trên dòng `row`) khỏi dòng lệnh đang soạn (sau khi đã copy).
+///
+/// # Safety
+/// Như `jb_tick`.
+#[no_mangle]
+pub unsafe extern "C" fn jb_terminal_cut(e: *mut JbEngine, row: i32, from: i32, to: i32) {
+    eng!(e).terminal_cut(row.max(0) as usize, from.max(0) as usize, to.max(0) as usize);
+}
+
 /// Đóng tab `index` (tính từ 0). Chỉ số sai thì bỏ qua.
 ///
 /// # Safety

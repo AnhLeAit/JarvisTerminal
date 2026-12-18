@@ -1601,6 +1601,32 @@ final class Brain {
         focusTick += 1
     }
 
+    /// ⌘X: chữ đã được copy; xoá vùng chọn `range` (UTF-16 trong chữ đang hiển thị) khỏi dòng lệnh đang soạn:
+    /// đưa con trỏ tới cuối vùng chọn rồi gửi Backspace đúng số ký tự. Chỉ làm khi vùng chọn nằm trên dòng của con trỏ.
+    func terminalCut(_ range: NSRange) {
+        guard session != nil, range.length > 0, !styledRuns.isEmpty else { return }
+        let lines = styledRuns.map(\.text).joined().components(separatedBy: "\n")
+        func locate(_ index: Int) -> (line: Int, col: Int) {
+            var start = 0, line = 0
+            while line < lines.count - 1, start + (lines[line] as NSString).length < index {
+                start += (lines[line] as NSString).length + 1
+                line += 1
+            }
+            return (line, max(0, index - start))
+        }
+        let from = locate(range.location), to = locate(NSMaxRange(range))
+        guard from.line == to.line, from.line < lines.count, let cur = cursorPosition(lines), cur.line == from.line else { return }
+        let ns = lines[from.line] as NSString
+        let lo = min(from.col, ns.length), hi = min(to.col, ns.length)
+        let n = (ns.substring(with: NSRange(location: lo, length: max(0, hi - lo))) as String).count
+        guard n > 0 else { return }
+        seekTask?.cancel()
+        moveColumn(in: lines[from.line], from: cur.col, to: to.col)
+        for _ in 0..<min(n, 2000) { session?.sendKey([127]) }
+        typed = 0
+        focusTick += 1
+    }
+
     /// Gửi ←/→ theo số ký tự (không phải UTF-16) giữa hai cột trên cùng một dòng.
     private func moveColumn(in line: String, from a: Int, to b: Int) {
         let ns = line as NSString
