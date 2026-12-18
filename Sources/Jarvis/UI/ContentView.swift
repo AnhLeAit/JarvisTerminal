@@ -411,6 +411,8 @@ struct TerminalTextView: NSViewRepresentable {
             let r = selectedRange()
             guard r.length > 0 else { return }
             copy(sender)
+            shiftAnchor = nil
+            setSelectedRange(NSRange(location: r.location, length: 0))   // bỏ tô chọn ở vùng chữ vừa xoá
             onCut(r)
         }
         override func magnify(with event: NSEvent) { onZoom(event.magnification) }
@@ -442,7 +444,9 @@ struct TerminalTextView: NSViewRepresentable {
                event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
                 followTyping()
                 shiftAnchor = nil
-                onCut(selectedRange())
+                let r = selectedRange()
+                setSelectedRange(NSRange(location: r.location, length: 0))   // bỏ tô chọn ở vùng chữ vừa xoá
+                onCut(r)
                 return
             }
             // Shift + ←/→/Home/End: con trỏ thật di chuyển như thường, vùng từ chỗ bắt đầu tới con trỏ được chọn.
