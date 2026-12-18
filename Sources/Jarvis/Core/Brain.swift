@@ -332,7 +332,9 @@ final class Brain {
                 if e.type == .keyDown, e.modifierFlags.contains(.command) {
                     self.commandChord()
                     // Mọi tổ hợp ⌘ (⌘C, ⌘T, ⌘←…) đều hiện hiệu ứng phím; giữ phím thì chỉ hiện một lần.
-                    if !e.isARepeat, e.window?.canBecomeMain == true { self.flash(Self.chordLabel(e), window: e.window) }
+                    if !e.isARepeat, e.window?.canBecomeMain == true,
+                       !((e.window?.firstResponder as? TerminalTextView.KeyTextView)?.selectedRange().length ?? 0 > 0
+                         && e.charactersIgnoringModifiers == "x") { self.flash(Self.chordLabel(e), window: e.window) }
                 }
                 if e.type == .keyDown, e.window != nil, e.window === self.mainWindow, self.tabShortcut(e) { swallow = true; return }
                 // Đang nghe lệnh: Enter = gửi lệnh ngay, không chờ im lặng (không gửi Enter vào terminal).
