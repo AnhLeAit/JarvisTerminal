@@ -46,6 +46,7 @@ import SwiftUI
         }
         var bytes: [UInt8]?
         switch e.keyCode {
+        case 36 where f.contains(.shift), 76 where f.contains(.shift): bytes = [10]   // Shift+Enter: xuống dòng, không thực thi
         case 36, 76: bytes = [13]
         case 51: bytes = [127]
         case 117: bytes = [27, 91, 51, 126]

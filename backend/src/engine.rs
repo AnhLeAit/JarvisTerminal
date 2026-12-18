@@ -787,6 +787,8 @@ impl Engine {
             NamedKey::Delete => &[27, 91, 51, 126],
             NamedKey::Escape => &[27],
             NamedKey::Backspace => &[127],
+            // Shift+Enter: xuống dòng (LF, như Ctrl+J), không thực thi lệnh.
+            NamedKey::Enter if shift => &[10],
             NamedKey::Enter => &[13],
             NamedKey::Tab if shift => &[27, 91, 90],
             NamedKey::Tab => &[9],

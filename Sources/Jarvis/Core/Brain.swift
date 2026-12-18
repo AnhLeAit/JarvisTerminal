@@ -1523,6 +1523,7 @@ final class Brain {
         }
         var bytes: [UInt8]?
         switch e.keyCode {
+        case 36 where f.contains(.shift), 76 where f.contains(.shift): bytes = [10]   // Shift+Enter: xuống dòng, không thực thi
         case 36, 76: bytes = [13]; typed = 0; speaker.stop(); if phase != .off { phase = .working }; armWorkingTimeout()
         case 51: bytes = [127]; typed = max(0, typed - 1)
         case 117: bytes = [27, 91, 51, 126]
