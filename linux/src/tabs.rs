@@ -99,7 +99,7 @@ pub struct TabBar {
     on_action: Rc<dyn Fn(TabAction)>,
     /// Nhãn menu chuột phải (chia phải, chia xuống, bỏ chia) và đang chia màn hình hay không.
     menu: RefCell<([String; 3], bool)>,
-    /// Tab đã nằm trong một ô của màn hình chia: hiện ở góc trên trái của ô, không lặp lại trên thanh này.
+    /// Tab ẩn khỏi thanh (hiện không dùng: từ 2 ô trở lên cả thanh bị ẩn); giữ để thanh hỗ trợ ẩn từng tab.
     hidden: RefCell<Vec<bool>>,
 }
 
@@ -254,11 +254,6 @@ impl TabBar {
     /// Nhãn menu chuột phải: [Chia sang phải, Chia xuống dưới, Bỏ chia màn hình], và đang chia hay không.
     pub fn set_menu(&self, labels: [String; 3], split: bool) {
         *self.menu.borrow_mut() = (labels, split);
-    }
-
-    /// Đặt các tab ẩn khỏi thanh (đã nằm trong ô chia). Gọi trước `update`.
-    pub fn set_hidden(&self, hidden: Vec<bool>) {
-        *self.hidden.borrow_mut() = hidden;
     }
 
     fn is_hidden(hidden: &[bool], i: usize) -> bool {

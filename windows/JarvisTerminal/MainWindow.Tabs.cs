@@ -84,6 +84,8 @@ public sealed partial class MainWindow
                 if (!CyclePane(shift ? -1 : 1)) Native.jb_select_tab(E, (cur + (shift ? n - 1 : 1)) % n);
                 break;
             case VirtualKey.T when !shift:
+                // Đang chia: tab mới vào nhóm của ô đang mở (ngay sau tab đó).
+                if (_layout != null) _newBeside = ActiveItem;
                 Native.jb_new_tab(E);
                 break;
             case VirtualKey.W when !shift:
@@ -98,6 +100,7 @@ public sealed partial class MainWindow
         }
         e.Handled = true;
         Refresh();
+        _newBeside = null;
     }
 
     /// <summary>
@@ -361,6 +364,9 @@ public sealed partial class MainWindow
     /// <summary>Gọi sau khi bố cục ô đổi: ẩn / hiện các tab trên thanh cho khớp.</summary>
     void SyncTabVisibility()
     {
+        // Từ 2 ô trở lên: mỗi ô có thanh tab và nút + riêng, bỏ thanh tab trên cùng (như macOS).
+        var barVis = _layout != null ? Visibility.Collapsed : Visibility.Visible;
+        if (TabBar.Visibility != barVis) TabBar.Visibility = barVis;
         string sig = _layout == null ? "" : string.Join(",", LeavesOf(_layout).Select(x => x.Uid));
         if (sig == _paneTabSig) return;
         _paneTabSig = sig;

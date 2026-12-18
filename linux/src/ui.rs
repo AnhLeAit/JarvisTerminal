@@ -197,6 +197,14 @@ impl Ui {
         self.refresh_force();
     }
 
+    /// Nút + của một ô (và Ctrl+T khi đang chia): tab mới vào nhóm của ô đang hiện tab `beside` và hiện trong chính ô đó.
+    pub fn new_tab_beside(self: &Rc<Self>, beside: usize) {
+        self.engine.borrow_mut().new_tab();
+        let count = self.engine.borrow().snapshot().tabs.len();
+        self.split.add_beside(beside, count.saturating_sub(1));
+        self.refresh_force();
+    }
+
     /// Tab `i` sắp bị động cơ đóng: bỏ ô của nó khỏi màn hình chia (gọi trước `Engine::close_tab`).
     pub fn tab_closing(&self, i: usize) {
         self.split.on_closed(i);
@@ -319,11 +327,9 @@ impl Ui {
                     let Some(ui) = uc2.borrow().as_ref().and_then(|w| w.upgrade()) else { return };
                     match ev {
                         SplitEvent::Focus(tab) => ui.select_tab(tab),
-                        SplitEvent::Remove(tab) => {
-                            let count = ui.engine.borrow().snapshot().tabs.len();
-                            ui.split.remove_pane(tab, count);
-                            ui.refresh_force();
-                        }
+                        SplitEvent::Close(tab) => crate::dialogs::confirm_close_tab(&ui, tab),
+                        SplitEvent::NewTab(beside) => ui.new_tab_beside(beside),
+                        SplitEvent::Refresh => ui.refresh_force(),
                     }
                 },
             )
@@ -432,7 +438,14 @@ impl Ui {
                         return;
                     }
                     TabAction::Select(i) => ui.engine.borrow_mut().select_tab(i),
-                    TabAction::New => ui.engine.borrow_mut().new_tab(),
+                    TabAction::New => {
+                        if ui.split.is_split() {
+                            let active = ui.active_tab();
+                            ui.new_tab_beside(active);
+                            return;
+                        }
+                        ui.engine.borrow_mut().new_tab()
+                    }
                     TabAction::Move(from, to) => {
                         ui.engine.borrow_mut().move_tab(from, to);
                         ui.split.on_swapped(from, to);
@@ -1188,7 +1201,15 @@ impl Ui {
                     e.select_tab(next.unwrap_or(if back { (active + count - 1) % count } else { (active + 1) % count }));
                 }
                 _ if shift => return glib::Propagation::Proceed,
-                gdk::Key::t | gdk::Key::T => e.new_tab(),
+                gdk::Key::t | gdk::Key::T => {
+                    // Đang chia màn hình: tab mới vào nhóm của ô đang mở.
+                    if ui.split.is_split() {
+                        drop(e);
+                        ui.new_tab_beside(active);
+                        return glib::Propagation::Stop;
+                    }
+                    e.new_tab()
+                }
                 gdk::Key::w | gdk::Key::W => {
                     drop(e);
                     crate::dialogs::confirm_close_tab(&ui, active);
@@ -1269,8 +1290,9 @@ impl Ui {
         }
         *self.tabs_sig.borrow_mut() = sig;
         self.tabs.set_menu([self.tr("Chia sang phải", "Split Right"), self.tr("Chia xuống dưới", "Split Down"), self.tr("Bỏ chia màn hình", "Unsplit")], split);
-        self.split.set_texts(&self.tr("Kéo để đổi kích thước", "Drag to resize"), &self.tr("Bỏ ô này khỏi màn hình chia (tab vẫn còn)", "Remove this pane from the split (the tab stays open)"));
-        self.tabs.set_hidden((0..s.tabs.len()).map(|i| leaves.contains(&i)).collect());
+        self.split.set_texts(&self.tr("Kéo để đổi kích thước", "Drag to resize"), &self.tr("Tab mới trong ô này", "New tab in this pane"), &self.tr("Đóng tab (Ctrl+W)", "Close tab (Ctrl+W)"));
+        // Từ 2 ô trở lên không còn thanh tab phía trên: mỗi ô có thanh tab riêng (như macOS).
+        self.tabs.widget.set_visible(!split);
         self.tabs.update(&s.tabs, s.active_tab, &self.tr("Đóng tab (Ctrl+W)", "Close tab (Ctrl+W)"), &self.tr("Tab mới (Ctrl+T)", "New tab (Ctrl+T)"));
     }
 

@@ -439,6 +439,9 @@ headerbar.glass-header {
   padding: 0 6px 0 10px;
   border-radius: 8px 8px 0 0;
 }
+/* Tab chưa hiện trong ô: nền đậm như phần còn lại của thanh, rê chuột thì đậm hơn; tab đang hiện không nền (liền với terminal). */
+.pane-tab.idle { background: alpha(currentColor, 0.06); }
+.pane-tab.idle:hover { background: alpha(currentColor, 0.12); }
 .pane-title { font-size: 12px; opacity: 0.6; }
 .pane-title.active { font-weight: 600; opacity: 1; }
 button.pane-close {
@@ -449,6 +452,15 @@ button.pane-close {
   border-radius: 4px;
 }
 button.pane-close image { -gtk-icon-size: 8px; }
+/* Nút + cuối thanh tab của ô (thêm tab vào chính ô đó). */
+button.pane-plus {
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  margin: 0 4px;
+  border-radius: 999px;
+}
+button.pane-plus image { -gtk-icon-size: 10px; }
 
 /* Thanh ngăn: vùng bấm 10 px, thanh mảnh 4 px có ba chấm ở giữa; sáng màu nhấn khi rê chuột / đang kéo. */
 .split-bar {
