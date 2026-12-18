@@ -305,11 +305,13 @@ struct TerminalTextView: NSViewRepresentable {
         }
         private var isFocused: Bool { window?.isKeyWindow == true && window?.firstResponder === self }
 
-        // MARK: Shift + ←/→/Home/End: chọn chữ trên dòng lệnh
+        // MARK: Shift + ←/→/↑/↓/Home/End: chọn chữ trên dòng lệnh
         /// Vị trí con trỏ lúc bắt đầu chọn bằng bàn phím (dòng, cột UTF-16 trong chữ đang hiển thị).
         private var shiftAnchor: (line: Int, col: Int)?
         private func isShiftSelectKey(_ e: NSEvent) -> Bool {
-            [123, 124, 115, 119].contains(e.keyCode) && e.modifierFlags.intersection([.command, .control, .option, .shift]) == .shift
+            let f = e.modifierFlags.intersection([.command, .control, .option, .shift])
+            if f == .shift { return [123, 124, 125, 126, 115, 119].contains(e.keyCode) }
+            return f == [.command, .shift] && (e.keyCode == 123 || e.keyCode == 124)   // ⇧⌘←/→: chọn tới đầu / cuối dòng
         }
         /// Vị trí chèn (UTF-16) của ô (dòng, cột); cột vượt cuối dòng thì dừng ở cuối dòng.
         private func index(line: Int, col: Int) -> Int? {
@@ -456,7 +458,7 @@ struct TerminalTextView: NSViewRepresentable {
                 onKey(event)
                 return
             }
-            if !event.modifierFlags.contains(.command) { clearShiftSelection() }
+            if !event.modifierFlags.contains(.command) || event.keyCode == 123 || event.keyCode == 124 { clearShiftSelection() }
             // ⌘ + phím (trừ ⌘V dán) không gõ gì vào terminal: giữ nguyên chỗ đang xem.
             if !event.modifierFlags.contains(.command) || event.charactersIgnoringModifiers == "v" { followTyping() }
             if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control)

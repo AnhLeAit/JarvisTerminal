@@ -351,9 +351,9 @@ public sealed class TerminalCanvas : Grid
         };
         bool isModifier = e.Key is VirtualKey.Shift or VirtualKey.LeftShift or VirtualKey.RightShift
             or VirtualKey.Control or VirtualKey.LeftControl or VirtualKey.RightControl or VirtualKey.Menu or VirtualKey.LeftMenu or VirtualKey.RightMenu;
-        if (shift && !ctrl && !alt && e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Home or VirtualKey.End)
+        if (shift && !ctrl && !alt && e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down or VirtualKey.Home or VirtualKey.End)
         {
-            // Shift + ←/→/Home/End: con trỏ thật di chuyển như thường, vùng từ chỗ bắt đầu tới con trỏ được chọn.
+            // Shift + ←/→/↑/↓/Home/End: con trỏ thật di chuyển như thường, vùng từ chỗ bắt đầu tới con trỏ được chọn.
             if (_kbAnchor == null && _cursor is { } c0) _kbAnchor = (c0.Row, c0.Col);
             if (OnNamedKey?.Invoke(code, true) == true) { e.Handled = true; _scroll = 0; }
             return;

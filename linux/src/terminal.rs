@@ -152,7 +152,7 @@ impl Terminal {
             }
             if let Some(t) = me_keys.upgrade() {
                 let plain = !shift && !ctrl && !alt;
-                if shift && !ctrl && !alt && matches!(named, Some(NamedKey::Left | NamedKey::Right | NamedKey::Home | NamedKey::End)) {
+                if shift && !ctrl && !alt && matches!(named, Some(NamedKey::Left | NamedKey::Right | NamedKey::Up | NamedKey::Down | NamedKey::Home | NamedKey::End)) {
                     t.begin_kb_selection();
                 } else if plain && matches!(named, Some(NamedKey::Delete | NamedKey::Backspace)) && t.kb_anchor.get().is_some() {
                     // Đang chọn bằng Shift + mũi tên: Delete / Backspace xoá đúng vùng chọn (như Ctrl+X nhưng không copy).
