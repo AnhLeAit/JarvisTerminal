@@ -145,6 +145,14 @@ impl Terminal {
                 gdk::Key::ISO_Left_Tab => Some(NamedKey::BackTab),
                 _ => None,
             };
+            // Ctrl+←/→ về đầu / cuối dòng đang soạn (như ⌘←/→ trên macOS); thêm Shift thì chọn tới đó.
+            let line_jump = ctrl && !alt && matches!(named, Some(NamedKey::Left | NamedKey::Right));
+            let named = if line_jump {
+                Some(if matches!(named, Some(NamedKey::Left)) { NamedKey::Home } else { NamedKey::End })
+            } else {
+                named
+            };
+            let ctrl = ctrl && !line_jump;
             if matches!(named, Some(NamedKey::Up | NamedKey::Down)) {
                 if let Some(t) = me_keys.upgrade() {
                     t.force_bottom_until.set(Some(Instant::now() + Duration::from_secs(1)));

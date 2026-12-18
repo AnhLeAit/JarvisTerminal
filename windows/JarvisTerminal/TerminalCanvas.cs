@@ -349,9 +349,13 @@ public sealed class TerminalCanvas : Grid
             VirtualKey.Tab => shift ? 14 : 13,
             _ => 0,
         };
+        // Ctrl+←/→ về đầu / cuối dòng đang soạn (như ⌘←/→ trên macOS); thêm Shift thì chọn tới đó.
+        bool lineJump = ctrl && !alt && e.Key is VirtualKey.Left or VirtualKey.Right;
+        VirtualKey key = e.Key;
+        if (lineJump) { key = e.Key == VirtualKey.Left ? VirtualKey.Home : VirtualKey.End; code = key == VirtualKey.Home ? 5 : 6; ctrl = false; }
         bool isModifier = e.Key is VirtualKey.Shift or VirtualKey.LeftShift or VirtualKey.RightShift
             or VirtualKey.Control or VirtualKey.LeftControl or VirtualKey.RightControl or VirtualKey.Menu or VirtualKey.LeftMenu or VirtualKey.RightMenu;
-        if (shift && !ctrl && !alt && e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down or VirtualKey.Home or VirtualKey.End)
+        if (shift && !ctrl && !alt && key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down or VirtualKey.Home or VirtualKey.End)
         {
             // Shift + ←/→/↑/↓/Home/End: con trỏ thật di chuyển như thường, vùng từ chỗ bắt đầu tới con trỏ được chọn.
             if (_kbAnchor == null && _cursor is { } c0) _kbAnchor = (c0.Row, c0.Col);
