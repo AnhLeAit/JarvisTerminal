@@ -503,7 +503,8 @@ struct TerminalTextView: NSViewRepresentable {
         }
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             guard window?.firstResponder === self, event.modifierFlags.contains(.command) else { return false }
-            if event.keyCode == 123 || event.keyCode == 124 { onKey(event); return true }   // ⌘← / ⌘→
+            // ⌘← / ⌘→ (về đầu / cuối dòng) và ⇧⌘← / ⇧⌘→ (chọn tới đó): đi qua keyDown để xử lý vùng chọn.
+            if event.keyCode == 123 || event.keyCode == 124 { keyDown(with: event); return true }
             switch event.charactersIgnoringModifiers {
             case "v": followTyping(); onKey(event); return true
             case "c": copy(nil); return true
