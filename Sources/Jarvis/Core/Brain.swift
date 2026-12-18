@@ -77,6 +77,8 @@ final class Brain {
     /// Tab đang được kéo ra khỏi thanh tab để thả vào khung terminal.
     var dockDrag: DockDrag?
     @ObservationIgnored var paneFrames: [UUID: CGRect] = [:]
+    /// Khung (toàn cục) của các tab trên thanh tab của từng ô, để kéo đổi chỗ trong nhóm.
+    @ObservationIgnored var paneChipFrames: [UUID: CGRect] = [:]
     var tab: TerminalTab { tabs[min(activeTab, tabs.count - 1)] }
     @ObservationIgnored private var genCounter = 0
     var screenText: String { get { tab.screenText } set { tab.screenText = newValue } }
@@ -1037,6 +1039,14 @@ final class Brain {
     /// Đưa tab `id` thành tab đang mở (ô chứa nó được chọn).
     func focusPane(_ id: UUID) {
         if let i = tabs.firstIndex(where: { $0.id == id }), i != activeTab { selectTab(i) }
+    }
+
+    /// Kéo tab `id` trên thanh tab của ô tới chỗ tab `other` (cùng nhóm): đổi thứ tự trong nhóm.
+    func moveInGroup(_ id: UUID, to other: UUID) {
+        guard id != other, let g = paneGroups.firstIndex(where: { $0.contains(id) && $0.contains(other) }),
+              let k = paneGroups[g].firstIndex(of: other) else { return }
+        paneGroups[g].removeAll { $0 == id }
+        paneGroups[g].insert(id, at: k)
     }
 
     /// Các tab cùng ô với tab `id` (theo thứ tự trên thanh tab của ô).

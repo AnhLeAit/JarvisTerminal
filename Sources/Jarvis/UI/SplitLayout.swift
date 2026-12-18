@@ -271,7 +271,7 @@ struct TerminalPane: View {
             }
             PanePlusButton(fg: fg) { brain.newPane(beside: tab.id) }
                 .padding(.leading, 4)
-                .help(brain.tr("Terminal mới cạnh ô này (⌘T)", "New terminal beside this pane (⌘T)"))
+                .help(brain.tr("Tab mới trong ô này (⌘T)", "New tab in this pane (⌘T)"))
             Spacer(minLength: 0)
         }
         .frame(height: 28, alignment: .bottom)
@@ -317,11 +317,28 @@ private struct PaneTabChip: View {
         .background(UnevenRoundedRectangle(topLeadingRadius: 8, topTrailingRadius: 8)
             .fill(fg.opacity(shown ? (paneActive ? 0.14 : 0.08) : (hover ? 0.06 : 0))))
         .contentShape(Rectangle())
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { brain.paneChipFrames[tab.id] = $0 }
         .onHover { hover = $0 }
         .onTapGesture { if let i = brain.tabs.firstIndex(where: { $0.id == tab.id }) { brain.selectTab(i) } }
         .gesture(
             DragGesture(minimumDistance: 6, coordinateSpace: .global)
-                .onChanged { v in brain.dockDrag = DockDrag(tab: tab.id, point: v.location) }
+                .onChanged { v in
+                    // Kéo ngang trên thanh tab: đổi chỗ trong nhóm. Kéo xuống / ra xa: thả vào ô để chia lại.
+                    let away = abs(v.translation.height)
+                    if away > 28 || (brain.dockDrag != nil && away > 14) {
+                        brain.dockDrag = DockDrag(tab: tab.id, point: v.location)
+                    } else {
+                        brain.dockDrag = nil
+                        let x = v.location.x
+                        if let other = brain.group(of: tab.id).first(where: { id in
+                            guard id != tab.id, let r = brain.paneChipFrames[id] else { return false }
+                            // Qua giữa tab bên cạnh thì đổi chỗ (không lắc qua lại ở mép).
+                            return x > r.minX + r.width * 0.25 && x < r.maxX - r.width * 0.25
+                        }) {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) { brain.moveInGroup(tab.id, to: other) }
+                        }
+                    }
+                }
                 .onEnded { _ in
                     let docked = brain.dockDrag.map { brain.finishDock($0) } ?? false
                     brain.dockDrag = nil
