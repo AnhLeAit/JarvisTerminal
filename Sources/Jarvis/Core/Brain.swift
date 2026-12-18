@@ -71,6 +71,9 @@ final class Brain {
     private(set) var activeTab = 0
     /// Bố cục chia màn hình (nil = chỉ hiện tab đang mở). Mọi lá đều là tab có thật; tab đang mở luôn nằm trong cây.
     var paneRoot: PaneNode?
+    /// Đang chia: mỗi ô là một nhóm tab (ô hiện một tab, các tab khác của nhóm nằm trên thanh tab của ô).
+    /// Chia lần đầu thì tab kéo ra thành nhóm riêng, các tab còn lại chung một nhóm.
+    var paneGroups: [[UUID]] = []
     /// Tab đang được kéo ra khỏi thanh tab để thả vào khung terminal.
     var dockDrag: DockDrag?
     @ObservationIgnored var paneFrames: [UUID: CGRect] = [:]
@@ -931,8 +934,17 @@ final class Brain {
         guard tabs.indices.contains(i) else { return }
         if i != activeTab {
             let old = tab
-            // Đang chia màn hình mà tab chọn chưa hiện: nó thay tab ở ô đang mở.
-            if let r = paneRoot, !r.contains(tabs[i].id) { paneRoot = r.replacing(old.id, with: .leaf(tabs[i].id)) }
+            // Đang chia màn hình mà tab chọn chưa hiện: nó thay tab đang hiện trong ô của nhóm nó
+            // (không thuộc nhóm nào thì vào nhóm của ô đang mở).
+            if let r = paneRoot, !r.contains(tabs[i].id) {
+                let id = tabs[i].id
+                if let g = paneGroups.first(where: { $0.contains(id) }), let shown = g.first(where: { r.contains($0) }) {
+                    paneRoot = r.replacing(shown, with: .leaf(id))
+                } else {
+                    paneRoot = r.replacing(old.id, with: .leaf(id))
+                    if let g = paneGroups.firstIndex(where: { $0.contains(old.id) }) { paneGroups[g].append(id) } else { paneGroups.append([old.id, id]) }
+                }
+            }
             // Rời tab đang bận: báo khi nó xong việc.
             old.watchFinish = old.sessionRunning && Core.cliBusy(old.screenText)
             old.alertedPrompt = Core.cliQuestion(old.screenText, vi: lang == .vi) ?? ""
@@ -980,11 +992,16 @@ final class Brain {
         if tabs.count == 1 { closeSession(); return }
         let wasActive = i == activeTab
         if wasActive { speaker.stop(); pendingSpeech.removeAll(); cancelReply(); queuedSend?.cancel() }
+        // Đang chia: ô của tab này chuyển sang tab kế bên trong nhóm (nhóm còn tab khác).
+        let next = paneRoot != nil ? leaveGroup(tabs[i].id) : nil
         tabs[i].stop()
         tabs.remove(at: i)
         if i < activeTab || activeTab >= tabs.count { activeTab = max(0, activeTab - 1) }
         normalizeLayout()
-        if wasActive { selectTab(activeTab); defaults.set(tab.workingDir, forKey: "cwd") }
+        if wasActive {
+            if let next, let j = tabs.firstIndex(where: { $0.id == next }) { activeTab = j }
+            selectTab(activeTab); defaults.set(tab.workingDir, forKey: "cwd")
+        }
         focusTick += 1
     }
 
@@ -1010,12 +1027,41 @@ final class Brain {
         if let i = tabs.firstIndex(where: { $0.id == id }), i != activeTab { selectTab(i) }
     }
 
-    /// Thả tab `id` vào cạnh `edge` của ô `target` (giữa = thay tab của ô đó).
+    /// Các tab cùng ô với tab `id` (theo thứ tự trên thanh tab của ô).
+    func group(of id: UUID) -> [UUID] { paneGroups.first { $0.contains(id) } ?? [id] }
+
+    /// Đưa tab `id` ra khỏi nhóm của nó. Ô đang hiện nó mà nhóm còn tab khác thì hiện tab kế bên (trả về tab đó).
+    @discardableResult private func leaveGroup(_ id: UUID) -> UUID? {
+        guard let g = paneGroups.firstIndex(where: { $0.contains(id) }) else { return nil }
+        let members = paneGroups[g]
+        var next: UUID?
+        if let r = paneRoot, r.contains(id), members.count > 1, let k = members.firstIndex(of: id) {
+            next = members[k > 0 ? k - 1 : k + 1]
+            paneRoot = r.replacing(id, with: .leaf(next!))
+        }
+        paneGroups[g].removeAll { $0 == id }
+        paneGroups.removeAll { $0.isEmpty }
+        return next
+    }
+
+    /// Thả tab `id` vào cạnh `edge` của ô `target` (giữa = vào nhóm của ô đó và hiện ra).
     func dock(_ id: UUID, onto target: UUID, edge: DockEdge) {
         guard id != target, tabs.contains(where: { $0.id == id }), tabs.contains(where: { $0.id == target }) else { return }
-        let root = paneRoot ?? .leaf(target)
-        guard root.contains(target) else { return }
-        paneRoot = root.docking(id, onto: target, edge: edge)
+        if paneRoot == nil {
+            // Chia lần đầu: tab kéo ra thành ô riêng, các tab còn lại chung một nhóm ở ô kia.
+            paneGroups = [tabs.map(\.id).filter { $0 != id }]
+            paneRoot = .leaf(target)
+        } else {
+            leaveGroup(id)
+        }
+        guard let root = paneRoot, root.contains(target) else { return }
+        if edge == .center {
+            if let g = paneGroups.firstIndex(where: { $0.contains(target) }) { paneGroups[g].append(id) } else { paneGroups.append([target, id]) }
+            paneRoot = root.replacing(target, with: .leaf(id))
+        } else {
+            paneGroups.append([id])
+            paneRoot = root.docking(id, onto: target, edge: edge)
+        }
         normalizeLayout()
         focusPane(id)
         focusTick += 1
@@ -1024,15 +1070,21 @@ final class Brain {
     /// Chia: đặt tab `id` cạnh ô đang mở. Chính tab đang mở (chưa chia): đặt nó cạnh tab kế bên.
     func split(_ id: UUID, edge: DockEdge) {
         if id == tab.id {
-            guard paneRoot == nil, let partner = splitPartner(of: id) else { return }
+            guard let partner = splitPartner(of: id) else { return }
             dock(id, onto: partner, edge: edge)
         } else {
             dock(id, onto: tab.id, edge: edge)
         }
     }
 
-    /// Tab ghép cùng khi chia màn hình bằng chính tab đang mở: tab bên trái nó, không có thì bên phải.
+    /// Tab ở lại khi kéo chính tab đang hiện ra một cạnh: tab bên trái nó, không có thì bên phải
+    /// (đang chia: trong nhóm của ô nó; nhóm chỉ có nó thì nil).
     func splitPartner(of id: UUID) -> UUID? {
+        if paneRoot != nil {
+            let members = group(of: id)
+            guard members.count > 1, let k = members.firstIndex(of: id) else { return nil }
+            return members[k > 0 ? k - 1 : k + 1]
+        }
         guard let i = tabs.firstIndex(where: { $0.id == id }), tabs.count > 1 else { return nil }
         return tabs[i > 0 ? i - 1 : i + 1].id
     }
@@ -1045,7 +1097,7 @@ final class Brain {
         focusTick += 1
     }
 
-    func unsplit() { paneRoot = nil; focusTick += 1 }
+    func unsplit() { paneRoot = nil; paneGroups = []; focusTick += 1 }
 
     func setRatio(_ sid: UUID, _ r: CGFloat) { paneRoot = paneRoot?.settingRatio(sid, r) }
 
@@ -1062,11 +1114,20 @@ final class Brain {
         guard var r = paneRoot else { return }
         let ids = Set(tabs.map(\.id))
         for l in r.leaves where !ids.contains(l) {
-            guard let n = r.removing(l) else { paneRoot = nil; return }
+            guard let n = r.removing(l) else { paneRoot = nil; paneGroups = []; return }
             r = n
         }
         let ls = r.leaves
-        if ls.count < 2 { paneRoot = nil } else { paneRoot = r }
+        if ls.count < 2 { paneRoot = nil; paneGroups = [] } else { paneRoot = r }
+        if paneRoot != nil {
+            // Nhóm chỉ giữ tab còn mở; mỗi ô có nhóm; tab chưa thuộc nhóm nào vào nhóm của ô đang mở.
+            paneGroups = paneGroups.map { $0.filter(ids.contains) }.filter { !$0.isEmpty }
+            for l in ls where !paneGroups.contains(where: { $0.contains(l) }) { paneGroups.append([l]) }
+            let home = ls.contains(tab.id) ? tab.id : ls[0]
+            for t in tabs where !paneGroups.contains(where: { $0.contains(t.id) }) {
+                if let g = paneGroups.firstIndex(where: { $0.contains(home) }) { paneGroups[g].append(t.id) }
+            }
+        }
         guard let first = ls.first else { return }
         if !ls.contains(tab.id), let i = tabs.firstIndex(where: { $0.id == first }) { selectTab(i) }
     }

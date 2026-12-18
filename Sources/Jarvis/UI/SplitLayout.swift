@@ -84,7 +84,7 @@ extension Brain {
               let r = paneFrames[shown], r.width > 0, r.height > 0 else { return nil }
         var id = shown
         if id == d.tab {
-            guard paneRoot == nil, let partner = splitPartner(of: d.tab) else { return nil }
+            guard let partner = splitPartner(of: d.tab) else { return nil }
             id = partner
         }
         let fx = (d.point.x - r.minX) / r.width, fy = (d.point.y - r.minY) / r.height
@@ -261,33 +261,15 @@ struct TerminalPane: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { brain.paneFrames[tab.id] = $0 }
     }
 
-    /// Tab của ô, nằm ở góc trên trái của chính ô đó (kiểu tab Chrome, bo hai góc trên).
+    /// Thanh tab của ô: mọi tab trong nhóm của ô (tab đang hiện nổi lên), rồi nút +.
     private var header: some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(tab.attention ? Color.orange : (tab.sessionRunning ? Color.green : fg.opacity(0.25)))
-                    .frame(width: 7, height: 7)
-                Text(tab.title)
-                    .font(.system(size: 12, weight: active ? .semibold : .medium))
-                    .foregroundStyle(fg.opacity(active ? 1 : 0.6))
-                    .lineLimit(1).truncationMode(.middle)
-                // Không còn thanh tab trên cùng: (x) đóng hẳn tab như ở thanh tab (đang chạy phiên thì hỏi trước).
-                Button { if let i = brain.tabs.firstIndex(where: { $0.id == tab.id }) { brain.confirmCloseTab(i) } } label: {
-                    Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(fg.opacity(0.55))
-                        .frame(width: 16, height: 16)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(brain.tr("Đóng tab (⌘W)", "Close tab (⌘W)"))
+        let members = brain.group(of: tab.id).compactMap { id in brain.tabs.first { $0.id == id } }
+        return HStack(spacing: 2) {
+            ForEach(members, id: \.id) { t in
+                PaneTabChip(brain: brain, tab: t, shown: t.id == tab.id, paneActive: active, fg: fg)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .frame(maxWidth: 230)
-            .background(UnevenRoundedRectangle(topLeadingRadius: 8, topTrailingRadius: 8).fill(fg.opacity(active ? 0.14 : 0.06)))
             PanePlusButton(fg: fg) { brain.newPane(beside: tab.id) }
-                .padding(.leading, 6)
+                .padding(.leading, 4)
                 .help(brain.tr("Terminal mới cạnh ô này (⌘T)", "New terminal beside this pane (⌘T)"))
             Spacer(minLength: 0)
         }
@@ -295,6 +277,57 @@ struct TerminalPane: View {
         .background(fg.opacity(0.04))
         .contentShape(Rectangle())
         .onTapGesture { brain.focusPane(tab.id) }
+    }
+}
+
+/// Một tab trên thanh tab của ô: bấm để hiện, (x) đóng, kéo ra một cạnh / sang ô khác để chia lại.
+private struct PaneTabChip: View {
+    @Bindable var brain: Brain
+    let tab: TerminalTab
+    let shown: Bool          // tab đang hiện trong ô
+    let paneActive: Bool     // ô đang gõ
+    let fg: Color
+    @State private var hover = false
+
+    var body: some View {
+        let lit = shown && paneActive
+        HStack(spacing: 6) {
+            Circle()
+                .fill(tab.attention ? Color.orange : (tab.sessionRunning ? Color.green : fg.opacity(0.25)))
+                .frame(width: 7, height: 7)
+            Text(tab.title)
+                .font(.system(size: 12, weight: lit ? .semibold : .medium))
+                .foregroundStyle(fg.opacity(lit ? 1 : shown ? 0.75 : 0.55))
+                .lineLimit(1).truncationMode(.middle)
+            // Không còn thanh tab trên cùng: (x) đóng hẳn tab như ở thanh tab (đang chạy phiên thì hỏi trước).
+            Button { if let i = brain.tabs.firstIndex(where: { $0.id == tab.id }) { brain.confirmCloseTab(i) } } label: {
+                Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(fg.opacity(0.55))
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .opacity(shown || hover ? 1 : 0)
+            .help(brain.tr("Đóng tab (⌘W)", "Close tab (⌘W)"))
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .frame(maxWidth: 200)
+        .background(UnevenRoundedRectangle(topLeadingRadius: 8, topTrailingRadius: 8)
+            .fill(fg.opacity(shown ? (paneActive ? 0.14 : 0.08) : (hover ? 0.06 : 0))))
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .onTapGesture { if let i = brain.tabs.firstIndex(where: { $0.id == tab.id }) { brain.selectTab(i) } }
+        .gesture(
+            DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                .onChanged { v in brain.dockDrag = DockDrag(tab: tab.id, point: v.location) }
+                .onEnded { _ in
+                    let docked = brain.dockDrag.map { brain.finishDock($0) } ?? false
+                    brain.dockDrag = nil
+                    if !docked, let i = brain.tabs.firstIndex(where: { $0.id == tab.id }) { brain.selectTab(i) }
+                }
+        )
+        .help(tab.workingDir)
     }
 }
 
