@@ -289,31 +289,48 @@ private struct PaneTabChip: View {
     let paneActive: Bool     // ô đang gõ
     let fg: Color
     @State private var hover = false
+    @State private var hoverClose = false
 
     var body: some View {
         let lit = shown && paneActive
-        HStack(spacing: 6) {
+        let index = brain.tabs.firstIndex { $0.id == tab.id }
+        HStack(spacing: 7) {
+            // Chấm trạng thái bên trái: cam = đang chờ trả lời, xanh = đang chạy phiên.
             Circle()
                 .fill(tab.attention ? Color.orange : (tab.sessionRunning ? Color.green : fg.opacity(0.25)))
                 .frame(width: 7, height: 7)
             Text(tab.title)
                 .font(.system(size: 12, weight: lit ? .semibold : .medium))
-                .foregroundStyle(fg.opacity(lit ? 1 : shown ? 0.75 : 0.55))
+                .foregroundStyle(fg.opacity(lit ? 1 : shown ? 0.8 : 0.6))
                 .lineLimit(1).truncationMode(.middle)
-            // Không còn thanh tab trên cùng: (x) đóng hẳn tab như ở thanh tab (đang chạy phiên thì hỏi trước).
-            Button { if let i = brain.tabs.firstIndex(where: { $0.id == tab.id }) { brain.confirmCloseTab(i) } } label: {
-                Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(fg.opacity(0.55))
-                    .frame(width: 16, height: 16)
-                    .contentShape(Rectangle())
+            Spacer(minLength: 0)
+            // Gợi ý ⌘1…⌘9 như thanh tab trên cùng; tab đang hiện hoặc rê chuột thì thay bằng nút đóng.
+            ZStack {
+                if let index, index < 9, !(shown || hover) {
+                    Text("⌘\(index + 1)")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(fg.opacity(0.5))
+                }
+                // Nút đóng kính lỏng: rê chuột vào thì nền đỏ, dấu x trắng. Đang chạy phiên thì hỏi trước.
+                Button { if let i = brain.tabs.firstIndex(where: { $0.id == tab.id }) { brain.confirmCloseTab(i) } } label: {
+                    Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(hoverClose ? Color.white : fg.opacity(0.7))
+                        .frame(width: 18, height: 18)
+                        .background { Circle().fill(Color.red.opacity(hoverClose ? 0.9 : 0)) }
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.clear.interactive(), in: .circle)
+                .onHover { hoverClose = $0 }
+                .animation(.easeOut(duration: 0.12), value: hoverClose)
+                .opacity(shown || hover ? 1 : 0)
+                .help(brain.tr("Đóng tab (⌘W)", "Close tab (⌘W)"))
             }
-            .buttonStyle(.plain)
-            .opacity(shown || hover ? 1 : 0)
-            .help(brain.tr("Đóng tab (⌘W)", "Close tab (⌘W)"))
+            .frame(width: 24)
         }
-        .padding(.horizontal, 10)
+        .padding(.leading, 12).padding(.trailing, 5)
         .frame(height: 26)
-        .frame(maxWidth: 200)
+        .frame(minWidth: 110, maxWidth: 200)
         .background(UnevenRoundedRectangle(topLeadingRadius: 8, topTrailingRadius: 8)
             .fill(fg.opacity(shown ? (paneActive ? 0.14 : 0.08) : (hover ? 0.06 : 0))))
         .contentShape(Rectangle())
