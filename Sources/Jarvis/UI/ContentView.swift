@@ -88,7 +88,7 @@ struct ContentView: View {
     }
 
     private var controls: some View {
-        GlassEffectContainer(spacing: 14) {
+        GlassEffectContainer(spacing: 4) {     // < khoảng cách HStack (8) để các nút kính không chảy dính vào nhau
             HStack(spacing: 8) {
                 GlassButton(symbol: "steeringwheel", active: brain.manualMode, highlight: .orange) { brain.toggleManualMode(); brain.focusTick += 1 }
                     .help(brain.tr("Vô lăng: tự điều khiển, tắt cả mic lẫn loa. Bấm lần nữa để bật lại.", "Steering wheel: manual control, mutes both mic and speaker. Click again to restore."))
