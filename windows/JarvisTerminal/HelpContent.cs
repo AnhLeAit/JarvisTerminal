@@ -264,7 +264,7 @@ internal static class HelpContent
             [
                 new Bullets([
                     B("**Cài đặt › Chung › Giao diện:** Theo hệ thống, Tối, Sáng.", "**Settings › General › Appearance:** System, Dark, Light."),
-                    B("**Hiệu ứng phím vừa nhấn:** huy hiệu phím hiện ngắn giữa cửa sổ khi Jarvis hoặc bạn nhấn phím (tắt được trong Cài đặt).", "**Key Press Animation:** a key badge flashes in the middle of the window when Jarvis or you press a key (can be turned off in Settings)."),
+                    B("**Hiệu ứng phím vừa nhấn:** huy hiệu phím hiện ngắn giữa vùng terminal khi Jarvis hoặc bạn nhấn phím (tắt được trong Cài đặt).", "**Key Press Animation:** a key badge flashes in the middle of the terminal area when Jarvis or you press a key (can be turned off in Settings)."),
                     B("Nền cực quang đổi màu theo trạng thái của Jarvis.", "The aurora background changes colour with Jarvis's state."),
                 ]),
             ]),

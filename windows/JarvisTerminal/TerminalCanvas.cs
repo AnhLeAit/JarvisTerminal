@@ -128,6 +128,9 @@ public sealed class TerminalCanvas : Grid
 
     string Lang => _s?.Settings.Lang ?? "vi";
 
+    /// <summary>Số cột vừa khung ở cỡ chữ hiện tại (đổi cỡ chữ thì số ký tự mỗi dòng đổi theo).</summary>
+    public int Cols => _cellW > 0 && ActualWidth > 0 ? Math.Clamp((int)Math.Floor((ActualWidth - Pad * 2) / _cellW), 20, 500) : 110;
+
     int VisibleRows => Math.Max(1, (int)((ActualHeight - Pad * 2) / _cellH));
 
     int FirstRow => Math.Max(0, _rows.Count - VisibleRows - _scroll);

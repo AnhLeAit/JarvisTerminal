@@ -19,11 +19,13 @@ enum Phase {
     case off, listening, capturing, working, speaking
 }
 
-/// Một phím / lệnh vừa được đưa vào terminal, hiện giữa màn hình rồi mờ dần.
+/// Một phím / lệnh vừa được đưa vào terminal, hiện giữa cửa sổ nhận phím rồi mờ dần.
 struct KeyFlash: Identifiable {
     let id = UUID()
     let label: String
     var wide = false
+    /// Cửa sổ nhận phím; nil = cửa sổ chính.
+    weak var window: NSWindow?
 }
 
 struct Message: Identifiable {
@@ -330,13 +332,13 @@ final class Brain {
                 if e.type == .keyDown, e.modifierFlags.contains(.command) {
                     self.commandChord()
                     // Mọi tổ hợp ⌘ (⌘C, ⌘T, ⌘←…) đều hiện hiệu ứng phím; giữ phím thì chỉ hiện một lần.
-                    if !e.isARepeat, e.window?.canBecomeMain == true { self.flash(Self.chordLabel(e)) }
+                    if !e.isARepeat, e.window?.canBecomeMain == true { self.flash(Self.chordLabel(e), window: e.window) }
                 }
                 if e.type == .keyDown, e.window != nil, e.window === self.mainWindow, self.tabShortcut(e) { swallow = true; return }
                 // Đang nghe lệnh: Enter = gửi lệnh ngay, không chờ im lặng (không gửi Enter vào terminal).
                 if e.type == .keyDown, e.keyCode == 36 || e.keyCode == 76, self.phase == .capturing,
                    e.window?.canBecomeMain == true, e.modifierFlags.intersection([.command, .control, .option]).isEmpty {
-                    if !e.isARepeat { self.flash("⏎"); self.listener.finishNow() }
+                    if !e.isARepeat { self.flash("⏎", window: e.window); self.listener.finishNow() }
                     swallow = true
                     return
                 }
@@ -364,7 +366,7 @@ final class Brain {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if e.window?.canBecomeMain == true {
-                    if added.contains(.control) { self.flash("⌃") }
+                    if added.contains(.control) { self.flash("⌃", window: e.window) }
                 }
                 self.commandFlags(e)
             }
@@ -705,6 +707,7 @@ final class Brain {
         let s = PTYSession(command: "\"$SHELL\" -i", cwd: workingDir) { [weak self, weak t] ev in if let t { self?.onPTY(ev, tab: t, gen: gen) } }
         session = s
         sessionRunning = s != nil
+        if let s, t.cols != 110 { s.resize(cols: t.cols) }
         guard let s else { errorText = tr("Không mở được terminal", "Could not start terminal"); return }
         if phase != .off { phase = .working }
         armWorkingTimeout()
@@ -1076,8 +1079,13 @@ final class Brain {
         } else {
             leaveGroup(id)
         }
-        guard let root = paneRoot, root.contains(target) else { return }
+        guard var root = paneRoot, root.contains(target) else { return }
         if edge == .center {
+            // Tab đang là ô riêng (nhóm của nó chỉ có nó, đã bị xoá ở trên): bỏ luôn ô đó, không để lá trùng.
+            if root.contains(id) {
+                guard let rest = root.removing(id), rest.contains(target) else { return }
+                root = rest
+            }
             if let g = paneGroups.firstIndex(where: { $0.contains(target) }) { paneGroups[g].append(id) } else { paneGroups.append([target, id]) }
             paneRoot = root.replacing(target, with: .leaf(id))
         } else {
@@ -1478,9 +1486,9 @@ final class Brain {
         }
     }
 
-    func flash(_ label: String, wide: Bool = false) {
+    func flash(_ label: String, wide: Bool = false, window: NSWindow? = nil) {
         if !wide && !showKeyFlash { return }
-        let f = KeyFlash(label: label, wide: wide)
+        let f = KeyFlash(label: label, wide: wide, window: window === mainWindow ? nil : window)
         flashes.append(f)
         if flashes.count > 4 { flashes.removeFirst() }
         Task { @MainActor [weak self] in

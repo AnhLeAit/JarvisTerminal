@@ -35,12 +35,9 @@ fn qr(t: &gdk::Texture, width: i32) -> gtk::Widget {
     adw::Clamp::builder().maximum_size(width).tightening_threshold(width).child(&pic).halign(gtk::Align::Center).build().upcast()
 }
 
-/// Nút “☕ Coffee” và thẻ mời cà phê (MoMo / VietQR hoặc Wise), dựng lại khi đổi ngôn ngữ.
+/// Nút ly cà phê động và thẻ mời cà phê (MoMo / VietQR hoặc Wise), dựng lại khi đổi ngôn ngữ.
 pub fn build_coffee(ui: &Rc<Ui>, btn: &gtk::MenuButton) {
-    let label = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    label.append(&gtk::Image::from_icon_name("jarvis-coffee-symbolic"));
-    label.append(&gtk::Label::new(Some("Coffee")));
-    btn.set_child(Some(&label));
+    btn.set_child(Some(&crate::coffee_icon::new()));
     btn.set_tooltip_text(Some(&ui.tr("Mời mình ly cà phê", "Buy me a coffee")));
 
     // Rộng 340 như CoffeeView của bản macOS (308 + lề 16 mỗi bên).

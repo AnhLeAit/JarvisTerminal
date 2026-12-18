@@ -431,17 +431,14 @@ headerbar.glass-header {
 .pane-border.active {
   border: 2px solid alpha(@accent_bg_color, 0.9);
 }
-.pane-header {
-  padding: 0;
-  background: alpha(currentColor, 0.04);
-}
+/* Tab của ô không tô nền: cùng màu với terminal bên dưới; phần thanh còn lại (.pane-fill) hơi đậm hơn. */
+.pane-header { padding: 0; }
+.pane-fill { background: alpha(currentColor, 0.06); }
 .pane-tab {
   min-height: 26px;
   padding: 0 6px 0 10px;
   border-radius: 8px 8px 0 0;
-  background: alpha(currentColor, 0.06);
 }
-.pane-header.active .pane-tab { background: alpha(currentColor, 0.14); }
 .pane-title { font-size: 12px; opacity: 0.6; }
 .pane-title.active { font-weight: 600; opacity: 1; }
 button.pane-close {

@@ -62,6 +62,11 @@ impl Pty {
         }
     }
 
+    /// Đặt số cột của terminal (khi cỡ chữ hoặc cỡ khung đổi).
+    pub fn resize(&self, cols: u16) {
+        unsafe { core::jv_resize(self.handle, cols) };
+    }
+
     pub fn send_raw(&self, bytes: &[u8]) {
         unsafe { core::jv_send_raw(self.handle, bytes.as_ptr(), bytes.len()) };
     }

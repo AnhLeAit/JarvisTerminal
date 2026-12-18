@@ -203,6 +203,17 @@ pub unsafe extern "C" fn jb_move_tab(e: *mut JbEngine, from: i32, to: i32) {
     }
 }
 
+/// Báo số cột vừa khung của tab `tab` (từ 0); phiên đang chạy được đổi cỡ ngay.
+///
+/// # Safety
+/// Như `jb_tick`.
+#[no_mangle]
+pub unsafe extern "C" fn jb_set_tab_cols(e: *mut JbEngine, tab: i32, cols: i32) {
+    if tab >= 0 && cols > 0 {
+        eng!(e).set_tab_cols(tab as usize, cols.min(u16::MAX as i32) as u16);
+    }
+}
+
 /// Báo các tab đang hiện (chia màn hình), theo chỉ số từ 0; snapshot kèm `panes` cho các tab đó.
 ///
 /// # Safety

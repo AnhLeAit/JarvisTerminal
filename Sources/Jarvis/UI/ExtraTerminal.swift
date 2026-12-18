@@ -6,6 +6,7 @@ import SwiftUI
     var runs: [ANSI.Run] = []
     var focusTick = 0
     var zoom = 1.0
+    @ObservationIgnored var cols = 110
     var composing = ""
     var onExit: () -> Void = {}
     let cwd: String
@@ -28,6 +29,8 @@ import SwiftUI
         default: break
         }
     }
+
+    func resize(cols: Int) { session?.resize(cols: cols) }
 
     func stop() { session?.stop(); session = nil }
 
@@ -119,6 +122,10 @@ struct ExtraTerminalView: View {
                         onText: { term.text($0, deleting: $1) },
                         onZoom: { term.zoom = min(4, max(0.5, term.zoom * (1 + Double($0)))) },
                         onCompose: { term.composing = $0 })
+                    .onChange(of: TerminalTextView.cols(width: geo.size.width, fs: fs), initial: true) { _, c in
+                        term.cols = c
+                        term.resize(cols: c)
+                    }
                     .overlay(alignment: .bottomLeading) {
                         if !term.composing.isEmpty {
                             Text(term.composing)
@@ -128,6 +135,11 @@ struct ExtraTerminalView: View {
                                 .padding(10)
                                 .allowsHitTesting(false)
                         }
+                    }
+                    // Hiệu ứng phím hiện giữa vùng terminal của cửa sổ này.
+                    .overlay {
+                        ZStack { ForEach(brain.flashes.filter { $0.window != nil && $0.window === term.window }) { KeyBadge(flash: $0) } }
+                            .allowsHitTesting(false)
                     }
                 }
                 Divider().opacity(0.3)

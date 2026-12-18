@@ -58,6 +58,14 @@ final class PTYSession {
         }
     }
 
+    /// Đặt số cột của terminal (cỡ chữ hoặc cỡ cửa sổ đổi).
+    func resize(cols: Int) {
+        sendQueue.async { [weak self] in
+            guard let h = self?.handle else { return }
+            jv_resize(h, UInt16(clamping: cols))
+        }
+    }
+
     func stop() {
         sendQueue.sync {
             if let h = handle { jv_stop(h) }

@@ -76,6 +76,8 @@
                     </Grid.RowDefinitions>
                     <!-- Vùng các ô terminal (một ô, hoặc cây ô khi chia màn hình): dựng trong MainWindow.Split.cs. -->
                     <Grid x:Name="SplitHost" />
+                    <!-- Huy hiệu phím: lớp vẽ trên vùng terminal (không phủ cả cửa sổ), không nhận chuột. -->
+                    <canvas:CanvasControl x:Name="Badges" ClearColor="Transparent" IsHitTestVisible="False" />
                     <Rectangle Grid.Row="1" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Opacity="0.6" />
                     <Grid Grid.Row="2" Padding="14,6" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
@@ -138,7 +140,7 @@
             </Grid>
 
             <!-- Hàng nút dưới -->
-            <Grid x:Name="BottomRow" Grid.Row="3" ColumnSpacing="8" SizeChanged="BottomRow_SizeChanged">
+            <Grid x:Name="BottomRow" Grid.Row="3" ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
@@ -203,11 +205,8 @@
                     <ToggleButton x:Name="EnButton" Content="EN" Width="36" Height="26" Padding="0" FontSize="12" CornerRadius="13" Margin="0,0,3,0" VerticalAlignment="Center" Click="Lang_Click" Tag="en" BorderThickness="0" />
                 </StackPanel>
                 <!-- Bấm: thẻ mời cà phê dạng TeachingTip có mũi tên chỉ vào nút (như popover của bản macOS). -->
-                <Button x:Name="CoffeeButton" Grid.Column="7" Style="{StaticResource GlassButton}" Padding="12,0" Click="CoffeeButton_Click">
-                    <StackPanel x:Name="CoffeeContent" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                        <local:IconView Icon="coffee" Size="13" />
-                        <TextBlock x:Name="CoffeeLabel" Text="Coffee" FontSize="12" VerticalAlignment="Center" FontWeight="Medium" />
-                    </StackPanel>
+                <Button x:Name="CoffeeButton" Grid.Column="7" Style="{StaticResource GlassButton}" Padding="0" Width="32" Click="CoffeeButton_Click">
+                    <local:CoffeeIcon />
                 </Button>
                 <!-- Bấm: bảng cài đặt nhanh. Ctrl+, (như ⌘, trên bản macOS) mở cửa sổ Cài đặt đầy đủ, gắn trong MainWindow.xaml.cs. -->
                 <Button x:Name="SettingsButton" Grid.Column="8" Style="{StaticResource GlassButton}" Click="SettingsButton_Click">
@@ -238,8 +237,5 @@
                 <TextBlock x:Name="DockLabelText" FontSize="12" FontWeight="Medium" />
             </Border>
         </Canvas>
-
-        <!-- Huy hiệu phím: lớp vẽ trên cùng, không nhận chuột. -->
-        <canvas:CanvasControl x:Name="Badges" ClearColor="Transparent" IsHitTestVisible="False" />
     </Grid>
 </Window>

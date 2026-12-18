@@ -19,6 +19,8 @@ import Foundation
     /// Mã phiên (duy nhất trên mọi tab): bỏ qua sự kiện muộn của phiên cũ.
     @ObservationIgnored var gen = 0
     @ObservationIgnored var termCursor: (line: Int, col: Int, visible: Bool)?
+    /// Số cột vừa khung hiện tại (theo cỡ chữ và độ rộng); gửi cho PTY mỗi khi đổi.
+    @ObservationIgnored var cols = 110
     @ObservationIgnored var typed = 0
     @ObservationIgnored var lastScreenAt = Date.distantPast
     // Tự duyệt (xem `Brain.scheduleAutoApprove`).

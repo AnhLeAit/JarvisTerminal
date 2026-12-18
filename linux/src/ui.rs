@@ -212,7 +212,7 @@ impl Ui {
         let tint = Rc::new(RefCell::new(Tint::new()));
 
         let window = adw::ApplicationWindow::builder().application(app).title("JarvisTerminal").default_width(1000.max(MIN_WIDTH)).default_height(800.max(MIN_HEIGHT)).build();
-        // Bề rộng tối thiểu để hàng nút dưới (Coffee đã co về icon) không bị cắt:
+        // Bề rộng tối thiểu để hàng nút dưới (Coffee là nút tròn) không bị cắt:
         // 6 nút tròn 32 (vô lăng, âm lượng, lệnh, trợ lý, Coffee, cài đặt) = 192
         // + thư mục (12+12 đệm, icon 14, cách 8, nhãn tối thiểu ≈ 8 ký tự ≈ 60) ≈ 106
         // + VI/EN 2×36 + 6 = 78 + 8 khoảng cách × 8 = 64 + lề 2×16 = 32  → ≈ 472; chừa chỗ cho nhãn thư mục và Coffee: 620.
@@ -383,7 +383,7 @@ impl Ui {
         lang_box.append(&vi_btn);
         lang_box.append(&en_btn);
 
-        let coffee_btn = gtk::MenuButton::builder().valign(gtk::Align::Center).css_classes(["glass", "pill"]).build();
+        let coffee_btn = gtk::MenuButton::builder().valign(gtk::Align::Center).css_classes(["glass", "circular-coffee"]).build();
         let settings_btn = icon_button("jarvis-gear-symbolic", "");
 
         let controls = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -396,41 +396,6 @@ impl Ui {
         controls.append(&lang_box);
         controls.append(&coffee_btn);
         controls.append(&settings_btn);
-
-        // Coffee tự co: đủ chỗ thì “icon + Coffee”, thiếu thì chỉ icon tròn 44 px.
-        // Mỗi lần bề rộng hàng (hoặc nút âm lượng ẩn / hiện) đổi: bật nhãn, đo bề rộng tự nhiên
-        // của cả hàng, nếu lớn hơn chỗ được cấp thì ẩn nhãn.
-        {
-            let (coffee, vol) = (coffee_btn.clone(), volume_btn.clone());
-            let last = std::cell::Cell::new((-1, false, 0usize));
-            controls.add_tick_callback(move |c, _| {
-                // Thành phần thứ 3: nhận biết nút Coffee vừa được dựng lại (đổi ngôn ngữ).
-                let key = (c.width(), vol.is_visible(), coffee.child().map_or(0, |w| w.as_ptr() as usize));
-                if key != last.get() && key.0 > 0 {
-                    last.set(key);
-                    let set = |full: bool| {
-                        coffee.set_widget_name(if full { "coffee-full" } else { "coffee-icon" });
-                        if let Some(b) = coffee.child().and_then(|b| b.downcast::<gtk::Box>().ok()) {
-                            // Icon-only: bỏ hẳn nhãn khỏi layout, bỏ khoảng cách, icon căn giữa.
-                            if let Some(l) = b.last_child() {
-                                l.set_visible(full);
-                            }
-                            b.set_spacing(if full { 6 } else { 0 });
-                            b.set_halign(gtk::Align::Center);
-                        }
-                        coffee.set_valign(gtk::Align::Center);
-                        if full { coffee.remove_css_class("circular-coffee") } else { coffee.add_css_class("circular-coffee") }
-                        if full { coffee.add_css_class("pill") } else { coffee.remove_css_class("pill") }
-                    };
-                    set(true);
-                    let (_, nat, _, _) = c.measure(gtk::Orientation::Horizontal, -1);
-                    if nat > key.0 {
-                        set(false);
-                    }
-                }
-                glib::ControlFlow::Continue
-            });
-        }
 
         let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_start(16).margin_end(16).margin_bottom(10).margin_top(4).build();
         // Panel file bên phải terminal (trượt ra / vào), bo nhỏ hơn khung terminal.
@@ -515,7 +480,7 @@ impl Ui {
         toolbar.add_top_bar(&header);
         toolbar.set_content(Some(&content));
 
-        // Huy hiệu phím: lớp vẽ trên cùng, không nhận chuột.
+        // Huy hiệu phím: lớp vẽ trên vùng terminal, không nhận chuột.
         let badges = gtk::DrawingArea::builder().can_target(false).hexpand(true).vexpand(true).build();
         let flashes: Rc<RefCell<Vec<(FlashView, Instant)>>> = Rc::new(RefCell::new(vec![]));
         {
@@ -549,7 +514,8 @@ impl Ui {
         root.set_measure_overlay(&toolbar, true);
         root.add_overlay(&strip);
         root.add_overlay(&float_box);
-        root.add_overlay(&badges);
+        // Huy hiệu phím chỉ hiện giữa vùng terminal.
+        split.widget.add_overlay(&badges);
         window.set_content(Some(&root));
 
         {
@@ -1059,6 +1025,17 @@ impl Ui {
         if !self.split.render(&s, (accent.0, accent.1, accent.2)) {
             self.term.update(&s, (accent.0, accent.1, accent.2));
         }
+        // Báo số cột vừa khung cho engine để PTY đổi cỡ theo cỡ chữ / cỡ cửa sổ.
+        let cols = self.split.pane_cols();
+        let mut e = self.engine.borrow_mut();
+        if cols.is_empty() {
+            e.set_tab_cols(s.active_tab, self.term.cols());
+        } else {
+            for (tab, c) in cols {
+                e.set_tab_cols(tab, c);
+            }
+        }
+        drop(e);
 
         self.cmd_entry.set_placeholder_text(Some(&if s.session_running {
             self.tr("Lệnh cho Jarvis: dừng, làm đi, trạng thái, gõ …, xuống 2 lần…", "Jarvis command: stop, do it, status, type …, down 2 times…")

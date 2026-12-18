@@ -49,6 +49,8 @@ public sealed partial class MainWindow
         public Grid Header = new();
         /// <summary>Tab của ô, nằm ở góc trên trái của ô (kiểu tab Chrome, bo hai góc trên).</summary>
         public Border Chip = new();
+        /// <summary>Phần thanh tiêu đề bên phải tab: hơi đậm hơn terminal (tab không tô nên liền một màu với terminal).</summary>
+        public Border Fill = new();
         public Ellipse Dot = new();
         public TextBlock Title = new();
         public Button Close = new();
@@ -337,12 +339,13 @@ public sealed partial class MainWindow
         chipRow.Children.Add(p.Title);
         chipRow.Children.Add(p.Close);
         p.Chip.Child = chipRow;
-        p.Chip.Height = 26;
         p.Chip.MaxWidth = 230;
         p.Chip.Padding = new Thickness(10, 0, 6, 0);
         p.Chip.CornerRadius = new CornerRadius(8, 8, 0, 0);
         p.Chip.HorizontalAlignment = HorizontalAlignment.Left;
-        p.Chip.VerticalAlignment = VerticalAlignment.Bottom;
+        p.Chip.VerticalAlignment = VerticalAlignment.Stretch;
+        Grid.SetColumn(p.Fill, 1);
+        p.Header.Children.Add(p.Fill);
         p.Header.Children.Add(p.Chip);
         p.Header.Tapped += (_, _) => FocusPane(item);
 
@@ -519,8 +522,9 @@ public sealed partial class MainWindow
         p.Frame.BorderThickness = new Thickness(active ? 2 : 1);
         p.Frame.Padding = new Thickness(active ? 0 : 1);
         p.Frame.BorderBrush = active ? WithAlpha(accent, 0xE6) : WithAlpha(fg, 0x4D);
-        p.Header.Background = WithAlpha(fg, (byte)0x0A);
-        p.Chip.Background = WithAlpha(fg, active ? (byte)0x24 : (byte)0x10);
+        p.Header.Background = new SolidColorBrush(Colors.Transparent);   // Header cần nền để nhận Tapped
+        p.Fill.Background = WithAlpha(fg, 0x10);
+        p.Chip.Background = new SolidColorBrush(Colors.Transparent);
         var tab = tabIndex >= 0 && tabIndex < Snap.Tabs.Count ? Snap.Tabs[tabIndex] : null;
         p.Title.Text = tab?.Title ?? p.Item.Text;
         p.Title.FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
@@ -577,6 +581,8 @@ public sealed partial class MainWindow
             else if (s.Panes.Find(x => x.Tab == i) is { } pv) { p.Term.Update(s, pv.Rows, pv.Cursor); p.HasData = true; }
             else if (!p.HasData) p.Term.Update(s, NoRows, null);
             StylePane(p, split, i == ai, i);
+            // Số cột vừa khung: engine đổi cỡ PTY theo cỡ chữ / cỡ ô.
+            Native.jb_set_tab_cols(E, i, p.Term.Cols);
         }
 
         SyncTabVisibility();
@@ -615,7 +621,8 @@ public sealed partial class MainWindow
             double fx = (pt.X - origin.X) / w, fy = (pt.Y - origin.Y) / h;
             double m = Math.Min(Math.Min(fx, 1 - fx), Math.Min(fy, 1 - fy));
             DockEdge edge;
-            if (m > 0.3) edge = DockEdge.Center;
+            // Thả lên thanh tiêu đề của ô (28 px trên cùng) = thay tab của ô đó, như thả vào giữa.
+            if (m > 0.3 || (_layout != null && pt.Y - origin.Y < 28)) edge = DockEdge.Center;
             else if (m == fx) edge = DockEdge.Left;
             else if (m == 1 - fx) edge = DockEdge.Right;
             else if (m == fy) edge = DockEdge.Top;

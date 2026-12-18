@@ -23,14 +23,10 @@ struct ContentView: View {
         .padding(.horizontal, brain.hideChrome ? 8 : 16)
         .padding(.top, brain.hideChrome ? 10 : 4)
         .padding(.bottom, brain.hideChrome ? 8 : 10)
-        // Rộng tối thiểu = hàng nút dưới đủ hết nút (Coffee chỉ còn biểu tượng): 44 + 232 (thư mục) + 44 × 3
+        // Rộng tối thiểu = hàng nút dưới đủ hết nút (Coffee là nút tròn): 44 + 232 (thư mục) + 44 × 3
         // + 96 (ngôn ngữ) + 44 + 44, 8 khoảng 12, cộng lề 16 × 2 = 720.
         .frame(minWidth: 620, minHeight: 480)
         .overlay { if brain.hideChrome { floatingToggle } }
-        .overlay {
-            ZStack { ForEach(brain.flashes) { KeyBadge(flash: $0) } }
-                .allowsHitTesting(false)
-        }
         .containerBackground(for: .window) { LiveAurora(brain: brain) }
         .background(WindowReader { brain.mainWindow = $0; TitlebarDoubleClick.install() })
         .task { brain.focusTick += 1; if brain.phase == .off { brain.startListening() } }
@@ -151,22 +147,14 @@ struct ContentView: View {
                 .padding(3)                 // cao 32 như các nút tròn bên cạnh
                 .glassEffect(.regular, in: .capsule)
 
-                // Nút cà phê kiểu MirrorTest: viên thuốc có chữ "Coffee", bấm mở thẻ mời cà phê (MoMo / Wise).
-                // Đủ chỗ: biểu tượng + chữ "Coffee"; chật: chỉ biểu tượng.
+                // Nút cà phê kiểu MirrorTest: nút tròn, ly cà phê đầy/cạn + khói bay; bấm mở thẻ mời cà phê (MoMo / Wise).
                 Button { showCoffee.toggle() } label: {
-                    ViewThatFits(in: .horizontal) {
-                        Label("Coffee", systemImage: "cup.and.saucer")
-                            .fixedSize()
-                            .padding(.horizontal, 12).frame(height: 32)
-                        Image(systemName: "cup.and.saucer")
-                            .frame(width: 32, height: 32)
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color.primary)
-                    .contentShape(Capsule())
+                    CoffeeIcon()
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .glassEffect(showCoffee ? .regular.tint(.white.opacity(0.12)).interactive() : .regular.interactive(), in: .capsule)
+                .glassEffect(showCoffee ? .regular.tint(.white.opacity(0.12)).interactive() : .regular.interactive(), in: .circle)
                 .help(brain.tr("Mời mình ly cà phê", "Buy me a coffee"))
                 .popover(isPresented: $showCoffee, arrowEdge: .top) { CoffeeView(brain: brain) }
 
@@ -263,6 +251,12 @@ struct GlassButton: View {
 
 /// Khung chữ terminal: chọn / copy được (kéo chuột, ⌘A, ⌘C), phím gõ vẫn chuyển thẳng vào terminal.
 struct TerminalTextView: NSViewRepresentable {
+    /// Số cột vừa một dòng ở cỡ chữ `fs` (trừ lề 14 × 2 của khung và đệm 5 × 2 của dòng): đổi cỡ chữ thì số ký tự mỗi dòng đổi theo.
+    static func cols(width: CGFloat, fs: CGFloat) -> Int {
+        let adv = NSFont.monospacedSystemFont(ofSize: fs, weight: .regular).maximumAdvancement.width
+        return max(20, Int(((width - 38) / max(adv, 1)).rounded(.down)))
+    }
+
     var text: NSAttributedString
     var focusTick: Int
     var isActive = true
@@ -513,6 +507,24 @@ struct TerminalTextView: NSViewRepresentable {
         return (p, q)
     }
 
+    /// Vị trí vùng chọn sau khi `replaced` bị thay bằng đoạn dài `newLength`. nil nếu chữ được chọn đã biến mất.
+    private static func shiftedSelection(_ sel: NSRange, replaced: NSRange, newLength: Int, total: Int) -> NSRange? {
+        let delta = newLength - replaced.length
+        let oldEnd = NSMaxRange(replaced), newEnd = replaced.location + newLength
+        var s = sel.location, e = NSMaxRange(sel)
+        if e <= replaced.location {
+            // nằm trước đoạn đổi: giữ nguyên
+        } else if s >= oldEnd {
+            s += delta; e += delta
+        } else {
+            // chồng lên đoạn đổi (ví dụ dòng trạng thái được vẽ lại): giữ nguyên phần còn tồn tại
+            s = min(s, newEnd)
+            e = e >= oldEnd ? e + delta : min(e, newEnd)
+        }
+        s = max(0, min(s, total)); e = max(0, min(e, total))
+        return e > s ? NSRange(location: s, length: e - s) : nil
+    }
+
     func updateNSView(_ sv: NSScrollView, context: Context) {
         guard let tv = sv.documentView as? KeyTextView else { return }
         tv.onKey = onKey
@@ -533,9 +545,14 @@ struct TerminalTextView: NSViewRepresentable {
             let (p, q) = Self.changedRange(old: storage, new: text)
             let oldRange = NSRange(location: p, length: storage.length - p - q)
             let newRange = NSRange(location: p, length: text.length - p - q)
+            // NSTextView làm mất vùng chọn (vẫn copy được nhưng không còn tô sáng) khi nội dung đổi: ghi nhớ rồi đặt lại.
+            let sel = tv.selectedRange()
             storage.beginEditing()
             storage.replaceCharacters(in: oldRange, with: text.attributedSubstring(from: newRange))
             storage.endEditing()
+            if sel.length > 0, let keep = Self.shiftedSelection(sel, replaced: oldRange, newLength: newRange.length, total: storage.length) {
+                if tv.selectedRange() != keep { tv.setSelectedRange(keep) }
+            }
             if atBottom || forced { tv.scrollToEndOfDocument(nil) }
             if forced { tv.forceBottomUntil = .distantPast }
         }
@@ -574,6 +591,11 @@ struct TerminalPanel: View {
     private var panel: some View {
         VStack(spacing: 0) {
             SplitArea(brain: brain, fg: fg, bg: bg)
+                // Hiệu ứng phím vừa nhấn: chỉ hiện giữa vùng terminal.
+                .overlay {
+                    ZStack { ForEach(brain.flashes.filter { $0.window == nil }) { KeyBadge(flash: $0) } }
+                        .allowsHitTesting(false)
+                }
             Divider().opacity(0.3)
             HStack(spacing: 8) {
                 if brain.sessionRunning {
@@ -1284,7 +1306,7 @@ struct AgentEditor: View {
     }
 }
 
-/// Huy hiệu kính bung ra giữa màn hình rồi nở thêm và mờ đi.
+/// Huy hiệu kính bung ra giữa cửa sổ rồi nở thêm và mờ đi.
 struct KeyBadge: View {
     let flash: KeyFlash
     @State private var scale: CGFloat = 0.4

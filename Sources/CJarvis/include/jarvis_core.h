@@ -12,6 +12,7 @@ typedef void (*JvCallback)(void *user, int32_t kind, const char *text);
 JvSession *jv_start(const char *command, const char *cwd, JvCallback cb, void *user);
 void jv_send(JvSession *s, const char *text, int32_t enter);
 void jv_send_raw(JvSession *s, const uint8_t *bytes, size_t len);
+void jv_resize(JvSession *s, uint16_t cols);
 void jv_stop(JvSession *s);
 
 /* "Bộ não" dùng chung (core/src/brain): chuỗi trả về phải giải phóng bằng jv_free; NULL = không có. */

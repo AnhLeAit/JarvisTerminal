@@ -46,6 +46,8 @@ pub struct Terminal {
     cells: RefCell<Vec<Vec<usize>>>,
     font_css: gtk::CssProvider,
     font_px: Cell<i32>,
+    /// Số cột vừa khung ở cỡ chữ hiện tại.
+    cols: Cell<u16>,
     /// Hệ số phóng chữ lấy từ cài đặt (backend), nhân với cỡ chữ tự co theo bề ngang.
     zoom: Cell<f64>,
     /// Ô con trỏ trước đó là ô trống chèn thêm (sau chữ cuối), không phải chữ có sẵn.
@@ -92,6 +94,7 @@ impl Terminal {
             cells: RefCell::new(vec![]),
             font_css,
             font_px: Cell::new(0),
+            cols: Cell::new(110),
             zoom: Cell::new(1.0),
             cursor_padded: Cell::new(false),
             force_bottom_until: Cell::new(None),
@@ -345,6 +348,11 @@ impl Terminal {
         Some((row, col + extra))
     }
 
+    /// Số cột vừa khung ở cỡ chữ hiện tại (đổi cỡ chữ thì số ký tự mỗi dòng đổi theo).
+    pub fn cols(&self) -> u16 {
+        self.cols.get()
+    }
+
     /// Co chữ để vừa 110 cột (như bản macOS), trong khoảng 8–15 px.
     pub fn fit_font(&self) {
         let w = self.scroller.width() as f64;
@@ -356,6 +364,7 @@ impl Terminal {
             self.font_px.set(px);
             self.font_css.load_from_string(&format!("textview.jarvis-term {{ font-size: {px}px; }}"));
         }
+        self.cols.set((((w - 28.0) / (px as f64 * 0.602)).floor().max(20.0) as u16).min(500));
     }
 
     fn tag(&self, r: &RunView) -> gtk::TextTag {
@@ -493,6 +502,8 @@ impl Terminal {
             }
             Some(it)
         };
+        // GtkTextBuffer làm vùng chọn co về một điểm khi đoạn chứa nó bị xoá: ghi lại (dòng, cột) để đặt lại sau khi sửa.
+        let sel = self.buffer.selection_bounds().map(|(a, b)| ((a.line(), a.line_offset()), (b.line(), b.line_offset())));
         // Trước khi sửa: bỏ tô ô con trỏ cũ (sẽ tô lại sau).
         let (a, b) = (self.buffer.start_iter(), self.buffer.end_iter());
         self.buffer.remove_tag(&self.cursor_tag, &a, &b);
@@ -550,6 +561,35 @@ impl Terminal {
                         let mut b = a;
                         b.forward_char();
                         self.buffer.apply_tag(&self.cursor_tag, &a, &b);
+                    }
+                }
+            }
+        }
+        if let Some((from, to)) = sel {
+            // Dòng trước đoạn đổi giữ nguyên, dòng sau dời theo số dòng thêm / bớt; dòng bị vẽ lại giữ vị trí cũ nếu còn dòng đó.
+            let map = |(l, c): (i32, i32), is_end: bool| -> Option<(i32, i32)> {
+                let (pi, oe, ne) = (p as i32, old_end as i32, new_end as i32);
+                if l < pi {
+                    Some((l, c))
+                } else if l >= oe {
+                    Some((l + ne - oe, c))
+                } else if l < ne {
+                    Some((l, c))
+                } else if is_end && ne > pi {
+                    Some((ne - 1, i32::MAX))
+                } else {
+                    None
+                }
+            };
+            if let (Some(f), Some(t)) = (map(from, false), map(to, true)) {
+                let at = |(l, c): (i32, i32)| {
+                    let mut it = self.buffer.iter_at_line(l)?;
+                    it.set_line_offset(c.min(it.chars_in_line()).max(0));
+                    Some(it)
+                };
+                if let (Some(ia), Some(ib)) = (at(f), at(t)) {
+                    if ia.offset() < ib.offset() {
+                        self.buffer.select_range(&ia, &ib);
                     }
                 }
             }

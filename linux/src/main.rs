@@ -2,6 +2,7 @@
 
 mod about;
 mod chrome;
+mod coffee_icon;
 mod dialogs;
 mod file_panel;
 mod help;

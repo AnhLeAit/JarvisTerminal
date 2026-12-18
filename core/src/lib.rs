@@ -37,6 +37,8 @@ enum Msg {
     Mark,
     /// Phím điều hướng (mũi tên…): không có chữ mới, chỉ báo để màn hình được cập nhật nhanh.
     Input,
+    /// Đổi số cột của màn hình giả lập (khớp với PTY).
+    Resize(u16),
     Eof,
     Stop,
 }
@@ -159,8 +161,39 @@ fn all_lines(p: &mut vt100::Parser) -> Vec<String> {
     collect_rows(p, usize::MAX, false)
 }
 
+/// Nhận dạng `ESC [ 3 J` (xoá lịch sử cuộn, `clear` gửi kèm) kể cả khi bị cắt giữa hai lần đọc.
+#[derive(Default)]
+struct ClearScrollback(usize);
+
+impl ClearScrollback {
+    const SEQ: &'static [u8] = b"\x1b[3J";
+
+    /// Đưa dữ liệu vào parser; mỗi lần gặp `ESC[3J` thì xoá lịch sử cuộn (vt100 bỏ qua mã này) rồi xử lý tiếp.
+    fn feed(&mut self, parser: &mut vt100::Parser, data: &[u8]) {
+        let mut start = 0;
+        for (i, &b) in data.iter().enumerate() {
+            if b == Self::SEQ[self.0] {
+                self.0 += 1;
+            } else {
+                self.0 = (b == Self::SEQ[0]) as usize;
+            }
+            if self.0 == Self::SEQ.len() {
+                self.0 = 0;
+                parser.process(&data[start..=i]);
+                start = i + 1;
+                let state = parser.screen().state_formatted();
+                let (rows, cols) = parser.screen().size();
+                *parser = vt100::Parser::new(rows, cols, SCROLLBACK);
+                parser.process(&state);
+            }
+        }
+        parser.process(&data[start..]);
+    }
+}
+
 fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cursor: Arc<AtomicBool>) {
     let mut parser = vt100::Parser::new(ROWS, COLS, SCROLLBACK);
+    let mut clear_sb = ClearScrollback::default();
     let mut seen: HashSet<String> = HashSet::new();
     let mut screen_dirty = false;
     let mut speak_dirty = false;
@@ -214,11 +247,15 @@ fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cur
         };
         match rx.recv_timeout(wait) {
             Ok(Msg::Data(d)) => {
-                parser.process(&d);
+                clear_sb.feed(&mut parser, &d);
                 app_cursor.store(parser.screen().application_cursor(), Ordering::Relaxed);
                 screen_dirty = true;
                 speak_dirty = true;
                 last_data = Instant::now();
+            }
+            Ok(Msg::Resize(cols)) => {
+                parser.screen_mut().set_size(ROWS, cols);
+                screen_dirty = true;
             }
             Ok(Msg::Input) => last_input = Instant::now(),
             Ok(Msg::Mark) => {
@@ -355,6 +392,17 @@ pub unsafe extern "C" fn jv_send(s: *mut Session, text: *const c_char, enter: i3
     }
 }
 
+/// Đổi số cột của terminal (số hàng giữ nguyên) khi cỡ chữ hoặc cỡ cửa sổ đổi, để chương trình bên trong xuống dòng đúng chỗ.
+#[no_mangle]
+pub unsafe extern "C" fn jv_resize(s: *mut Session, cols: u16) {
+    let Some(s) = s.as_ref() else { return };
+    let cols = cols.clamp(20, 500);
+    if let Ok(m) = s._master.lock() {
+        let _ = m.resize(PtySize { rows: ROWS, cols, pixel_width: 0, pixel_height: 0 });
+    }
+    let _ = s.tx.send(Msg::Resize(cols));
+}
+
 /// Gửi byte thô (phím điều khiển như ESC, Ctrl-C...).
 #[no_mangle]
 pub unsafe extern "C" fn jv_send_raw(s: *mut Session, bytes: *const u8, len: usize) {
@@ -425,6 +473,20 @@ mod tests {
         let (l, c, _) = cursor_pos(&mut p, SCREEN_MAX_LINES);
         assert_eq!(rows[l], "row 79");
         assert_eq!(c, 6);
+    }
+
+    #[test]
+    fn clear_command_drops_scrollback() {
+        let mut p = vt100::Parser::new(5, 20, 100);
+        let mut c = ClearScrollback::default();
+        for i in 0..30 { c.feed(&mut p, format!("row {i}\r\n").as_bytes()); }
+        assert!(collect_rows(&mut p, 100, false).len() > 5);
+        // Chuỗi `clear` của xterm-256color, bị cắt đôi giữa hai lần đọc.
+        c.feed(&mut p, b"\x1b[3");
+        c.feed(&mut p, b"J\x1b[H\x1b[2Jprompt$ ");
+        let rows = collect_rows(&mut p, 100, false);
+        assert_eq!(rows.iter().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>(), vec!["prompt$"], "{rows:?}");
+        assert_eq!(rows.len(), 5);
     }
 
     #[test]

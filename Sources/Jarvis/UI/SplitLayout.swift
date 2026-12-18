@@ -90,7 +90,9 @@ extension Brain {
         let fx = (d.point.x - r.minX) / r.width, fy = (d.point.y - r.minY) / r.height
         let m = min(fx, 1 - fx, fy, 1 - fy)
         let edge: DockEdge
-        if m > 0.3 { edge = .center }
+        // Thả lên thanh tab của ô (28 pt trên cùng) = vào nhóm của ô đó, như thả vào giữa.
+        if paneRoot != nil, d.point.y - r.minY < 28 { edge = .center }
+        else if m > 0.3 { edge = .center }
         else if m == fx { edge = .left }
         else if m == 1 - fx { edge = .right }
         else if m == fy { edge = .top }
@@ -239,6 +241,10 @@ struct TerminalPane: View {
                     cursor: tab.termCursor,
                     idle: !tab.sessionRunning && tab.screenText.isEmpty,
                     onIdleClick: { brain.focusPane(tab.id); brain.manualFocusTick += 1 })
+                .onChange(of: TerminalTextView.cols(width: geo.size.width, fs: fs), initial: true) { _, c in
+                    tab.cols = c
+                    tab.session?.resize(cols: c)
+                }
                 .overlay(alignment: .bottomLeading) {
                     if active, !brain.composing.isEmpty {
                         Text(brain.composing)
@@ -265,17 +271,20 @@ struct TerminalPane: View {
     /// Thanh tab của ô: mọi tab trong nhóm của ô (tab đang hiện nổi lên), rồi nút +.
     private var header: some View {
         let members = brain.group(of: tab.id).compactMap { id in brain.tabs.first { $0.id == id } }
-        return HStack(spacing: 2) {
+        // Nền thanh hơi đậm hơn terminal; tab đang hiện không tô nên liền một màu với terminal bên dưới.
+        let bar = fg.opacity(0.06)
+        return HStack(spacing: 0) {
             ForEach(members, id: \.id) { t in
                 PaneTabChip(brain: brain, tab: t, shown: t.id == tab.id, paneActive: active, fg: fg)
             }
             PanePlusButton(fg: fg) { brain.newPane(beside: tab.id) }
-                .padding(.leading, 4)
+                .padding(.leading, 4).padding(.trailing, 2)
+                .frame(maxHeight: .infinity)
+                .background(bar)
                 .help(brain.tr("Tab mới trong ô này (⌘T)", "New tab in this pane (⌘T)"))
-            Spacer(minLength: 0)
+            bar
         }
         .frame(height: 28, alignment: .bottom)
-        .background(fg.opacity(0.04))
         .contentShape(Rectangle())
         .onTapGesture { brain.focusPane(tab.id) }
     }
@@ -329,10 +338,10 @@ private struct PaneTabChip: View {
             .frame(width: 24)
         }
         .padding(.leading, 12).padding(.trailing, 5)
-        .frame(height: 26)
+        .frame(maxHeight: .infinity)
         .frame(minWidth: 110, maxWidth: 200)
-        .background(UnevenRoundedRectangle(topLeadingRadius: 8, topTrailingRadius: 8)
-            .fill(fg.opacity(shown ? (paneActive ? 0.14 : 0.08) : (hover ? 0.06 : 0))))
+        // Tab đang hiện: không tô, để cùng màu với terminal bên dưới. Tab khác: tô nền thanh (đậm hơn khi rê chuột).
+        .background(shown ? Color.clear : fg.opacity(hover ? 0.14 : 0.06))
         .contentShape(Rectangle())
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { brain.paneChipFrames[tab.id] = $0 }
         .onHover { hover = $0 }

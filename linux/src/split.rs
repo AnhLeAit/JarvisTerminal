@@ -334,6 +334,11 @@ impl SplitView {
         self.tree.borrow().is_some()
     }
 
+    /// Số cột vừa khung của từng ô đang hiện: (chỉ số tab, số cột).
+    pub fn pane_cols(&self) -> Vec<(usize, u16)> {
+        self.panes.borrow().iter().map(|p| (p.tab, p.term.cols())).collect()
+    }
+
     /// Chỉ số các tab đang hiện trong ô (rỗng khi chưa chia).
     pub fn leaves(&self) -> Vec<usize> {
         self.tree.borrow().as_ref().map(PaneNode::leaves).unwrap_or_default()
@@ -465,7 +470,8 @@ impl SplitView {
         }
         let (fx, fy) = ((x - r[0]) / r[2], (y - r[1]) / r[3]);
         let m = fx.min(1.0 - fx).min(fy).min(1.0 - fy);
-        let edge = if m > 0.3 {
+        // Thả lên thanh tiêu đề của ô (28 px trên cùng) = thay tab của ô đó, như thả vào giữa.
+        let edge = if m > 0.3 || (self.is_split() && y - r[1] < 28.0) {
             Edge::Center
         } else if m == fx {
             Edge::Left
@@ -618,12 +624,13 @@ impl SplitView {
         close.set_valign(gtk::Align::Center);
         close.set_tooltip_text(Some(&self.tr.borrow().1));
         // Tab của ô nằm ở góc trên trái của chính ô đó (kiểu tab Chrome, bo hai góc trên).
-        let chip = gtk::Box::builder().spacing(6).css_classes(["pane-tab"]).halign(gtk::Align::Start).valign(gtk::Align::End).build();
+        let chip = gtk::Box::builder().spacing(6).css_classes(["pane-tab"]).halign(gtk::Align::Start).valign(gtk::Align::Fill).build();
         chip.append(&dot);
         chip.append(&title);
         chip.append(&close);
         let header = gtk::Box::builder().css_classes(["pane-header"]).height_request(28).build();
         header.append(&chip);
+        header.append(&gtk::Box::builder().css_classes(["pane-fill"]).hexpand(true).build());
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         content.append(&header);
         content.append(&term.scroller);

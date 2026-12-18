@@ -59,7 +59,7 @@ public sealed partial class MainWindow
         // Vô lăng: bật thì nền cam, icon trắng, ẩn âm lượng. Theme sáng dùng cam đậm, rực hơn để nổi trên nền sáng.
         bool manual = s.Settings.ManualMode;
         VolumeButton.Visibility = manual ? Visibility.Collapsed : Visibility.Visible;
-        if (manual != _lastManual) { _lastManual = manual; UpdateCoffeeLayout(); } // nút âm lượng ẩn / hiện đổi chỗ trống của hàng
+        if (manual != _lastManual) { _lastManual = manual; }
         if (manual)
         {
             SteeringButton.Background = new SolidColorBrush(Visuals.Hex(s.Dark ? 0xff9f0au : 0xff7800u));

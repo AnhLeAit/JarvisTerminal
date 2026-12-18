@@ -214,6 +214,8 @@ pub struct Tab {
     /// Thư mục làm việc của tab.
     dir: String,
     pty: Option<Arc<Pty>>,
+    /// Số cột vừa khung hiện tại (UI báo qua `set_tab_cols`); phiên mới mở được đặt theo số này.
+    cols: u16,
     rx: Option<Receiver<Event>>,
     screen: String,
     lines: Vec<Vec<Run>>,
@@ -248,6 +250,7 @@ impl Tab {
             agent,
             dir,
             pty: None,
+            cols: 110,
             rx: None,
             screen: String::new(),
             lines: vec![],
@@ -1103,6 +1106,19 @@ impl Engine {
         self.tabs[self.active].lines.len().saturating_sub(MAX_ROWS)
     }
 
+    /// UI báo số cột vừa khung của tab `i` (đổi cỡ chữ / cỡ cửa sổ thì số ký tự mỗi dòng đổi theo). Không đổi thì bỏ qua.
+    pub fn set_tab_cols(&mut self, i: usize, cols: u16) {
+        let Some(t) = self.tabs.get_mut(i) else { return };
+        let cols = cols.clamp(20, 500);
+        if t.cols == cols {
+            return;
+        }
+        t.cols = cols;
+        if let Some(p) = &t.pty {
+            p.resize(cols);
+        }
+    }
+
     /// UI báo những tab đang hiện (chia màn hình); snapshot kèm màn hình của các tab đó.
     pub fn set_visible_tabs(&mut self, v: Vec<usize>) {
         if v != self.visible {
@@ -1303,6 +1319,9 @@ impl Engine {
         let command = if !shell { a.command.clone() } else if cfg!(windows) { "cmd".to_string() } else { "\"$SHELL\" -i".to_string() };
         match Pty::start(&command, &self.tabs[self.active].dir, tx) {
             Some(p) => {
+                if self.tabs[self.active].cols != 110 {
+                    p.resize(self.tabs[self.active].cols);
+                }
                 self.tabs[self.active].pty = Some(Arc::new(p));
                 self.tabs[self.active].rx = Some(rx);
                 self.tabs[self.active].screen.clear();

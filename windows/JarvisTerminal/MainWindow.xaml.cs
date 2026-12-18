@@ -38,7 +38,7 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(DragArea);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
-        // Bề rộng tối thiểu (DIP) để hàng nút dưới, Coffee đã co về icon, không bị cắt:
+        // Bề rộng tối thiểu (DIP) để hàng nút dưới, Coffee là nút tròn, không bị cắt:
         // 5 nút tròn 32 (vô lăng, âm lượng, lệnh, trợ lý, Coffee) + cài đặt 32 = 6×32 = 192
         // + thư mục (đệm 12+12, icon 14, cách 8, nhãn tối đa 170) = 216
         // + VI/EN 2×36 + đệm 6 = 78 + 8 khoảng cách × 8 = 64 + lề Root 2×16 = 32  → 582;
@@ -319,27 +319,6 @@ public sealed partial class MainWindow : Window
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern uint GetDpiForWindow(IntPtr hwnd);
-
-    // Coffee tự co: đủ chỗ thì “icon + Coffee”, thiếu thì chỉ icon tròn 32×32 (bỏ nhãn khỏi layout, không đệm, không cách).
-    void BottomRow_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateCoffeeLayout();
-
-    void UpdateCoffeeLayout()
-    {
-        if (BottomRow.ActualWidth <= 0) return;
-        SetCoffeeFull(true);
-        BottomRow.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-        if (BottomRow.DesiredSize.Width > BottomRow.ActualWidth) SetCoffeeFull(false);
-    }
-
-    void SetCoffeeFull(bool full)
-    {
-        CoffeeLabel.Visibility = full ? Visibility.Visible : Visibility.Collapsed;
-        CoffeeContent.Spacing = full ? 6 : 0;
-        if (full) { CoffeeButton.ClearValue(FrameworkElement.WidthProperty); CoffeeButton.Padding = new Thickness(12, 0, 12, 0); }
-        else { CoffeeButton.Width = 32; CoffeeButton.Padding = new Thickness(0); }
-        CoffeeButton.HorizontalContentAlignment = HorizontalAlignment.Center;
-        CoffeeButton.VerticalAlignment = VerticalAlignment.Center;
-    }
 
     void CoffeeButton_Click(object sender, RoutedEventArgs e) => Dialogs.ShowCoffee(this);
 
