@@ -214,7 +214,7 @@ struct TerminalPane: View {
         VStack(spacing: 0) {
             if split { header }
             GeometryReader { geo in
-                let fs = min(15, max(8, (geo.size.width - 28) / (cols * 0.602))) * brain.terminalZoom
+                let fs = min(15, max(8, (geo.size.width - 28) / (cols * 0.602))) * tab.zoom
                 TerminalTextView(
                     text: tab.styledRuns.isEmpty
                         ? NSAttributedString(
@@ -233,7 +233,8 @@ struct TerminalPane: View {
                     onClick: { brain.focusPane(tab.id); brain.terminalClick(at: $0) },
                     onFiles: { brain.focusPane(tab.id); brain.pasteFiles($0) },
                     onText: { brain.focusPane(tab.id); brain.terminalText($0, deleting: $1) },
-                    onZoom: { brain.terminalZoom = min(4, max(0.5, brain.terminalZoom * (1 + Double($0)))) },
+                    // Chụm hai ngón trên một ô: chỉ ô đó đổi cỡ chữ.
+                    onZoom: { brain.focusPane(tab.id); brain.terminalZoom = tab.zoom * (1 + Double($0)) },
                     onCompose: { brain.composing = $0 },
                     cursor: tab.termCursor,
                     idle: !tab.sessionRunning && tab.screenText.isEmpty,

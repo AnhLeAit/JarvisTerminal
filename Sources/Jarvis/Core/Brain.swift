@@ -105,7 +105,11 @@ final class Brain {
     var setupRequest = 0
     var terminalAlpha: Double { didSet { defaults.set(terminalAlpha, forKey: "termAlpha") } }
     /// Hệ số phóng chữ terminal (pinch trên trackpad), nhân với cỡ chữ tự vừa 110 cột.
-    var terminalZoom: Double { didSet { defaults.set(terminalZoom, forKey: "termZoom") } }
+    /// Cỡ chữ của tab đang gõ (mỗi tab / ô một cỡ); lưu lại làm cỡ của tab mới.
+    var terminalZoom: Double {
+        get { tab.zoom }
+        set { tab.zoom = min(4, max(0.5, newValue)); defaults.set(tab.zoom, forKey: "termZoom") }
+    }
     var flashes: [KeyFlash] = []
     var composing = ""         // chữ bộ gõ (Telex/VNI) đang soạn, chưa gửi vào terminal
     var focusTick = 0          // tăng để đưa focus về terminal
@@ -268,7 +272,6 @@ final class Brain {
         trustedDirs = defaults.stringArray(forKey: "trustedDirs") ?? []
         personalPhrases = defaults.dictionary(forKey: "personalPhrases") as? [String: [String]] ?? [:]
         terminalAlpha = defaults.object(forKey: "termAlpha") as? Double ?? 1.0
-        terminalZoom = min(4, max(0.5, defaults.object(forKey: "termZoom") as? Double ?? 1.0))
         theme = Theme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .system
         micUID = defaults.string(forKey: "micUID") ?? ""
         speaker.rate = Float(rate)

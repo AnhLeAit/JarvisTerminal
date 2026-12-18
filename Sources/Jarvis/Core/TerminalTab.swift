@@ -12,6 +12,8 @@ import Foundation
     var isShell = false
     var screenText = ""
     var styledRuns: [ANSI.Run] = []
+    /// Cỡ chữ riêng của tab (⌘+ / ⌘− / chụm hai ngón chỉ đổi tab đang gõ). Tab mới lấy cỡ vừa chỉnh gần nhất.
+    var zoom = min(4, max(0.5, UserDefaults.standard.object(forKey: "termZoom") as? Double ?? 1.0))
     /// Tab nền: CLI đang hỏi hoặc vừa xong việc. Xoá khi mở tab.
     var attention = false
     /// Mã phiên (duy nhất trên mọi tab): bỏ qua sự kiện muộn của phiên cũ.
