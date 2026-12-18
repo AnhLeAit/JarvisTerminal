@@ -916,18 +916,27 @@ final class Brain {
 
     /// Mở tab mới ở thư mục của tab đang mở, chưa chạy trợ lý nào.
     func newTab() {
-        // Đang chia màn hình (không còn thanh tab): tab mới thành một ô cạnh ô đang mở.
+        // Đang chia màn hình (không còn thanh tab): tab mới vào ô đang mở.
         if paneRoot != nil { newPane(beside: tab.id); return }
         tabs.append(TerminalTab(agent: agent, workingDir: workingDir))
         selectTab(tabs.count - 1)
     }
 
-    /// Nút + của một ô: tab mới chia đôi ô `id` theo chiều dài hơn của nó (rộng: sang phải, cao: xuống dưới).
+    /// Nút + của một ô: tab mới vào nhóm của ô `id` (ngay sau tab đó) và hiện trong chính ô đó, không chia ô mới.
     func newPane(beside id: UUID) {
-        let r = paneFrames[id] ?? .zero
         let t = TerminalTab(agent: agent, workingDir: workingDir)
         tabs.append(t)
-        dock(t.id, onto: id, edge: r.height > r.width ? .bottom : .right)
+        guard let r = paneRoot, r.contains(id) else { selectTab(tabs.count - 1); return }
+        if let g = paneGroups.firstIndex(where: { $0.contains(id) }) {
+            let k = paneGroups[g].firstIndex(of: id)!
+            paneGroups[g].insert(t.id, at: k + 1)
+        } else {
+            paneGroups.append([id, t.id])
+        }
+        paneRoot = r.replacing(id, with: .leaf(t.id))
+        normalizeLayout()
+        focusPane(t.id)
+        focusTick += 1
     }
 
     func selectTab(_ i: Int) {
