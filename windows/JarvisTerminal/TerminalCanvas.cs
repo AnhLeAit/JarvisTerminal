@@ -39,6 +39,7 @@ public sealed class TerminalCanvas : Grid
     float _zoom = 1;             // hệ số phóng chữ từ cài đặt, nhân với cỡ chữ tự co theo bề ngang
     int _scroll;                 // số dòng đã cuộn lên khỏi đáy
     (int row, int col)? _selA, _selB;
+    (int row, int col)? _kbAnchor;   // Shift + ←/→/Home/End: ô con trỏ lúc bắt đầu chọn; vùng chọn là từ đó tới con trỏ thật
     Vector2 _pressAt;
     bool _pressed;
     char _highSurrogate;
@@ -72,6 +73,7 @@ public sealed class TerminalCanvas : Grid
             var pt = e.GetCurrentPoint(this);
             if (!pt.Properties.IsLeftButtonPressed) return;
             _pressed = true;
+            _kbAnchor = null;
             _pressAt = pt.Position.ToVector2();
             _selA = _selB = CellAt(_pressAt);
             CapturePointer(e.Pointer);
@@ -177,6 +179,7 @@ public sealed class TerminalCanvas : Grid
         _s = s;
         _rows = rows;
         _cursor = cursor;
+        SyncKbSelection();
         if (grew && _scroll > 0) _scroll = Math.Min(_scroll, Math.Max(0, rows.Count - VisibleRows));
         float zoom = Math.Clamp(s.Settings.TermZoom, 0.5f, 4f);
         if (Math.Abs(zoom - _zoom) > 0.001f) { _zoom = zoom; Fit(); }
@@ -260,7 +263,7 @@ public sealed class TerminalCanvas : Grid
     // ---------- Chọn / sao chép ----------
     ((int, int), (int, int))? SelectionRange()
     {
-        if (_selA is not { } a || _selB is not { } b || a == b) return null;
+        if (_selA is not { } a || _selB is not { } b || (a == b && _kbAnchor == null)) return null;
         return (a.row < b.row || (a.row == b.row && a.col <= b.col)) ? (a, b) : (b, a);
     }
 
@@ -298,7 +301,19 @@ public sealed class TerminalCanvas : Grid
         dp.SetText(t);
         Clipboard.SetContent(dp);
         _selA = _selB = null;
+        _kbAnchor = null;
         Canvas.Invalidate();
+    }
+
+    /// <summary>Tô vùng từ điểm bắt đầu tới con trỏ thật (ô cuối của vùng chọn là ô tính cả, nên trừ 1 ở đầu bên phải).</summary>
+    void SyncKbSelection()
+    {
+        if (_kbAnchor is not { } a || _cursor is not { } c) return;
+        var cur = (c.Row, c.Col);
+        if (cur == a) { _selA = _selB = null; return; }
+        var (lo, hi) = (a.row < cur.Item1 || (a.row == cur.Item1 && a.col <= cur.Item2)) ? (a, cur) : (cur, a);
+        _selA = lo;
+        _selB = (hi.Item1, Math.Max(0, hi.Item2 - 1));
     }
 
     async Task PasteClipboard()
@@ -334,6 +349,30 @@ public sealed class TerminalCanvas : Grid
             VirtualKey.Tab => shift ? 14 : 13,
             _ => 0,
         };
+        bool isModifier = e.Key is VirtualKey.Shift or VirtualKey.LeftShift or VirtualKey.RightShift
+            or VirtualKey.Control or VirtualKey.LeftControl or VirtualKey.RightControl or VirtualKey.Menu or VirtualKey.LeftMenu or VirtualKey.RightMenu;
+        if (shift && !ctrl && !alt && e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Home or VirtualKey.End)
+        {
+            // Shift + ←/→/Home/End: con trỏ thật di chuyển như thường, vùng từ chỗ bắt đầu tới con trỏ được chọn.
+            if (_kbAnchor == null && _cursor is { } c0) _kbAnchor = (c0.Row, c0.Col);
+            if (OnNamedKey?.Invoke(code, true) == true) { e.Handled = true; _scroll = 0; }
+            return;
+        }
+        if (_kbAnchor != null && !isModifier)
+        {
+            // Đang chọn bằng bàn phím: Delete / Backspace xoá đúng vùng chọn (như Ctrl+X nhưng không copy).
+            if (!shift && !ctrl && !alt && e.Key is VirtualKey.Delete or VirtualKey.Back && SelectionRange() is { } ks && ks.Item1.Item1 == ks.Item2.Item1)
+            {
+                int row = ks.Item1.Item1, from = ks.Item1.Item2, to = ks.Item2.Item2 + 1;
+                _selA = _selB = null; _kbAnchor = null;
+                OnCut?.Invoke(row, from, to);
+                Canvas.Invalidate();
+                e.Handled = true;
+                return;
+            }
+            // Ctrl+C / Ctrl+X cần vùng chọn nên giữ lại; phím khác thì bỏ chọn.
+            if (!(ctrl && e.Key is VirtualKey.C or VirtualKey.X)) { _kbAnchor = null; _selA = _selB = null; Canvas.Invalidate(); }
+        }
         if (code != 0)
         {
             if (OnNamedKey?.Invoke(code, shift) == true) { e.Handled = true; _scroll = 0; }

@@ -304,6 +304,37 @@ struct TerminalTextView: NSViewRepresentable {
             }
         }
         private var isFocused: Bool { window?.isKeyWindow == true && window?.firstResponder === self }
+
+        // MARK: Shift + ←/→/Home/End: chọn chữ trên dòng lệnh
+        /// Vị trí con trỏ lúc bắt đầu chọn bằng bàn phím (dòng, cột UTF-16 trong chữ đang hiển thị).
+        private var shiftAnchor: (line: Int, col: Int)?
+        private func isShiftSelectKey(_ e: NSEvent) -> Bool {
+            [123, 124, 115, 119].contains(e.keyCode) && e.modifierFlags.intersection([.command, .control, .option, .shift]) == .shift
+        }
+        /// Vị trí chèn (UTF-16) của ô (dòng, cột); cột vượt cuối dòng thì dừng ở cuối dòng.
+        private func index(line: Int, col: Int) -> Int? {
+            let ns = string as NSString
+            var idx = 0, l = 0
+            while l < line {
+                let r = ns.range(of: "\n", range: NSRange(location: idx, length: ns.length - idx))
+                if r.location == NSNotFound { return nil }
+                idx = NSMaxRange(r); l += 1
+            }
+            let e = ns.range(of: "\n", range: NSRange(location: idx, length: ns.length - idx)).location
+            return min(e == NSNotFound ? ns.length : e, idx + max(0, col))
+        }
+        /// Tô sáng vùng từ điểm bắt đầu tới con trỏ thật của terminal (gọi lại mỗi khi chữ / con trỏ đổi).
+        func syncShiftSelection() {
+            guard let a = shiftAnchor, let c = cursor, c.visible,
+                  let ai = index(line: a.line, col: a.col), let ci = index(line: c.line, col: c.col) else { return }
+            let r = NSRange(location: min(ai, ci), length: abs(ai - ci))
+            if selectedRange() != r { setSelectedRange(r) }
+        }
+        private func clearShiftSelection() {
+            guard shiftAnchor != nil else { return }
+            shiftAnchor = nil
+            setSelectedRange(NSRange(location: selectedRange().location, length: 0))
+        }
         private func caretRect() -> NSRect? {
             guard let c = cursor, c.visible, let win = window else { return nil }
             let ns = string as NSString
@@ -369,6 +400,7 @@ struct TerminalTextView: NSViewRepresentable {
         /// Bấm một lần (không kéo chọn chữ) = di chuyển con trỏ soạn thảo tới đó.
         private func clickDown(_ event: NSEvent) {
             let idx = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+            shiftAnchor = nil
             super.mouseDown(with: event)      // chạy hết vòng kéo chọn chữ, trả về khi nhả chuột
             guard event.clickCount == 1, selectedRange().length == 0,
                   event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty else { return }
@@ -405,6 +437,22 @@ struct TerminalTextView: NSViewRepresentable {
             scrollToEndOfDocument(nil)
         }
         override func keyDown(with event: NSEvent) {
+            // Đang chọn chữ mà nhấn Delete / ⌦: xoá đúng vùng chọn (như ⌘X nhưng không copy), không hiện hiệu ứng phím.
+            if (event.keyCode == 51 || event.keyCode == 117), !hasMarkedText(), selectedRange().length > 0,
+               event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+                followTyping()
+                shiftAnchor = nil
+                onCut(selectedRange())
+                return
+            }
+            // Shift + ←/→/Home/End: con trỏ thật di chuyển như thường, vùng từ chỗ bắt đầu tới con trỏ được chọn.
+            if isShiftSelectKey(event), !hasMarkedText() {
+                if shiftAnchor == nil, let c = cursor, c.visible { shiftAnchor = (c.line, c.col) }
+                followTyping()
+                onKey(event)
+                return
+            }
+            if !event.modifierFlags.contains(.command) { clearShiftSelection() }
             // ⌘ + phím (trừ ⌘V dán) không gõ gì vào terminal: giữ nguyên chỗ đang xem.
             if !event.modifierFlags.contains(.command) || event.charactersIgnoringModifiers == "v" { followTyping() }
             if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control)
@@ -569,6 +617,7 @@ struct TerminalTextView: NSViewRepresentable {
             if atBottom || forced { tv.scrollToEndOfDocument(nil) }
             if forced { tv.forceBottomUntil = .distantPast }
         }
+        tv.syncShiftSelection()
         if context.coordinator.tick != focusTick {
             context.coordinator.tick = focusTick
             if isActive { DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) } }

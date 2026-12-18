@@ -56,6 +56,8 @@ pub struct Terminal {
     cursor_padded: Cell<bool>,
     /// Sau ↑/↓ (duyệt lịch sử lệnh): cuộn xuống cuối khi nội dung đổi, để thấy dòng lệnh đang soạn.
     force_bottom_until: Cell<Option<Instant>>,
+    /// Shift + ←/→/Home/End: ô (dòng, cột) con trỏ lúc bắt đầu chọn; vùng chọn là từ đó tới con trỏ thật.
+    kb_anchor: Cell<Option<(usize, usize)>>,
 }
 
 impl Terminal {
@@ -100,6 +102,7 @@ impl Terminal {
             zoom: Cell::new(1.0),
             cursor_padded: Cell::new(false),
             force_bottom_until: Cell::new(None),
+            kb_anchor: Cell::new(None),
         });
         t.attach_input(Rc::new(on_input));
         t
@@ -145,6 +148,24 @@ impl Terminal {
             if matches!(named, Some(NamedKey::Up | NamedKey::Down)) {
                 if let Some(t) = me_keys.upgrade() {
                     t.force_bottom_until.set(Some(Instant::now() + Duration::from_secs(1)));
+                }
+            }
+            if let Some(t) = me_keys.upgrade() {
+                let plain = !shift && !ctrl && !alt;
+                if shift && !ctrl && !alt && matches!(named, Some(NamedKey::Left | NamedKey::Right | NamedKey::Home | NamedKey::End)) {
+                    t.begin_kb_selection();
+                } else if plain && matches!(named, Some(NamedKey::Delete | NamedKey::Backspace)) && t.kb_anchor.get().is_some() {
+                    // Đang chọn bằng Shift + mũi tên: Delete / Backspace xoá đúng vùng chọn (như Ctrl+X nhưng không copy).
+                    if let Some((row, from, to)) = t.selection_cells() {
+                        t.kb_anchor.set(None);
+                        cb(Input::Cut(row, from, to));
+                        return glib::Propagation::Stop;
+                    }
+                    t.clear_kb_selection();
+                } else if ctrl && matches!(key, gdk::Key::X | gdk::Key::x) {
+                    t.kb_anchor.set(None);
+                } else if (named.is_some() || key.to_unicode().is_some()) && !(ctrl && matches!(key, gdk::Key::C | gdk::Key::c)) {
+                    t.clear_kb_selection();
                 }
             }
             // Phím terminal không dùng (vd Tab khi chưa có phiên) trả lại cho GTK để chuyển focus.
@@ -270,7 +291,10 @@ impl Terminal {
             }
             let Some(pos) = t.widget_pos(ev) else { return glib::Propagation::Proceed };
             match ev.event_type() {
-                gdk::EventType::ButtonPress => press.set(Some(pos)),
+                gdk::EventType::ButtonPress => {
+                    t.kb_anchor.set(None);
+                    press.set(Some(pos))
+                }
                 gdk::EventType::ButtonRelease => {
                     if let Some(p) = press.take() {
                         let moved = (p.0 - pos.0).abs() > 4.0 || (p.1 - pos.1).abs() > 4.0;
@@ -334,6 +358,36 @@ impl Terminal {
         let (nx, ny) = native.surface_transform();
         let p = native.upcast_ref::<gtk::Widget>().compute_point(&self.view, &graphene::Point::new((x - nx) as f32, (y - ny) as f32))?;
         Some((p.x() as f64, p.y() as f64))
+    }
+
+    /// Bắt đầu chọn bằng bàn phím tại con trỏ thật (nếu chưa chọn).
+    fn begin_kb_selection(&self) {
+        if self.kb_anchor.get().is_none() {
+            if let Some(c) = self.last_cursor.get() {
+                self.kb_anchor.set(Some((c.row, c.col)));
+            }
+        }
+    }
+
+    fn clear_kb_selection(&self) {
+        if self.kb_anchor.take().is_some() {
+            let it = self.buffer.iter_at_mark(&self.buffer.get_insert());
+            self.buffer.place_cursor(&it);
+        }
+    }
+
+    /// Tô vùng từ điểm bắt đầu tới con trỏ thật (gọi sau mỗi lần vẽ lại).
+    fn sync_kb_selection(&self) {
+        let (Some((ar, ac)), Some(c)) = (self.kb_anchor.get(), self.last_cursor.get()) else { return };
+        let iter_at = |row: usize, col: usize| {
+            let cells = self.cells.borrow();
+            let line = cells.get(row)?;
+            let off = line.iter().position(|x| *x >= col).unwrap_or(line.len());
+            self.buffer.iter_at_line_offset(row as i32, off as i32)
+        };
+        if let (Some(a), Some(b)) = (iter_at(ar, ac), iter_at(c.row, c.col)) {
+            self.buffer.select_range(&b, &a);
+        }
     }
 
     /// Phần chọn trên một dòng: (dòng, cột ô đầu, cột ô cuối). None nếu không chọn gì hoặc chọn nhiều dòng.
@@ -627,6 +681,11 @@ impl Terminal {
 
     /// Vẽ một màn hình (của tab đang mở: từ `Snapshot.rows`, của ô khác: từ `PaneView.rows`).
     pub fn update_view(&self, rows: &[Vec<RunView>], cursor: Option<CursorView>, hint: &str, dark: bool, zoom: f32, accent: (f64, f64, f64)) {
+        self.render_view(rows, cursor, hint, dark, zoom, accent);
+        self.sync_kb_selection();
+    }
+
+    fn render_view(&self, rows: &[Vec<RunView>], cursor: Option<CursorView>, hint: &str, dark: bool, zoom: f32, accent: (f64, f64, f64)) {
         self.zoom.set((zoom as f64).clamp(0.5, 4.0));
         self.fit_font();
         let same = *self.last_rows.borrow() == rows
