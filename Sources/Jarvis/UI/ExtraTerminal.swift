@@ -92,8 +92,9 @@ struct ExtraTerminalView: View {
     let number: Int
     @Environment(\.colorScheme) private var scheme
 
-    private var bg: Color { scheme == .dark ? .black : .white }
-    private var fg: Color { scheme == .dark ? Color(white: 0.92) : Color(white: 0.08) }
+    private var colors: TermColors { TermColors(hex: brain.terminalBg, scheme: scheme) }
+    private var bg: Color { colors.bg }
+    private var fg: Color { colors.fg }
     private let keys: [(String, [UInt8])] = [("↑", [27, 91, 65]), ("↓", [27, 91, 66]), ("⏎", [13]), ("Esc", [27]), ("y", [121]), ("n", [110]), ("^C", [3])]
 
     var body: some View {
@@ -116,7 +117,7 @@ struct ExtraTerminalView: View {
                 GeometryReader { geo in
                     let fs = min(15, max(8, (geo.size.width - 28) / (110 * 0.602))) * term.zoom
                     TerminalTextView(
-                        text: ANSI.attributed(ns: term.runs, dark: scheme == .dark, fg: NSColor(fg), bg: NSColor(bg), size: fs),
+                        text: ANSI.attributed(ns: term.runs, dark: colors.dark, fg: NSColor(fg), bg: NSColor(bg), size: fs),
                         focusTick: term.focusTick,
                         onKey: { term.key($0) },
                         onFiles: { term.paste($0) },

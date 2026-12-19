@@ -108,6 +108,8 @@ final class Brain {
     var setupWithVoice = false
     var setupRequest = 0
     var terminalAlpha: Double { didSet { defaults.set(terminalAlpha, forKey: "termAlpha") } }
+    /// Màu nền terminal "#RRGGBB" ("" = đen / trắng theo giao diện).
+    var terminalBg: String { didSet { defaults.set(terminalBg, forKey: "termBg") } }
     /// Hệ số phóng chữ terminal (pinch trên trackpad), nhân với cỡ chữ tự vừa 110 cột.
     /// Cỡ chữ của tab đang gõ (mỗi tab / ô một cỡ); lưu lại làm cỡ của tab mới.
     var terminalZoom: Double {
@@ -276,6 +278,7 @@ final class Brain {
         trustedDirs = defaults.stringArray(forKey: "trustedDirs") ?? []
         personalPhrases = defaults.dictionary(forKey: "personalPhrases") as? [String: [String]] ?? [:]
         terminalAlpha = defaults.object(forKey: "termAlpha") as? Double ?? 1.0
+        terminalBg = defaults.string(forKey: "termBg") ?? ""
         theme = Theme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .system
         micUID = defaults.string(forKey: "micUID") ?? ""
         speaker.rate = Float(rate)

@@ -637,8 +637,9 @@ struct TerminalPanel: View {
     @FocusState private var manualFocused: Bool
     @Environment(\.colorScheme) private var scheme
 
-    private var bg: Color { scheme == .dark ? .black : .white }
-    private var fg: Color { scheme == .dark ? Color(white: 0.92) : Color(white: 0.08) }
+    private var colors: TermColors { TermColors(hex: brain.terminalBg, scheme: scheme) }
+    private var bg: Color { colors.bg }
+    private var fg: Color { colors.fg }
     private let cols: CGFloat = 110
 
     /// Khung terminal: góc trên nhỏ hơn để tab (kiểu Chrome) nằm sát mép trên và liền với nó.
@@ -794,6 +795,8 @@ struct SettingsView: View {
                 Text(brain.tr("Sáng", "Light")).tag(Brain.Theme.light)
             }
             .pickerStyle(.segmented).labelsHidden()
+            row(brain.tr("Nền terminal", "Terminal background"), "paintpalette") { EmptyView() }
+            TerminalBgPicker(brain: brain)
         }
     }
 

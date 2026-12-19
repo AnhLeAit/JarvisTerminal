@@ -227,7 +227,7 @@ struct TerminalPane: View {
                             attributes: [.font: NSFont.monospacedSystemFont(ofSize: tab.screenText.isEmpty ? max(fs, 14) : fs,
                                                                          weight: tab.screenText.isEmpty ? .medium : .regular),
                                          .foregroundColor: NSColor(tab.screenText.isEmpty ? fg.opacity(0.9) : fg)])
-                        : ANSI.attributed(ns: tab.styledRuns, dark: scheme == .dark, fg: NSColor(fg), bg: NSColor(bg), size: fs),
+                        : ANSI.attributed(ns: tab.styledRuns, dark: TermColors(hex: brain.terminalBg, scheme: scheme).dark, fg: NSColor(fg), bg: NSColor(bg), size: fs),
                     focusTick: brain.focusTick,
                     isActive: active,
                     onFocus: { brain.focusPane(tab.id) },

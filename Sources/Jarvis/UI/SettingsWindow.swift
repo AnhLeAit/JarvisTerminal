@@ -249,6 +249,10 @@ private struct SettingsDetail: View {
                 }
                 .labelsHidden().pickerStyle(.segmented).fixedSize()
             }
+            SettingRow(symbol: "paintpalette", color: .pink, title: brain.tr("Màu nền terminal", "Terminal background"),
+                       detail: brain.tr("Chữ tự đổi sáng / tối theo màu nền.", "Text switches light / dark to match.")) {
+                TerminalBgPicker(brain: brain)
+            }
             SettingRow(symbol: "rectangle.on.rectangle", color: .cyan, title: brain.tr("Độ đậm nền terminal", "Terminal opacity"),
                        detail: brain.tr("Giảm để nhìn xuyên qua cửa sổ terminal.", "Lower it to see through the terminal window.")) {
                 Slider(value: $brain.terminalAlpha, in: 0.1...1).frame(width: 160)
