@@ -106,6 +106,8 @@ pub struct SettingsView {
     pub rate: f32,
     pub theme: String,
     pub term_alpha: f32,
+    /// "#RRGGBB" hoặc "" (theo giao diện).
+    pub term_bg: String,
     pub term_zoom: f32,
     pub show_key_flash: bool,
     pub alert_prompts: bool,
@@ -144,6 +146,11 @@ pub struct Snapshot {
     pub cursor: Option<CursorView>,
     /// Dark theme đã tính (theo cài đặt hoặc theo hệ thống).
     pub dark: bool,
+    /// Nền terminal tối (theo màu nền đã chọn, hoặc theo `dark`): chọn bảng màu ANSI.
+    pub term_dark: bool,
+    /// Màu nền / chữ mặc định của terminal (0xRRGGBB).
+    pub term_bg: u32,
+    pub term_fg: u32,
     pub settings: SettingsView,
     pub work_dir_label: String,
     pub commands: Vec<CmdView>,
@@ -352,6 +359,18 @@ impl Engine {
     fn running(&self) -> bool {
         self.tabs[self.active].pty.is_some()
     }
+    /// (nền tối?, chữ mặc định, nền) của terminal: màu nền đã chọn, hoặc đen / trắng theo giao diện.
+    /// Chữ sáng hay tối theo độ sáng của nền để luôn đọc được.
+    fn term_colors(&self) -> (bool, (u8, u8, u8), (u8, u8, u8)) {
+        let (dark, bg) = match parse_hex(&self.cfg.term_bg) {
+            Some(c) => ((0.2126 * c.0 as f32 + 0.7152 * c.1 as f32 + 0.0722 * c.2 as f32) / 255.0 < 0.5, c),
+            None => {
+                let d = self.is_dark();
+                (d, if d { (0, 0, 0) } else { (0xff, 0xff, 0xff) })
+            }
+        };
+        (dark, if dark { (0xeb, 0xeb, 0xeb) } else { (0x14, 0x14, 0x14) }, bg)
+    }
     fn is_dark(&self) -> bool {
         match self.cfg.theme.as_str() {
             "dark" => true,
@@ -511,6 +530,11 @@ impl Engine {
     }
     pub fn set_rate(&mut self, v: f32) {
         self.cfg.rate = v.clamp(0.2, 0.9);
+        self.save();
+    }
+    /// Đặt màu nền terminal: "#RRGGBB", hoặc "" để theo giao diện.
+    pub fn set_term_bg(&mut self, hex: &str) {
+        self.cfg.term_bg = parse_hex(hex).map(|c| format!("#{:02X}{:02X}{:02X}", c.0, c.1, c.2)).unwrap_or_default();
         self.save();
     }
     pub fn set_term_alpha(&mut self, v: f32) {
@@ -911,14 +935,14 @@ impl Engine {
     pub fn snapshot(&self) -> Snapshot {
         let skip = self.row_offset();
         let dark = self.is_dark();
-        let (dfg, dbg) = if dark { ((0xeb, 0xeb, 0xeb), (0x00, 0x00, 0x00)) } else { ((0x14, 0x14, 0x14), (0xff, 0xff, 0xff)) };
+        let (tdark, dfg, dbg) = self.term_colors();
         let hex = |c: (u8, u8, u8)| ((c.0 as u32) << 16) | ((c.1 as u32) << 8) | c.2 as u32;
         let rows = self.tabs[self.active].lines[skip..]
             .iter()
             .map(|line| {
                 line.iter()
                     .map(|r| {
-                        let (fg, bg) = ansi::resolve(&r.style, dark, dfg, dbg);
+                        let (fg, bg) = ansi::resolve(&r.style, tdark, dfg, dbg);
                         RunView {
                             text: r.text.clone(),
                             col: r.col,
@@ -971,6 +995,9 @@ impl Engine {
             },
             cursor,
             dark,
+            term_dark: tdark,
+            term_bg: hex(dbg),
+            term_fg: hex(dfg),
             settings: SettingsView {
                 lang: self.cfg.lang.clone(),
                 muted: self.cfg.muted,
@@ -978,6 +1005,7 @@ impl Engine {
                 rate: self.cfg.rate,
                 theme: self.cfg.theme.clone(),
                 term_alpha: self.cfg.term_alpha,
+                term_bg: self.cfg.term_bg.clone(),
                 term_zoom: self.cfg.term_zoom.clamp(0.5, 4.0),
                 show_key_flash: self.cfg.show_key_flash,
                 alert_prompts: self.cfg.alert_prompts,
@@ -1009,7 +1037,7 @@ impl Engine {
                 })
                 .collect(),
             active_tab: self.active,
-            panes: self.visible.iter().copied().filter(|&i| i != self.active && i < self.tabs.len()).map(|i| self.pane_view(i, dark)).collect(),
+            panes: self.visible.iter().copied().filter(|&i| i != self.active && i < self.tabs.len()).map(|i| self.pane_view(i)).collect(),
         }
     }
 
@@ -1161,8 +1189,8 @@ impl Engine {
         }
     }
 
-    fn pane_view(&self, i: usize, dark: bool) -> PaneView {
-        let (dfg, dbg) = if dark { ((0xeb, 0xeb, 0xeb), (0x00, 0x00, 0x00)) } else { ((0x14, 0x14, 0x14), (0xff, 0xff, 0xff)) };
+    fn pane_view(&self, i: usize) -> PaneView {
+        let (dark, dfg, dbg) = self.term_colors();
         let hex = |c: (u8, u8, u8)| ((c.0 as u32) << 16) | ((c.1 as u32) << 8) | c.2 as u32;
         let t = &self.tabs[i];
         let skip = t.lines.len().saturating_sub(MAX_ROWS);
@@ -2121,6 +2149,16 @@ pub fn search_folders(name: &str) -> Vec<String> {
     pick.into_iter().take(5).map(|(_, p)| p.to_string_lossy().into_owned()).collect()
 }
 
+/// "#RRGGBB" → (r, g, b); None nếu rỗng / sai.
+fn parse_hex(s: &str) -> Option<(u8, u8, u8)> {
+    let h = s.trim().trim_start_matches('#');
+    if h.len() != 6 {
+        return None;
+    }
+    let v = u32::from_str_radix(h, 16).ok()?;
+    Some(((v >> 16) as u8, (v >> 8) as u8, v as u8))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2437,3 +2475,4 @@ mod tests {
         assert!(!e.snapshot().tabs[0].attention);
     }
 }
+

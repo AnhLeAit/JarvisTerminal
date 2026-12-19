@@ -684,7 +684,7 @@ impl Terminal {
     }
 
     pub fn update(&self, s: &Snapshot, accent: (f64, f64, f64)) {
-        self.update_view(&s.rows, s.cursor, &s.hint, s.dark, s.settings.term_zoom, accent);
+        self.update_view(&s.rows, s.cursor, &s.hint, s.term_dark, s.settings.term_zoom, accent);
     }
 
     /// Vẽ một màn hình (của tab đang mở: từ `Snapshot.rows`, của ô khác: từ `PaneView.rows`).

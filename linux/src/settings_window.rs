@@ -61,7 +61,7 @@ impl Pane {
     /// Từ khoá cho ô tìm kiếm (cả Việt lẫn Anh).
     fn keywords(self) -> &'static str {
         match self {
-            Pane::General => "ngôn ngữ language giao diện theme dark light tối sáng login khởi động thư mục folder độ trong opacity báo alert",
+            Pane::General => "ngôn ngữ language giao diện theme dark light tối sáng màu nền background color login khởi động thư mục folder độ trong opacity báo alert",
             Pane::Voice => "giọng đọc voice tốc độ rate âm lượng volume tắt tiếng mute thử test speech-dispatcher espeak",
             Pane::Microphone => "micro microphone mic quyền permission",
             Pane::Agents => "trợ lý agent kiro claude lệnh command",
@@ -476,6 +476,8 @@ fn general(ui: &Rc<Ui>, page: &adw::PreferencesPage, win: &Win) {
         }
     });
     g.add(&row("contrast", "indigo", &ui.tr("Giao diện", "Appearance"), None, Some(&theme)));
+    let picker: gtk::Widget = crate::dialogs::term_bg_picker(ui).upcast();
+    g.add(&row("contrast", "pink", &ui.tr("Màu nền terminal", "Terminal background"), Some(&ui.tr("Chữ tự đổi sáng / tối theo màu nền.", "Text switches light / dark to match.")), Some(&picker)));
     let w = Rc::downgrade(ui);
     let alpha = slider(0.1, 1.0, s.term_alpha as f64, 160, move |v| {
         if let Some(ui) = w.upgrade() {

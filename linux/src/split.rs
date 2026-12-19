@@ -871,9 +871,9 @@ impl SplitView {
                 p.border.remove_css_class("active");
             }
             if active {
-                p.term.update_view(&s.rows, s.cursor, &s.hint, s.dark, s.settings.term_zoom, accent);
+                p.term.update_view(&s.rows, s.cursor, &s.hint, s.term_dark, s.settings.term_zoom, accent);
             } else if let Some(v) = s.panes.iter().find(|v| v.tab == p.tab) {
-                p.term.update_view(&v.rows, v.cursor, "", s.dark, s.settings.term_zoom, accent);
+                p.term.update_view(&v.rows, v.cursor, "", s.term_dark, s.settings.term_zoom, accent);
             }
         }
         true

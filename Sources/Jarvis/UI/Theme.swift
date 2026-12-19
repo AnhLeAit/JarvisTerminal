@@ -96,13 +96,29 @@ struct TerminalBgPicker: View {
             ForEach(TermColors.presets, id: \.hex) { p in
                 swatch(p.hex).help(brain.tr(p.vi, p.en))
             }
-            ColorPicker("", selection: Binding(
-                get: { TermColors(hex: brain.terminalBg, scheme: scheme).bg },
-                set: { brain.terminalBg = NSColor($0).hexString }
-            ), supportsOpacity: false)
-            .labelsHidden()
+            // Bảng màu tuỳ ý: tự mở để đặt ở giữa màn hình (ColorPicker của SwiftUI mở ở chỗ cũ, lung tung).
+            Button {
+                ColorPanelProxy.shared.open(color: NSColor(TermColors(hex: brain.terminalBg, scheme: scheme).bg)) { c in
+                    brain.terminalBg = c.hexString
+                }
+            } label: {
+                ZStack {
+                    Circle().fill(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center))
+                    Circle().strokeBorder(.primary.opacity(0.25), lineWidth: 1)
+                }
+                .frame(width: 20, height: 20)
+                .padding(2)
+                .overlay(Circle().strokeBorder(isCustom ? Color.accentColor : .clear, lineWidth: 2))
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
             .help(brain.tr("Màu khác…", "Other color…"))
         }
+    }
+
+    /// Màu đang dùng không nằm trong các ô có sẵn.
+    private var isCustom: Bool {
+        !TermColors.presets.contains { $0.hex == brain.terminalBg.uppercased() }
     }
 
     private func swatch(_ hex: String) -> some View {
@@ -125,4 +141,30 @@ struct TerminalBgPicker: View {
         }
         .buttonStyle(.plain)
     }
+}
+
+/// Mở bảng màu của macOS ở chính giữa màn hình đang có cửa sổ app, báo màu mới mỗi lần đổi.
+final class ColorPanelProxy: NSObject {
+    static let shared = ColorPanelProxy()
+    private var onChange: ((NSColor) -> Void)?
+
+    func open(color: NSColor, onChange: @escaping (NSColor) -> Void) {
+        let p = NSColorPanel.shared
+        // Gỡ target trước khi đặt màu ban đầu để không báo nhầm một lần đổi màu.
+        p.setTarget(nil)
+        p.setAction(nil)
+        p.showsAlpha = false
+        p.isContinuous = true
+        p.color = color
+        self.onChange = onChange
+        p.setTarget(self)
+        p.setAction(#selector(changed(_:)))
+        let screen = NSApp.keyWindow?.screen ?? NSApp.mainWindow?.screen ?? NSScreen.main
+        if let f = screen?.visibleFrame {
+            p.setFrameOrigin(NSPoint(x: (f.midX - p.frame.width / 2).rounded(), y: (f.midY - p.frame.height / 2).rounded()))
+        }
+        p.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func changed(_ p: NSColorPanel) { onChange?(p.color) }
 }

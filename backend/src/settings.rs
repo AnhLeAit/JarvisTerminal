@@ -16,6 +16,8 @@ pub struct Settings {
     /// "system" | "dark" | "light"
     pub theme: String,
     pub term_alpha: f32,
+    /// Màu nền terminal "#RRGGBB" ("" = đen / trắng theo giao diện).
+    pub term_bg: String,
     /// Hệ số phóng chữ terminal (0.5–4), nhân với cỡ chữ tự co theo bề ngang.
     pub term_zoom: f32,
     /// Hiện huy hiệu phím vừa nhấn.
@@ -43,6 +45,7 @@ impl Default for Settings {
             rate: 0.5,
             theme: "system".into(),
             term_alpha: 0.55,
+            term_bg: String::new(),
             term_zoom: 1.0,
             show_key_flash: true,
             work_dir: directories::UserDirs::new().map(|d| d.home_dir().to_string_lossy().into_owned()).unwrap_or_else(|| ".".into()),

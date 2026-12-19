@@ -1067,7 +1067,16 @@ impl Ui {
         // Độ trong suốt + màu nền của khung terminal.
         self.alpha_scale.set_value(s.settings.term_alpha as f64);
         self.alpha_scale.set_tooltip_text(Some(&self.tr("Độ trong suốt của terminal", "Terminal opacity")));
-        let base = if s.dark { "0,0,0" } else { "255,255,255" };
+        let rgb = |v: u32| ((v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff);
+        let (br, bgc, bb) = rgb(s.term_bg);
+        let base = format!("{br},{bgc},{bb}");
+        // Nền tự chọn có thể ngược sáng / tối với giao diện: chữ trong khung terminal theo màu chữ của nền.
+        let text = if s.settings.term_bg.is_empty() {
+            String::new()
+        } else {
+            let (fr, fg, fb) = rgb(s.term_fg);
+            format!(" .term-panel, .tab-item.active .tab-title {{ color: rgb({fr},{fg},{fb}); }}")
+        };
         // Chữ tab không mở nằm trên nền cực quang: đổ bóng màu nền để chữ nổi lên.
         let halo = if s.dark { "rgba(0,0,0,0.45)" } else { "rgba(255,255,255,0.6)" };
         // Đỏ / xanh của nút đóng tab: bản sáng / tối như màu hệ thống của macOS.
@@ -1077,11 +1086,10 @@ impl Ui {
              .tab-item.active button.tab-close {{ color: {red}; background: alpha({red}, 0.14); }} \
              .tab-item.active button.tab-close:hover {{ color: white; background: alpha({red}, 0.9); }} \
              .tab-item:not(.active) button.tab-close {{ color: {blue}; background: alpha({blue}, 0.14); }} \
-             .tab-item:not(.active) button.tab-close:hover {{ color: white; background: alpha({blue}, 0.9); }}",
+             .tab-item:not(.active) button.tab-close:hover {{ color: white; background: alpha({blue}, 0.9); }}{text}",
             s.settings.term_alpha
         );
-        let c = if s.dark { 0.0 } else { 1.0 };
-        self.tabs.set_fill([c, c, c, s.settings.term_alpha as f64]);
+        self.tabs.set_fill([br as f64 / 255.0, bgc as f64 / 255.0, bb as f64 / 255.0, s.settings.term_alpha as f64]);
         if *self.panel_sig.borrow() != panel {
             self.panel_css.load_from_string(&panel);
             *self.panel_sig.borrow_mut() = panel;

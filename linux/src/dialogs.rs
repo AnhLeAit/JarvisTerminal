@@ -153,6 +153,129 @@ fn combo_row(title: &str, icon: &str, items: &[String], selected: usize, on: imp
     row
 }
 
+/// Màu nền có sẵn cho terminal ("" = đen / trắng theo giao diện).
+const TERM_BG_PRESETS: [(&str, &str, &str); 8] = [
+    ("", "Theo giao diện", "Match appearance"),
+    ("#000000", "Đen", "Black"),
+    ("#1E1E1E", "Xám đậm", "Charcoal"),
+    ("#282A36", "Tím than", "Midnight"),
+    ("#002B36", "Xanh đêm", "Deep teal"),
+    ("#0C2340", "Xanh navy", "Navy"),
+    ("#FDF6E3", "Giấy cũ", "Paper"),
+    ("#FFFFFF", "Trắng", "White"),
+];
+
+fn hex_rgb(h: &str) -> Option<(f64, f64, f64)> {
+    let h = h.trim_start_matches('#');
+    let v = u32::from_str_radix(h, 16).ok().filter(|_| h.len() == 6)?;
+    Some((((v >> 16) & 0xff) as f64 / 255.0, ((v >> 8) & 0xff) as f64 / 255.0, (v & 0xff) as f64 / 255.0))
+}
+
+/// Chọn màu nền terminal: ô màu có sẵn + nút chọn màu tuỳ ý (như bản macOS).
+pub(crate) fn term_bg_picker(ui: &Rc<Ui>) -> gtk::Box {
+    let current = Rc::new(std::cell::RefCell::new(ui.engine.borrow().snapshot().settings.term_bg.to_uppercase()));
+    let bx = gtk::Box::builder().spacing(4).valign(gtk::Align::Center).build();
+    let swatches: Rc<std::cell::RefCell<Vec<gtk::DrawingArea>>> = Rc::default();
+    // Màu đang hiện: màu đã chọn, hoặc đen / trắng theo giao diện.
+    let shown = |hex: &str, dark: bool| hex_rgb(hex).unwrap_or(if dark { (0.0, 0.0, 0.0) } else { (1.0, 1.0, 1.0) });
+    let apply: Rc<dyn Fn(String)> = {
+        let (w, current, swatches) = (Rc::downgrade(ui), current.clone(), swatches.clone());
+        Rc::new(move |hex: String| {
+            let Some(ui) = w.upgrade() else { return };
+            ui.engine.borrow_mut().set_term_bg(&hex);
+            ui.refresh();
+            *current.borrow_mut() = hex.to_uppercase();
+            for s in swatches.borrow().iter() {
+                s.queue_draw();
+            }
+        })
+    };
+    for (hex, vi, en) in TERM_BG_PRESETS {
+        let area = gtk::DrawingArea::builder().content_width(24).content_height(24).build();
+        let cur = current.clone();
+        area.set_draw_func(move |a, cr, w, h| {
+            let (cx, cy, r) = (w as f64 / 2.0, h as f64 / 2.0, 9.0);
+            let pi = std::f64::consts::PI;
+            if hex.is_empty() {
+                // "Theo giao diện": nửa trắng nửa đen.
+                cr.set_source_rgb(1.0, 1.0, 1.0);
+                cr.arc(cx, cy, r, -pi / 2.0, pi / 2.0);
+                let _ = cr.fill();
+                cr.set_source_rgb(0.0, 0.0, 0.0);
+                cr.arc(cx, cy, r, pi / 2.0, 3.0 * pi / 2.0);
+                let _ = cr.fill();
+            } else if let Some((rr, gg, bb)) = hex_rgb(hex) {
+                cr.set_source_rgb(rr, gg, bb);
+                cr.arc(cx, cy, r, 0.0, 2.0 * pi);
+                let _ = cr.fill();
+            }
+            let fg = a.color();
+            cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.25);
+            cr.set_line_width(1.0);
+            cr.arc(cx, cy, r - 0.5, 0.0, 2.0 * pi);
+            let _ = cr.stroke();
+            if *cur.borrow() == hex {
+                cr.set_source_rgb(0.21, 0.52, 0.89);
+                cr.set_line_width(2.0);
+                cr.arc(cx, cy, r + 2.0, 0.0, 2.0 * pi);
+                let _ = cr.stroke();
+            }
+        });
+        let btn = gtk::Button::builder().child(&area).css_classes(["flat", "circular"]).tooltip_text(ui.tr(vi, en)).build();
+        btn.set_valign(gtk::Align::Center);
+        let apply = apply.clone();
+        btn.connect_clicked(move |_| apply(hex.to_string()));
+        swatches.borrow_mut().push(area);
+        bx.append(&btn);
+    }
+    // Màu tuỳ ý: hộp chọn màu gắn với cửa sổ chính (modal) nên hiện giữa cửa sổ, không trôi lung tung.
+    let area = gtk::DrawingArea::builder().content_width(24).content_height(24).build();
+    let cur = current.clone();
+    area.set_draw_func(move |a, cr, w, h| {
+        let (cx, cy, r) = (w as f64 / 2.0, h as f64 / 2.0, 9.0);
+        let pi = std::f64::consts::PI;
+        // Vòng cầu vồng: 6 múi màu.
+        let cols = [(1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 0.8, 0.0), (0.0, 0.9, 0.9), (0.0, 0.3, 1.0), (0.7, 0.0, 0.9)];
+        for (i, (rr, gg, bb)) in cols.iter().enumerate() {
+            let a0 = -pi / 2.0 + i as f64 * pi / 3.0;
+            cr.move_to(cx, cy);
+            cr.arc(cx, cy, r, a0, a0 + pi / 3.0);
+            cr.close_path();
+            cr.set_source_rgb(*rr, *gg, *bb);
+            let _ = cr.fill();
+        }
+        let fg = a.color();
+        cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.25);
+        cr.set_line_width(1.0);
+        cr.arc(cx, cy, r - 0.5, 0.0, 2.0 * pi);
+        let _ = cr.stroke();
+        let c = cur.borrow();
+        if !TERM_BG_PRESETS.iter().any(|p| p.0 == c.as_str()) {
+            cr.set_source_rgb(0.21, 0.52, 0.89);
+            cr.set_line_width(2.0);
+            cr.arc(cx, cy, r + 2.0, 0.0, 2.0 * pi);
+            let _ = cr.stroke();
+        }
+    });
+    swatches.borrow_mut().push(area.clone());
+    let custom = gtk::Button::builder().child(&area).css_classes(["flat", "circular"]).tooltip_text(ui.tr("Màu khác…", "Other color…")).valign(gtk::Align::Center).build();
+    let w = Rc::downgrade(ui);
+    custom.connect_clicked(move |_| {
+        let Some(ui) = w.upgrade() else { return };
+        let (r, g, b) = shown(&current.borrow(), ui.engine.borrow().snapshot().dark);
+        let dlg = gtk::ColorDialog::builder().with_alpha(false).modal(true).title(ui.tr("Màu nền terminal", "Terminal background")).build();
+        let apply = apply.clone();
+        dlg.choose_rgba(Some(&ui.window), Some(&gdk::RGBA::new(r as f32, g as f32, b as f32, 1.0)), gio::Cancellable::NONE, move |res| {
+            if let Ok(c) = res {
+                let to = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+                apply(format!("#{:02X}{:02X}{:02X}", to(c.red()), to(c.green()), to(c.blue())));
+            }
+        });
+    });
+    bx.append(&custom);
+    bx
+}
+
 /// Bảng cài đặt dạng popover có mũi tên chỉ vào nút ⚙ (như SettingsView của bản macOS, 360×560).
 pub fn show_settings(ui: &Rc<Ui>, anchor: &impl IsA<gtk::Widget>) {
     let s = ui.engine.borrow().snapshot();
@@ -211,6 +334,14 @@ pub fn show_settings(ui: &Rc<Ui>, anchor: &impl IsA<gtk::Widget>) {
         themes.iter().position(|t| *t == set.theme).unwrap_or(0),
         with_engine!(ui, |e| |i: u32| e.set_theme(themes[(i as usize).min(2)])),
     ));
+    let bg_row = adw::ActionRow::builder().title(ui.tr("Nền terminal", "Terminal background")).build();
+    bg_row.add_prefix(&gtk::Image::from_icon_name("jarvis-contrast-symbolic"));
+    general.add(&bg_row);
+    let picker = term_bg_picker(ui);
+    picker.set_margin_top(6);
+    picker.set_margin_bottom(6);
+    picker.set_margin_start(12);
+    general.add(&picker);
     page.append(&general);
 
     // Giọng đọc
