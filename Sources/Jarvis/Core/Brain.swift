@@ -1607,30 +1607,79 @@ final class Brain {
         focusTick += 1
     }
 
-    /// ⌘X: chữ đã được copy; xoá vùng chọn `range` (UTF-16 trong chữ đang hiển thị) khỏi dòng lệnh đang soạn:
-    /// đưa con trỏ tới cuối vùng chọn rồi gửi Backspace đúng số ký tự. Chỉ làm khi vùng chọn nằm trên dòng của con trỏ.
+    /// ⌘X / Delete: xoá vùng chọn `range` (UTF-16 trong chữ đang hiển thị) khỏi dòng lệnh đang soạn:
+    /// đưa con trỏ tới cuối vùng chọn rồi gửi Backspace đúng số ký tự.
+    /// Vùng chọn dính ký tự xuống dòng ở cuối (kéo quá cuối dòng, bấm ba lần) hay vắt qua nhiều dòng thì chỉ lấy phần
+    /// nằm trên dòng của con trỏ; nằm trên dòng khác của cùng ô nhập thì ↑/↓ tới đó trước. Không xoá được thì kêu bíp.
     func terminalCut(_ range: NSRange) {
         guard session != nil, range.length > 0, !styledRuns.isEmpty else { return }
         let lines = styledRuns.map(\.text).joined().components(separatedBy: "\n")
-        func locate(_ index: Int) -> (line: Int, col: Int) {
-            var start = 0, line = 0
-            while line < lines.count - 1, start + (lines[line] as NSString).length < index {
-                start += (lines[line] as NSString).length + 1
-                line += 1
-            }
-            return (line, max(0, index - start))
-        }
-        let from = locate(range.location), to = locate(NSMaxRange(range))
-        guard from.line == to.line, from.line < lines.count, let cur = cursorPosition(lines), cur.line == from.line else { return }
-        let ns = lines[from.line] as NSString
-        let lo = min(from.col, ns.length), hi = min(to.col, ns.length)
-        let n = (ns.substring(with: NSRange(location: lo, length: max(0, hi - lo))) as String).count
-        guard n > 0 else { return }
+        guard let cur = cursorPosition(lines),
+              let sel = Self.cutSelection(lines: lines, range: range, cursorLine: cur.line) else { NSSound.beep(); return }
         seekTask?.cancel()
-        moveColumn(in: lines[from.line], from: cur.col, to: to.col)
-        for _ in 0..<min(n, 2000) { session?.sendKey([127]) }
         typed = 0
         focusTick += 1
+        if sel.line == cur.line {
+            deleteSpan(in: lines[sel.line], cursorCol: cur.col, sel.lo, sel.hi)
+            return
+        }
+        // Dòng khác trong cùng ô nhập có viền ─ trên và dưới (ô nhập của Claude / Kiro): ↑/↓ tới đó, chờ vẽ lại rồi xoá.
+        // Ngoài ô có viền (vd. shell) thì không bấm ↑/↓, để không lỡ mở lịch sử lệnh.
+        let top = min(sel.line, cur.line), bottom = max(sel.line, cur.line)
+        guard abs(sel.line - cur.line) <= 12, cur.line >= 0, cur.line < lines.count,
+              !(top...bottom).contains(where: { Self.isBorder(lines[$0]) }),
+              lines[..<top].last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }).map(Self.isBorder) == true,
+              lines[(bottom + 1)...].first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }).map(Self.isBorder) == true else {
+            NSSound.beep(); return
+        }
+        let up = sel.line < cur.line
+        for _ in 0..<abs(sel.line - cur.line) { session?.sendKey(up ? [27, 91, 65] : [27, 91, 66]) }
+        let want = lines[sel.line]
+        seekTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self else { return }
+            let now = self.styledRuns.map(\.text).joined().components(separatedBy: "\n")
+            guard let c = self.cursorPosition(now), c.line == sel.line, sel.line < now.count, now[sel.line] == want else {
+                NSSound.beep(); return
+            }
+            self.deleteSpan(in: now[sel.line], cursorCol: c.col, sel.lo, sel.hi)
+        }
+    }
+
+    /// Xoá cột [lo, hi) (UTF-16) trên dòng có con trỏ: tới cuối đoạn rồi Backspace theo số ký tự.
+    private func deleteSpan(in line: String, cursorCol: Int, _ lo: Int, _ hi: Int) {
+        let ns = line as NSString
+        let a = min(lo, ns.length), b = min(hi, ns.length)
+        let n = (ns.substring(with: NSRange(location: a, length: max(0, b - a))) as String).count
+        guard n > 0 else { NSSound.beep(); return }
+        moveColumn(in: line, from: cursorCol, to: b)
+        for _ in 0..<min(n, 2000) { session?.sendKey([127]) }
+    }
+
+    /// Phần vùng chọn có thể xoá: một dòng và đoạn cột [lo, hi) (UTF-16) trên dòng đó.
+    /// Bỏ các ký tự xuống dòng thừa ở hai đầu; còn vắt qua nhiều dòng thì chỉ lấy phần trên dòng của con trỏ.
+    nonisolated static func cutSelection(lines: [String], range: NSRange, cursorLine: Int) -> (line: Int, lo: Int, hi: Int)? {
+        guard !lines.isEmpty, range.length > 0 else { return nil }
+        let lens = lines.map { ($0 as NSString).length }
+        var starts: [Int] = [], acc = 0
+        for l in lens { starts.append(acc); acc += l + 1 }
+        func locate(_ index: Int) -> (line: Int, col: Int) {
+            var line = 0
+            while line < lines.count - 1, starts[line] + lens[line] < index { line += 1 }
+            return (line, min(lens[line], max(0, index - starts[line])))
+        }
+        var from = locate(range.location), to = locate(NSMaxRange(range))
+        // Bắt đầu ở cuối một dòng (chỉ chọn mỗi dấu xuống dòng của nó): sang đầu dòng sau.
+        while from.line < to.line, from.col >= lens[from.line] { from = (from.line + 1, 0) }
+        // Kết thúc ở đầu một dòng (chọn cả dấu xuống dòng phía trước): lùi về cuối dòng trước.
+        while to.line > from.line, to.col == 0 { to = (to.line - 1, lens[to.line - 1]) }
+        if from.line != to.line {
+            guard (from.line...to.line).contains(cursorLine) else { return nil }
+            let lo = cursorLine == from.line ? from.col : 0
+            let hi = cursorLine == to.line ? to.col : lens[cursorLine]
+            return hi > lo ? (cursorLine, lo, hi) : nil
+        }
+        return to.col > from.col ? (from.line, from.col, to.col) : nil
     }
 
     /// Gửi ←/→ theo số ký tự (không phải UTF-16) giữa hai cột trên cùng một dòng.

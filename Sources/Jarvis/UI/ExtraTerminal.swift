@@ -8,6 +8,8 @@ import SwiftUI
     var zoom = 1.0
     @ObservationIgnored var cols = 110
     var composing = ""
+    /// Con trỏ thật của shell (dòng trong `runs`, cột UTF-16).
+    var cursor: (line: Int, col: Int, visible: Bool)?
     var onExit: () -> Void = {}
     let cwd: String
     @ObservationIgnored weak var window: NSWindow?
@@ -25,6 +27,7 @@ import SwiftUI
     private func handle(_ ev: PTYSession.Event) {
         switch ev {
         case .styled(let t): runs = ANSI.parse(t)
+        case .cursor(let line, let col, let visible): cursor = (line, col, visible)
         case .exit: session = nil; onExit()
         default: break
         }
@@ -76,6 +79,25 @@ import SwiftUI
         if !bytes.isEmpty { session.sendKey(bytes) }
     }
 
+    /// ⌘X / Delete trên vùng chọn: chỉ phần nằm trên dòng của con trỏ; tới cuối đoạn rồi Backspace theo số ký tự.
+    func cut(_ range: NSRange) {
+        let lines = runs.map(\.text).joined().components(separatedBy: "\n")
+        guard let session, let c = cursor, c.visible, c.line < lines.count,
+              let sel = Brain.cutSelection(lines: lines, range: range, cursorLine: c.line), sel.line == c.line else {
+            NSSound.beep(); return
+        }
+        let ns = lines[sel.line] as NSString
+        func chars(_ u: Int) -> Int { (ns.substring(to: min(max(0, u), ns.length)) as String).count }
+        let n = chars(sel.hi) - chars(sel.lo)
+        guard n > 0 else { NSSound.beep(); return }
+        // Con trỏ có thể nằm sau phần chữ (dấu cách cuối dòng đã bị bỏ khi hiển thị).
+        let from = c.col > ns.length ? (lines[sel.line] as String).count + (c.col - ns.length) : chars(c.col)
+        let to = chars(sel.hi)
+        for _ in 0..<min(300, abs(to - from)) { session.sendKey(to > from ? [27, 91, 67] : [27, 91, 68]) }
+        for _ in 0..<min(n, 2000) { session.sendKey([127]) }
+        focusTick += 1
+    }
+
     func send(_ bytes: [UInt8]) { session?.sendKey(bytes); focusTick += 1 }
 
     func paste(_ urls: [URL]) {
@@ -120,10 +142,12 @@ struct ExtraTerminalView: View {
                         text: ANSI.attributed(ns: term.runs, dark: colors.dark, fg: NSColor(fg), bg: NSColor(bg), size: fs),
                         focusTick: term.focusTick,
                         onKey: { term.key($0) },
+                        onCut: { term.cut($0) },
                         onFiles: { term.paste($0) },
                         onText: { term.text($0, deleting: $1) },
                         onZoom: { term.zoom = min(4, max(0.5, term.zoom * (1 + Double($0)))) },
-                        onCompose: { term.composing = $0 })
+                        onCompose: { term.composing = $0 },
+                        cursor: term.cursor)
                     .onChange(of: TerminalTextView.cols(width: geo.size.width, fs: fs), initial: true) { _, c in
                         term.cols = c
                         term.resize(cols: c)
