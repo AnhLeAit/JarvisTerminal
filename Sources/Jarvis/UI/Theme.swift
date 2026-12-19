@@ -123,7 +123,10 @@ struct TerminalBgPicker: View {
 
     private func swatch(_ hex: String) -> some View {
         let selected = brain.terminalBg.uppercased() == hex
-        return Button { brain.terminalBg = hex } label: {
+        return Button {
+            ColorPanelProxy.shared.close()   // chọn ô có sẵn: đóng bảng màu tuỳ ý nếu đang mở
+            brain.terminalBg = hex
+        } label: {
             ZStack {
                 if hex.isEmpty {
                     // "Theo giao diện": nửa đen nửa trắng.
@@ -164,6 +167,17 @@ final class ColorPanelProxy: NSObject {
             p.setFrameOrigin(NSPoint(x: (f.midX - p.frame.width / 2).rounded(), y: (f.midY - p.frame.height / 2).rounded()))
         }
         p.makeKeyAndOrderFront(nil)
+    }
+
+    /// Đóng bảng màu (nếu đang mở) và thôi báo màu.
+    func close() {
+        onChange = nil
+        guard NSColorPanel.sharedColorPanelExists else { return }   // chưa mở lần nào: đừng tạo ra
+        let p = NSColorPanel.shared
+        guard p.isVisible else { return }
+        p.setTarget(nil)
+        p.setAction(nil)
+        p.orderOut(nil)
     }
 
     @objc private func changed(_ p: NSColorPanel) { onChange?(p.color) }

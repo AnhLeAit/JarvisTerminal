@@ -165,6 +165,18 @@ const TERM_BG_PRESETS: [(&str, &str, &str); 8] = [
     ("#FFFFFF", "Trắng", "White"),
 ];
 
+thread_local! {
+    /// Hộp chọn màu tuỳ ý đang mở (dùng chung cho popover và cửa sổ Cài đặt): huỷ để đóng nó.
+    static COLOR_DIALOG: std::cell::RefCell<Option<gio::Cancellable>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Đóng hộp chọn màu tuỳ ý nếu đang mở.
+fn close_color_dialog() {
+    if let Some(c) = COLOR_DIALOG.with(|d| d.borrow_mut().take()) {
+        c.cancel();
+    }
+}
+
 fn hex_rgb(h: &str) -> Option<(f64, f64, f64)> {
     let h = h.trim_start_matches('#');
     let v = u32::from_str_radix(h, 16).ok().filter(|_| h.len() == 6)?;
@@ -224,7 +236,10 @@ pub(crate) fn term_bg_picker(ui: &Rc<Ui>) -> gtk::Box {
         let btn = gtk::Button::builder().child(&area).css_classes(["flat", "circular"]).tooltip_text(ui.tr(vi, en)).build();
         btn.set_valign(gtk::Align::Center);
         let apply = apply.clone();
-        btn.connect_clicked(move |_| apply(hex.to_string()));
+        btn.connect_clicked(move |_| {
+            close_color_dialog(); // chọn ô có sẵn: đóng hộp chọn màu tuỳ ý nếu đang mở
+            apply(hex.to_string())
+        });
         swatches.borrow_mut().push(area);
         bx.append(&btn);
     }
@@ -265,7 +280,18 @@ pub(crate) fn term_bg_picker(ui: &Rc<Ui>) -> gtk::Box {
         let (r, g, b) = shown(&current.borrow(), ui.engine.borrow().snapshot().dark);
         let dlg = gtk::ColorDialog::builder().with_alpha(false).modal(true).title(ui.tr("Màu nền terminal", "Terminal background")).build();
         let apply = apply.clone();
-        dlg.choose_rgba(Some(&ui.window), Some(&gdk::RGBA::new(r as f32, g as f32, b as f32, 1.0)), gio::Cancellable::NONE, move |res| {
+        close_color_dialog();
+        let cancel = gio::Cancellable::new();
+        COLOR_DIALOG.with(|d| *d.borrow_mut() = Some(cancel.clone()));
+        let mine = cancel.clone();
+        dlg.choose_rgba(Some(&ui.window), Some(&gdk::RGBA::new(r as f32, g as f32, b as f32, 1.0)), Some(&cancel), move |res| {
+            // Chỉ gỡ nếu vẫn là hộp này (hộp cũ bị huỷ có thể báo về sau khi hộp mới đã mở).
+            COLOR_DIALOG.with(|d| {
+                let mut d = d.borrow_mut();
+                if d.as_ref() == Some(&mine) {
+                    *d = None;
+                }
+            });
             if let Ok(c) = res {
                 let to = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
                 apply(format!("#{:02X}{:02X}{:02X}", to(c.red()), to(c.green()), to(c.blue())));
