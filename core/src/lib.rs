@@ -216,7 +216,11 @@ fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cur
             emit(cb, user, EV_SPEAK, &fresh.join("\n"));
         }
     };
-    let flush_screen = |parser: &mut vt100::Parser| {
+    // Lần gửi trước: chỉ gửi lại phần đã đổi (di chuyển con trỏ bằng ←/→ thì chỉ gửi vị trí con trỏ, không vẽ lại cả màn hình).
+    let mut last_plain = String::new();
+    let mut last_styled = String::new();
+    let mut last_cursor = String::new();
+    let mut flush_screen = |parser: &mut vt100::Parser| {
         // Chỉ cần ~SCREEN_MAX_LINES dòng cuối (kèm chỗ cho các dòng trống cuối màn hình), không quét cả lịch sử cuộn.
         let mut lines = collect_rows(parser, SCREEN_MAX_LINES + ROWS as usize, false);
         while lines.last().map_or(false, |l| l.trim().is_empty()) {
@@ -228,15 +232,26 @@ fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cur
             .map(|l| l.trim_end())
             .collect::<Vec<_>>()
             .join("\n");
-        emit(cb, user, EV_SCREEN, &s);
+        if s != last_plain {
+            emit(cb, user, EV_SCREEN, &s);
+            last_plain = s;
+        }
 
         let mut styled = collect_rows(parser, SCREEN_MAX_LINES, true);
         while styled.last().map_or(false, |l| l.is_empty()) {
             styled.pop();
         }
-        emit(cb, user, EV_STYLED, &styled.join("\n"));
+        let styled = styled.join("\n");
+        if styled != last_styled {
+            emit(cb, user, EV_STYLED, &styled);
+            last_styled = styled;
+        }
         let (line, col, visible) = cursor_pos(parser, SCREEN_MAX_LINES);
-        emit(cb, user, EV_CURSOR, &format!("{line} {col} {}", visible as u8));
+        let c = format!("{line} {col} {}", visible as u8);
+        if c != last_cursor {
+            emit(cb, user, EV_CURSOR, &c);
+            last_cursor = c;
+        }
     };
 
     loop {

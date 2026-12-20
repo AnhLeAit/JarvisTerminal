@@ -465,11 +465,17 @@ struct TerminalTextView: NSViewRepresentable {
             // ⌘ + phím (trừ ⌘V dán) không gõ gì vào terminal: giữ nguyên chỗ đang xem.
             if !event.modifierFlags.contains(.command) || event.charactersIgnoringModifiers == "v" { followTyping() }
             // Giữ ←/→/↑/↓: tự lặp nhanh và đều thay cho tốc độ lặp phím của hệ thống (xem `startArrowRepeat`).
+            // Nhấn một lần = đúng một bước. Chỉ khi hệ thống báo phím đang được giữ thật (sự kiện lặp đầu tiên)
+            // mới bắt đầu tự lặp, nên máy bận vẽ lại cũng không làm một lần nhấn đi thành hai bước.
             if Self.arrowKeys.contains(event.keyCode), !hasMarkedText(),
                event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
-                if event.isARepeat { if arrowTimer == nil { onKey(event) } ; return }
+                if event.isARepeat {
+                    lastSystemRepeat = Date()
+                    if arrowTimer == nil { startArrowRepeat(event) }
+                    return
+                }
+                stopArrowRepeat()
                 onKey(event)
-                startArrowRepeat(event)
                 return
             }
             stopArrowRepeat()
@@ -483,7 +489,9 @@ struct TerminalTextView: NSViewRepresentable {
         }
         private static let arrowKeys: Set<UInt16> = [123, 124, 125, 126]
         private var arrowTimer: Timer?
-        /// Nhấn giữ mũi tên: sau một nhịp chờ ngắn thì gửi đều ~60 lần / giây, giữ lâu thì nhanh dần.
+        /// Lần cuối hệ thống gửi sự kiện lặp phím (còn đến đều thì phím vẫn đang được giữ).
+        private var lastSystemRepeat = Date.distantPast
+        /// Nhấn giữ mũi tên (gọi ở sự kiện lặp đầu tiên của hệ thống): gửi đều ~40 bước / giây, giữ lâu thì nhanh dần.
         /// Màn hình gom nhiều bước vào một lần vẽ nên con trỏ chạy mượt, không ùn phím như lặp phím của hệ thống.
         private func startArrowRepeat(_ e: NSEvent) {
             stopArrowRepeat()
@@ -493,24 +501,25 @@ struct TerminalTextView: NSViewRepresentable {
                                              characters: e.characters ?? "", charactersIgnoringModifiers: e.charactersIgnoringModifiers ?? "",
                                              isARepeat: true, keyCode: code) else { return }
             let start = Date()
-            let delay = min(NSEvent.keyRepeatDelay, 0.25)
-            var next = start.addingTimeInterval(delay)
+            var next = start
+            // Không còn sự kiện lặp của hệ thống trong khoảng này: coi như đã nhả phím (keyUp có thể đến muộn khi máy bận).
+            let alive = max(0.15, NSEvent.keyRepeatInterval * 3)
             let t = Timer(timeInterval: 0.008, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     // Đổi cửa sổ / mất focus thì không còn nhận keyUp: dừng luôn.
-                    guard self.window?.isKeyWindow == true, self.window?.firstResponder === self else {
+                    guard self.window?.isKeyWindow == true, self.window?.firstResponder === self,
+                          Date().timeIntervalSince(self.lastSystemRepeat) < alive else {
                         self.stopArrowRepeat(); return
                     }
                     let now = Date()
                     guard now >= next else { return }
-                    let held = now.timeIntervalSince(start) - delay
-                    let step = held < 0.6 ? 1.0 / 45 : (held < 1.5 ? 1.0 / 70 : 1.0 / 110)
-                    // Bù nhịp bị trễ nhưng không dồn quá 3 bước một lần.
-                    var n = 0
+                    let held = now.timeIntervalSince(start)
+                    let step = held < 0.5 ? 1.0 / 40 : (held < 1.5 ? 1.0 / 65 : 1.0 / 100)
+                    // Mỗi nhịp đúng một bước, không bù nhịp trễ: máy bận thì chậm lại chứ không vọt quá chỗ cần tới.
                     self.followTyping()
-                    while next <= now, n < 3 { self.onKey(rep); next = next.addingTimeInterval(step); n += 1 }
-                    if next <= now { next = now.addingTimeInterval(step) }
+                    self.onKey(rep)
+                    next = now.addingTimeInterval(step)
                 }
             }
             RunLoop.main.add(t, forMode: .common)
