@@ -743,7 +743,7 @@ struct TerminalPanel: View {
                     Spacer(minLength: 0)
                 } else {
                     Text("›").font(.system(size: 14, design: .monospaced)).foregroundStyle(fg.opacity(0.5))
-                    TextField(brain.tr("Gõ lệnh bất kỳ rồi Enter để mở terminal và chạy, hoặc “open claude” / “open kiro”…", "Type any command and press Enter to open a terminal and run it, or “open claude” / “open kiro”…"),
+                    TextField(brain.tr("Enter để mở terminal, gõ lệnh bất kỳ rồi Enter để chạy, hoặc “open claude” / “open kiro”…", "Press Enter to open a terminal, type any command and Enter to run it, or “open claude” / “open kiro”…"),
                               text: $brain.manualInput)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5, design: .monospaced))

@@ -714,7 +714,8 @@ final class Brain {
         if shellCommand == nil { agent = a }
         t.isShell = shellCommand != nil
         let shown = shellCommand ?? a.command
-        messages.append(Message(role: .system, text: tr("Mở terminal và chạy \(shown)…", "Opening terminal and running \(shown)…")))
+        messages.append(Message(role: .system, text: shown.isEmpty ? tr("Mở terminal…", "Opening terminal…")
+                                 : tr("Mở terminal và chạy \(shown)…", "Opening terminal and running \(shown)…")))
         let trusted = isWorkingDirTrusted
         if trusted && a.id == "claude" { setClaudeTrust(canon(workingDir), trusted: true) }
         let s = PTYSession(command: "\"$SHELL\" -i", cwd: workingDir) { [weak self, weak t] ev in if let t { self?.onPTY(ev, tab: t, gen: gen) } }
@@ -730,7 +731,7 @@ final class Brain {
         let run = shellCommand ?? startCommand(a, trusted: trusted)
         // cd tường minh vào thư mục đã chọn: .zshrc / plugin có thể đổi thư mục sau khi shell khởi động.
         let dir = "'" + workingDir.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        let cmd = "cd \(dir) && \(run)"
+        let cmd = run.isEmpty ? "cd \(dir)" : "cd \(dir) && \(run)"
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { s.send(cmd) }
     }
 
@@ -1507,8 +1508,12 @@ final class Brain {
     // MARK: Lệnh
     func submitManual() {
         let t = manualInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
         manualInput = ""
+        // Enter ở ô trống: mở terminal thường, đã cd sẵn vào thư mục của tab.
+        guard !t.isEmpty else {
+            if session == nil { launch(agent, shellCommand: "") }
+            return
+        }
         // Chữ gõ tay: "open claude / kiro" mở trợ lý. Chưa có phiên thì mọi lệnh khác mở một terminal thường và chạy lệnh đó.
         if case .open(let id) = Core.route(t, routeContext(spoken: false)) { execute("open:" + id) }
         else if session == nil { launch(agent, shellCommand: t) }
