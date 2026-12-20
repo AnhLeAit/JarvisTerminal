@@ -51,7 +51,7 @@ fn illustration(ui: &Ui) -> gtk::Widget {
     };
 
     let orb = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).valign(gtk::Align::Center).hexpand(true).halign(gtk::Align::Center).build();
-    orb.append(&gtk::Label::builder().label(format!("“Jarvis, {}”", ui.tr("mở Kiro", "open Kiro"))).css_classes(["hf-say"]).halign(gtk::Align::Center).build());
+    orb.append(&gtk::Label::builder().label(format!("“Jarvis, {}”", ui.tr("mở Claude", "open Claude"))).css_classes(["hf-say"]).halign(gtk::Align::Center).build());
     let ball = gtk::Box::builder().css_classes(["hf-orb"]).width_request(56).height_request(56).halign(gtk::Align::Center).hexpand(false).build();
     let wf = icon("waveform", 20);
     wf.set_hexpand(true);
@@ -78,7 +78,7 @@ fn illustration(ui: &Ui) -> gtk::Widget {
     bar.append(&sp);
     term.append(&bar);
     for (t, c) in [
-        ("$ kiro-cli chat".to_string(), "hf-t-cmd"),
+        ("$ claude".to_string(), "hf-t-cmd"),
         (format!("> {}", ui.tr("tạo file README", "create a README")), "hf-t-ask"),
         (format!("✓ {}", ui.tr("Đã tạo README.md", "README.md created")), "hf-t-ok"),
         ("> ▮".to_string(), "hf-t-cmd"),

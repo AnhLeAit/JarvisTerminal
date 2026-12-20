@@ -63,7 +63,7 @@ struct HandsFreeIllustration: View {
 
     private var orb: some View {
         VStack(spacing: 6) {
-            Text("“Jarvis, " + tr("mở Kiro", "open Kiro") + "”")
+            Text("“Jarvis, " + tr("mở Claude", "open Claude") + "”")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(Color(red: 0.15, green: 0.15, blue: 0.35))
                 .padding(.horizontal, 8).padding(.vertical, 4)
@@ -105,7 +105,7 @@ struct HandsFreeIllustration: View {
             }
             .padding(.bottom, 6)
             Group {
-                Text("$ kiro-cli chat").foregroundStyle(.white.opacity(0.85))
+                Text("$ claude").foregroundStyle(.white.opacity(0.85))
                 Text("> " + tr("tạo file README", "create a README")).foregroundStyle(Color(red: 0.55, green: 0.85, blue: 1))
                 Text("✓ " + tr("Đã tạo README.md", "README.md created")).foregroundStyle(Color(red: 0.5, green: 0.95, blue: 0.6))
                 HStack(spacing: 2) {

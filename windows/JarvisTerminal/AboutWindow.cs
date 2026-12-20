@@ -363,7 +363,7 @@ sealed class AboutContent
             Background = White(0.92),
             Padding = new Thickness(8, 3, 8, 4),
             HorizontalAlignment = HorizontalAlignment.Center,
-            Child = new TextBlock { Text = "“Jarvis, " + Tr("mở Kiro", "open Kiro") + "”", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Rgb(0.15, 0.15, 0.35)) },
+            Child = new TextBlock { Text = "“Jarvis, " + Tr("mở Claude", "open Claude") + "”", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Rgb(0.15, 0.15, 0.35)) },
         });
         var halo = new RadialGradientBrush();
         halo.GradientStops.Add(new GradientStop { Color = Rgb(0, 1, 1, 0.45), Offset = 0.55 });
@@ -396,7 +396,7 @@ sealed class AboutContent
         var mono = new FontFamily("Cascadia Mono, Consolas");
         foreach (var (t, c) in new[]
         {
-            ("$ kiro-cli chat", Rgb(1, 1, 1, 0.85)),
+            ("$ claude", Rgb(1, 1, 1, 0.85)),
             ("> " + Tr("tạo file README", "create a README"), Rgb(0.55, 0.85, 1)),
             ("✓ " + Tr("Đã tạo README.md", "README.md created"), Rgb(0.5, 0.95, 0.6)),
             ("> ▮", Rgb(1, 1, 1, 0.85)),
