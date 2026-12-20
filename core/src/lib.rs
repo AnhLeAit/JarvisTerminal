@@ -159,6 +159,63 @@ fn cursor_pos(p: &mut vt100::Parser, keep: usize) -> (usize, usize, bool) {
     (total + r as usize - first_needed, col, !screen.hide_cursor())
 }
 
+/// Số dòng trống liền nhau tối đa được giữ khi hiển thị. CLI như Claude Code / Codex vẽ khung nhập ở cuối màn hình
+/// giả lập (ROWS dòng), để lại cả khoảng trống lớn giữa nội dung và khung nhập: gộp lại cho gọn.
+const MAX_BLANK_RUN: usize = 2;
+
+/// Dòng trống: không có chữ (bỏ qua mã màu SGR và dấu cách).
+fn is_blank_row(l: &str) -> bool {
+    let mut esc = false;
+    for c in l.chars() {
+        if esc {
+            if c.is_ascii_alphabetic() {
+                esc = false;
+            }
+        } else if c == '\x1b' {
+            esc = true;
+        } else if !c.is_whitespace() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Gộp mỗi đoạn hơn `MAX_BLANK_RUN` dòng trống liền nhau thành một dòng. `cursor`: chỉ số dòng con trỏ trước khi gộp,
+/// trả về chỉ số mới (con trỏ nằm trong đoạn bị gộp thì về dòng trống còn giữ lại).
+fn collapse_blank_runs(rows: Vec<String>, cursor: Option<usize>) -> (Vec<String>, Option<usize>) {
+    let mut out = Vec::with_capacity(rows.len());
+    let mut new_cursor = None;
+    let mut i = 0;
+    while i < rows.len() {
+        if is_blank_row(&rows[i]) {
+            let mut j = i;
+            while j < rows.len() && is_blank_row(&rows[j]) {
+                j += 1;
+            }
+            let keep = if j - i > MAX_BLANK_RUN { 1 } else { j - i };
+            if let Some(c) = cursor {
+                if (i..j).contains(&c) {
+                    new_cursor = Some(out.len() + (c - i).min(keep - 1));
+                }
+            }
+            out.extend(rows[i..i + keep].iter().cloned());
+            i = j;
+        } else {
+            if cursor == Some(i) {
+                new_cursor = Some(out.len());
+            }
+            out.push(rows[i].clone());
+            i += 1;
+        }
+    }
+    if let Some(c) = cursor {
+        if c >= rows.len() {
+            new_cursor = Some(out.len() + (c - rows.len()));
+        }
+    }
+    (out, new_cursor)
+}
+
 fn all_lines(p: &mut vt100::Parser) -> Vec<String> {
     collect_rows(p, usize::MAX, false)
 }
@@ -226,6 +283,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cur
         while lines.last().map_or(false, |l| l.trim().is_empty()) {
             lines.pop();
         }
+        let (lines, _) = collapse_blank_runs(lines, None);
         let skip = lines.len().saturating_sub(SCREEN_MAX_LINES);
         let s = lines[skip..]
             .iter()
@@ -237,7 +295,11 @@ fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cur
             last_plain = s;
         }
 
-        let mut styled = collect_rows(parser, SCREEN_MAX_LINES, true);
+        let styled = collect_rows(parser, SCREEN_MAX_LINES, true);
+        let (line, col, visible) = cursor_pos(parser, SCREEN_MAX_LINES);
+        // Gộp dòng trống thừa; dòng của con trỏ dời theo để vẫn khớp với chữ hiển thị.
+        let (mut styled, line) = collapse_blank_runs(styled, Some(line));
+        let line = line.unwrap_or(0);
         while styled.last().map_or(false, |l| l.is_empty()) {
             styled.pop();
         }
@@ -246,7 +308,6 @@ fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cur
             emit(cb, user, EV_STYLED, &styled);
             last_styled = styled;
         }
-        let (line, col, visible) = cursor_pos(parser, SCREEN_MAX_LINES);
         let c = format!("{line} {col} {}", visible as u8);
         if c != last_cursor {
             emit(cb, user, EV_CURSOR, &c);
@@ -490,6 +551,17 @@ pub unsafe extern "C" fn jv_stop(s: *mut Session) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn collapses_long_blank_runs() {
+        let rows: Vec<String> = ["a", "", "", "", "", "b", "", "c"].iter().map(|s| s.to_string()).collect();
+        let (out, cur) = super::collapse_blank_runs(rows.clone(), Some(5));
+        assert_eq!(out, vec!["a", "", "b", "", "c"]);
+        assert_eq!(cur, Some(2));
+        assert_eq!(super::collapse_blank_runs(rows.clone(), Some(3)).1, Some(1));
+        assert_eq!(super::collapse_blank_runs(rows, Some(7)).1, Some(4));
+        assert!(super::is_blank_row("\x1b[0m   \x1b[44m "));
+    }
+
     use super::*;
     use std::sync::Mutex as M;
     static OUT: M<Vec<(i32, String)>> = M::new(Vec::new());
