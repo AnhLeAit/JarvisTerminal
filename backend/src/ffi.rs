@@ -223,6 +223,27 @@ pub unsafe extern "C" fn jb_set_tab_cols(e: *mut JbEngine, tab: i32, cols: i32) 
     }
 }
 
+/// Số cột và số hàng vừa khung terminal của tab `tab` (xem `Engine::set_tab_size`).
+///
+/// # Safety
+/// Như `jb_tick`.
+#[no_mangle]
+pub unsafe extern "C" fn jb_set_tab_size(e: *mut JbEngine, tab: i32, cols: i32, rows: i32) {
+    if tab >= 0 && cols > 0 && rows > 0 {
+        eng!(e).set_tab_size(tab as usize, cols.min(u16::MAX as i32) as u16, rows.min(u16::MAX as i32) as u16);
+    }
+}
+
+/// Lăn chuột trên terminal của tab đang mở, `count` nấc (dương = lên). Trả 1 nếu chương trình trong terminal
+/// đang bắt chuột và đã nhận; 0 thì giao diện tự cuộn lịch sử. `count` = 0 chỉ hỏi.
+///
+/// # Safety
+/// Như `jb_tick`.
+#[no_mangle]
+pub unsafe extern "C" fn jb_wheel(e: *mut JbEngine, count: i32) -> i32 {
+    eng!(e).wheel(count) as i32
+}
+
 /// Báo các tab đang hiện (chia màn hình), theo chỉ số từ 0; snapshot kèm `panes` cho các tab đó.
 ///
 /// # Safety

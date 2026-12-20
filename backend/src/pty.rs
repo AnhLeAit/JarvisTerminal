@@ -70,9 +70,15 @@ impl Pty {
         }
     }
 
-    /// Đặt số cột của terminal (khi cỡ chữ hoặc cỡ khung đổi).
-    pub fn resize(&self, cols: u16) {
-        unsafe { core::jv_resize(self.handle, cols) };
+    /// Đặt số cột và số hàng của terminal cho vừa khung (khi cỡ chữ hoặc cỡ khung đổi).
+    pub fn resize(&self, cols: u16, rows: u16) {
+        unsafe { core::jv_resize_rows(self.handle, cols, rows) };
+    }
+
+    /// Lăn chuột `count` nấc (dương = lên): chương trình đang bắt chuột (Claude Code ở màn hình phụ, vim…) thì gửi
+    /// vào nó và trả true; false thì giao diện tự cuộn lịch sử. `count` = 0 chỉ hỏi.
+    pub fn wheel(&self, count: i32) -> bool {
+        unsafe { core::jv_wheel(self.handle, (count > 0) as i32, count.abs()) != 0 }
     }
 
     /// Thư mục và chương trình đang chạy phía trước trong terminal (shell sau khi cd, trợ lý, nano…). Windows: None.

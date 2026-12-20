@@ -33,9 +33,12 @@ import SwiftUI
         }
     }
 
-    func resize(cols: Int) { session?.resize(cols: cols) }
+    func resize(cols: Int, rows: Int) { session?.resize(cols: cols, rows: rows) }
 
     func stop() { session?.stop(); session = nil }
+
+    /// Lăn chuột: gửi vào chương trình nếu nó đang bắt chuột (xem `PTYSession.wheel`).
+    func wheel(_ n: Int) -> Bool { session?.wheel(n) ?? false }
 
     func key(_ e: NSEvent) {
         guard let session else { NSSound.beep(); return }
@@ -147,10 +150,12 @@ struct ExtraTerminalView: View {
                         onText: { term.text($0, deleting: $1) },
                         onZoom: { term.zoom = min(4, max(0.5, term.zoom * (1 + Double($0)))) },
                         onCompose: { term.composing = $0 },
+                        onWheel: { term.wheel($0) },
                         cursor: term.cursor)
-                    .onChange(of: TerminalTextView.cols(width: geo.size.width, fs: fs), initial: true) { _, c in
-                        term.cols = c
-                        term.resize(cols: c)
+                    .onChange(of: [TerminalTextView.cols(width: geo.size.width, fs: fs), TerminalTextView.rows(height: geo.size.height, fs: fs)],
+                              initial: true) { _, v in
+                        term.cols = v[0]
+                        term.resize(cols: v[0], rows: v[1])
                     }
                     .overlay(alignment: .bottomLeading) {
                         if !term.composing.isEmpty {

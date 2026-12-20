@@ -136,9 +136,10 @@ impl Ui {
                     true
                 }
                 Input::Compose(old, new) => e.compose(old, new),
+                Input::Wheel(n) => e.wheel(*n),
             }
         };
-        let is_key = matches!(input, Input::Named(..) | Input::Text(..) | Input::Compose(..));
+        let is_key = matches!(input, Input::Named(..) | Input::Text(..) | Input::Compose(..) | Input::Wheel(..));
         // Chưa có phiên: chữ gõ trong khung terminal chuyển sang ô lệnh.
         let handled = match input {
             Input::Text(t, false, false) if !handled => {
@@ -1074,13 +1075,13 @@ impl Ui {
             self.term.update(&s, (accent.0, accent.1, accent.2));
         }
         // Báo số cột vừa khung cho engine để PTY đổi cỡ theo cỡ chữ / cỡ cửa sổ.
-        let cols = self.split.pane_cols();
+        let sizes = self.split.pane_sizes();
         let mut e = self.engine.borrow_mut();
-        if cols.is_empty() {
-            e.set_tab_cols(s.active_tab, self.term.cols());
+        if sizes.is_empty() {
+            e.set_tab_size(s.active_tab, self.term.cols(), self.term.rows());
         } else {
-            for (tab, c) in cols {
-                e.set_tab_cols(tab, c);
+            for (tab, c, r) in sizes {
+                e.set_tab_size(tab, c, r);
             }
         }
         drop(e);

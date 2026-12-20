@@ -38,6 +38,9 @@ internal static class Native
     [DllImport(Dll)] public static extern void jb_set_visible_tabs(IntPtr e, int[]? tabs, int len);
     /// <summary>Số cột vừa khung của tab `tab`: PTY đổi cỡ theo (cỡ chữ đổi thì số ký tự mỗi dòng đổi theo).</summary>
     [DllImport(Dll)] public static extern void jb_set_tab_cols(IntPtr e, int tab, int cols);
+    [DllImport(Dll)] public static extern void jb_set_tab_size(IntPtr e, int tab, int cols, int rows);
+    /// <summary>Lăn chuột n nấc (dương = lên): 1 nếu chương trình trong terminal đang bắt chuột và đã nhận. n = 0 chỉ hỏi.</summary>
+    [DllImport(Dll)] public static extern int jb_wheel(IntPtr e, int count);
     [DllImport(Dll)] public static extern void jb_orb_tapped(IntPtr e);
     [DllImport(Dll)] public static extern void jb_request_pick_folder(IntPtr e);
     [DllImport(Dll)] public static extern void jb_speech_ended(IntPtr e);

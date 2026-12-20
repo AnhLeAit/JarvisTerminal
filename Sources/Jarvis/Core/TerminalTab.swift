@@ -37,6 +37,8 @@ import AppKit
     var termCursor: (line: Int, col: Int, visible: Bool)?
     /// Số cột vừa khung hiện tại (theo cỡ chữ và độ rộng); gửi cho PTY mỗi khi đổi.
     @ObservationIgnored var cols = 110
+    /// Số hàng vừa chiều cao khung (gửi cho PTY cùng số cột).
+    @ObservationIgnored var rows = 50
     @ObservationIgnored var typed = 0
     @ObservationIgnored var lastScreenAt = Date.distantPast
     // Tự duyệt (xem `Brain.scheduleAutoApprove`).

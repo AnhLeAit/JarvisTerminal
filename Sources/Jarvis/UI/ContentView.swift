@@ -257,6 +257,13 @@ struct TerminalTextView: NSViewRepresentable {
         return max(20, Int(((width - 38) / max(adv, 1)).rounded(.down)))
     }
 
+    /// Số hàng vừa chiều cao khung ở cỡ chữ `fs` (trừ lề trên / dưới 14 × 2): chương trình dùng cả màn hình
+    /// (Claude Code ở màn hình phụ, vim…) vẽ vừa khung như ở iTerm.
+    static func rows(height: CGFloat, fs: CGFloat) -> Int {
+        let lh = NSLayoutManager().defaultLineHeight(for: NSFont.monospacedSystemFont(ofSize: fs, weight: .regular))
+        return max(8, Int(((height - 28) / max(lh, 1)).rounded(.down)))
+    }
+
     var text: NSAttributedString
     var focusTick: Int
     var isActive = true
@@ -269,6 +276,8 @@ struct TerminalTextView: NSViewRepresentable {
     var onText: (String, Int) -> Void = { _, _ in }
     var onZoom: (CGFloat) -> Void = { _ in }
     var onCompose: (String) -> Void = { _ in }
+    /// Lăn chuột n nấc (dương = lên): true nếu chương trình trong terminal nhận (xem `PTYSession.wheel`).
+    var onWheel: (Int) -> Bool = { _ in false }
     /// Con trỏ thật của terminal (dòng trong `text`, cột UTF-16): vẽ thanh nháy khi khung đang giữ focus.
     var cursor: (line: Int, col: Int, visible: Bool)? = nil
     /// Chưa chạy gì (đang hiện lời hướng dẫn): chuột giữ hình mũi tên, bấm vào thì gọi `onIdleClick` (về ô gõ lệnh).
@@ -287,6 +296,7 @@ struct TerminalTextView: NSViewRepresentable {
         var onText: (String, Int) -> Void = { _, _ in }
         var onZoom: (CGFloat) -> Void = { _ in }
         var onCompose: (String) -> Void = { _ in }
+        var onWheel: (Int) -> Bool = { _ in false }
         var onIdleClick: () -> Void = {}
         var idle = false { didSet { if idle != oldValue { window?.invalidateCursorRects(for: self) } } }
         private var ime: NSTextInputContext?
@@ -421,6 +431,20 @@ struct TerminalTextView: NSViewRepresentable {
             onCut(r)
         }
         override func magnify(with event: NSEvent) { onZoom(event.magnification) }
+        private var wheelAccum: CGFloat = 0
+        /// Lăn chuột / vuốt trackpad: chương trình đang bắt chuột (Claude Code ở màn hình phụ, vim, less…) tự cuộn nội dung
+        /// của nó như ở iTerm; không thì cuộn lịch sử của khung terminal. Giữ ⇧ khi lăn: luôn cuộn khung terminal.
+        override func scrollWheel(with event: NSEvent) {
+            guard !event.modifierFlags.contains(.shift), !event.modifierFlags.contains(.command), onWheel(0) else {
+                wheelAccum = 0
+                super.scrollWheel(with: event)
+                return
+            }
+            // Trackpad: delta tính bằng điểm, ~16 điểm một nấc. Chuột thường: delta tính bằng dòng.
+            wheelAccum += event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 16 : event.scrollingDeltaY
+            let n = Int(wheelAccum)
+            if n != 0, onWheel(n) { wheelAccum -= CGFloat(n) }
+        }
         // Lúc chờ: mũi tên thường thay cho con trỏ chữ (I).
         override func resetCursorRects() {
             if idle { addCursorRect(visibleRect, cursor: .arrow) } else { super.resetCursorRects() }
@@ -607,6 +631,7 @@ struct TerminalTextView: NSViewRepresentable {
         tv.onText = onText
         tv.onZoom = onZoom
         tv.onCompose = onCompose
+        tv.onWheel = onWheel
         tv.onIdleClick = onIdleClick
         tv.idle = idle
         tv.registerForDraggedTypes([.fileURL])
@@ -671,6 +696,7 @@ struct TerminalTextView: NSViewRepresentable {
         tv.onText = onText
         tv.onZoom = onZoom
         tv.onCompose = onCompose
+        tv.onWheel = onWheel
         tv.onIdleClick = onIdleClick
         tv.idle = idle
         tv.cursor = cursor

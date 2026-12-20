@@ -27,6 +27,9 @@ public sealed class TerminalCanvas : Grid
     public Action<IReadOnlyList<string>>? OnPasteFiles;   // đường dẫn file đang nằm trong clipboard
     public Action<int, int>? OnClick;                   // dòng, cột ô
     public Action<int, int, int>? OnCut;                // Ctrl+X: dòng, cột ô đầu, cột ô cuối (không gồm) của phần chọn cần xoá khỏi dòng lệnh
+    /// <summary>Lăn chuột n nấc (dương = lên): true nếu chương trình trong terminal đang bắt chuột và đã nhận. 0 = chỉ hỏi.</summary>
+    public Func<int, bool>? OnWheel;
+    int _wheelAccum;
     public Action<float>? OnZoomBy;                     // hệ số phóng / thu chữ (Ctrl +/-, Ctrl+cuộn, chụm touchpad)
     public Action? OnZoomReset;                         // Ctrl+0
     public Action? OnFocused;                           // ô nhận focus (bấm hoặc gõ vào ô): chia màn hình thì chọn tab của ô
@@ -110,6 +113,18 @@ public sealed class TerminalCanvas : Grid
                 e.Handled = true;
                 return;
             }
+            // Chương trình đang bắt chuột (Claude Code ở màn hình phụ, vim, less…): gửi lăn chuột vào nó để nó tự cuộn.
+            // Giữ Shift: luôn cuộn lịch sử của terminal.
+            if (!InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)
+                && OnWheel?.Invoke(0) == true)
+            {
+                _wheelAccum += d;
+                int n = _wheelAccum / 120;   // 120 = một nấc
+                if (n != 0 && OnWheel(n)) _wheelAccum -= n * 120;
+                e.Handled = true;
+                return;
+            }
+            _wheelAccum = 0;
             int rows = _rows.Count;
             _scroll = Math.Clamp(_scroll + (d > 0 ? 3 : -3), 0, Math.Max(0, rows - VisibleRows));
             Canvas.Invalidate();
@@ -135,6 +150,9 @@ public sealed class TerminalCanvas : Grid
     public int Cols => _cellW > 0 && ActualWidth > 0 ? Math.Clamp((int)Math.Floor((ActualWidth - Pad * 2) / _cellW), 20, 500) : 110;
 
     int VisibleRows => Math.Max(1, (int)((ActualHeight - Pad * 2) / _cellH));
+
+    /// <summary>Số hàng vừa khung (gửi cho PTY): chương trình dùng cả màn hình (Claude Code ở màn hình phụ, vim…) vẽ vừa khung.</summary>
+    public int Rows => _cellH > 0 && ActualHeight > 0 ? Math.Clamp(VisibleRows, 8, 300) : 50;
 
     int FirstRow => Math.Max(0, _rows.Count - VisibleRows - _scroll);
 

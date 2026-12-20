@@ -17,7 +17,10 @@ void jv_paste(JvSession *s, const char *text);
 char *jv_cwd(JvSession *s);
 /* Chương trình phía trước: JSON {"cwd","program","shell"}; NULL nếu không biết. Giải phóng bằng jv_free. */
 char *jv_foreground(JvSession *s);
+/* Lăn chuột: chương trình đang bắt chuột thì gửi `count` nấc lăn vào nó (lên nếu up != 0) và trả 1; không thì 0. */
+int32_t jv_wheel(JvSession *s, int32_t up, int32_t count);
 void jv_resize(JvSession *s, uint16_t cols);
+void jv_resize_rows(JvSession *s, uint16_t cols, uint16_t rows);
 void jv_stop(JvSession *s);
 
 /* "Bộ não" dùng chung (core/src/brain): chuỗi trả về phải giải phóng bằng jv_free; NULL = không có. */

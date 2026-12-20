@@ -444,6 +444,7 @@ public sealed partial class MainWindow
         t.OnClick = (r, c) => { Native.jb_terminal_click(E, r, c); Refresh(); };
         t.OnCut = (r, f, to) => { Native.jb_terminal_cut(E, r, f, to); Refresh(); };
         t.OnZoomBy = k => { Native.jb_zoom_by(E, k); Refresh(); };
+        t.OnWheel = n => Native.jb_wheel(E, n) != 0;
         t.OnZoomReset = () => { Native.jb_set_term_zoom(E, 1f); Refresh(); };
         // Kéo thả file vào terminal: chèn đường dẫn.
         t.AllowDrop = true;
@@ -909,8 +910,8 @@ public sealed partial class MainWindow
             else if (s.Panes.Find(x => x.Tab == i) is { } pv) { p.Term.Update(s, pv.Rows, pv.Cursor); p.HasData = true; }
             else if (!p.HasData) p.Term.Update(s, NoRows, null);
             StylePane(p, split, i == ai);
-            // Số cột vừa khung: engine đổi cỡ PTY theo cỡ chữ / cỡ ô.
-            Native.jb_set_tab_cols(E, i, p.Term.Cols);
+            // Số cột, số hàng vừa khung: engine đổi cỡ PTY theo cỡ chữ / cỡ ô.
+            Native.jb_set_tab_size(E, i, p.Term.Cols, p.Term.Rows);
         }
 
         SyncPaneBars();

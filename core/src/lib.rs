@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::io::{Read, Write};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -38,7 +38,7 @@ enum Msg {
     /// Phím điều hướng (mũi tên…): không có chữ mới, chỉ báo để màn hình được cập nhật nhanh.
     Input,
     /// Đổi số cột của màn hình giả lập (khớp với PTY).
-    Resize(u16),
+    Resize(u16, u16),
     Eof,
     Stop,
 }
@@ -51,6 +51,12 @@ pub struct Session {
     app_cursor: Arc<AtomicBool>,
     /// CLI bật bracketed paste (ESC [ ? 2004 h): chữ dán được bọc trong ESC[200~ … ESC[201~.
     bracketed: Arc<AtomicBool>,
+    /// Chương trình đang bắt chuột (ESC [ ? 1000 h…): 0 không, 1 mã hoá kiểu cũ, 2 SGR (ESC [ ? 1006 h).
+    /// Khi đó lăn chuột được gửi vào chương trình (vd Claude Code ở màn hình phụ tự cuộn nội dung), xem `jv_wheel`.
+    mouse: Arc<AtomicU8>,
+    /// Số hàng hiện tại (khớp chiều cao khung terminal của giao diện, xem `jv_resize_rows`).
+    rows: AtomicU16,
+    cols: AtomicU16,
 }
 
 fn emit(cb: Callback, user: usize, kind: i32, s: &str) {
@@ -250,7 +256,7 @@ impl ClearScrollback {
     }
 }
 
-fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cursor: Arc<AtomicBool>, bracketed: Arc<AtomicBool>) {
+fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cursor: Arc<AtomicBool>, bracketed: Arc<AtomicBool>, mouse: Arc<AtomicU8>) {
     let mut parser = vt100::Parser::new(ROWS, COLS, SCROLLBACK);
     let mut clear_sb = ClearScrollback::default();
     let mut seen: HashSet<String> = HashSet::new();
@@ -279,7 +285,8 @@ fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cur
     let mut last_cursor = String::new();
     let mut flush_screen = |parser: &mut vt100::Parser| {
         // Chỉ cần ~SCREEN_MAX_LINES dòng cuối (kèm chỗ cho các dòng trống cuối màn hình), không quét cả lịch sử cuộn.
-        let mut lines = collect_rows(parser, SCREEN_MAX_LINES + ROWS as usize, false);
+        let rows = parser.screen().size().0 as usize;
+        let mut lines = collect_rows(parser, SCREEN_MAX_LINES + rows, false);
         while lines.last().map_or(false, |l| l.trim().is_empty()) {
             lines.pop();
         }
@@ -328,12 +335,18 @@ fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cur
                 clear_sb.feed(&mut parser, &d);
                 app_cursor.store(parser.screen().application_cursor(), Ordering::Relaxed);
                 bracketed.store(parser.screen().bracketed_paste(), Ordering::Relaxed);
+                let m = match (parser.screen().mouse_protocol_mode(), parser.screen().mouse_protocol_encoding()) {
+                    (vt100::MouseProtocolMode::None, _) => 0,
+                    (_, vt100::MouseProtocolEncoding::Sgr) => 2,
+                    _ => 1,
+                };
+                mouse.store(m, Ordering::Relaxed);
                 screen_dirty = true;
                 speak_dirty = true;
                 last_data = Instant::now();
             }
-            Ok(Msg::Resize(cols)) => {
-                parser.screen_mut().set_size(ROWS, cols);
+            Ok(Msg::Resize(cols, rows)) => {
+                parser.screen_mut().set_size(rows, cols);
                 screen_dirty = true;
             }
             Ok(Msg::Input) => last_input = Instant::now(),
@@ -426,7 +439,9 @@ pub unsafe extern "C" fn jv_start(
     let ac = app_cursor.clone();
     let bracketed = Arc::new(AtomicBool::new(false));
     let bp = bracketed.clone();
-    thread::spawn(move || worker(rx, cb, user, ac, bp));
+    let mouse = Arc::new(AtomicU8::new(0));
+    let mo = mouse.clone();
+    thread::spawn(move || worker(rx, cb, user, ac, bp, mo));
     let txr = tx.clone();
     thread::spawn(move || {
         let mut buf = [0u8; 8192];
@@ -452,6 +467,9 @@ pub unsafe extern "C" fn jv_start(
         tx,
         app_cursor,
         bracketed,
+        mouse,
+        rows: AtomicU16::new(ROWS),
+        cols: AtomicU16::new(COLS),
     }))
 }
 
@@ -477,12 +495,25 @@ pub unsafe extern "C" fn jv_send(s: *mut Session, text: *const c_char, enter: i3
 /// Đổi số cột của terminal (số hàng giữ nguyên) khi cỡ chữ hoặc cỡ cửa sổ đổi, để chương trình bên trong xuống dòng đúng chỗ.
 #[no_mangle]
 pub unsafe extern "C" fn jv_resize(s: *mut Session, cols: u16) {
+    let Some(r) = s.as_ref().map(|x| x.rows.load(Ordering::Relaxed)) else { return };
+    jv_resize_rows(s, cols, r);
+}
+
+/// Đổi cả số cột và số hàng: số hàng khớp chiều cao khung terminal để chương trình dùng cả màn hình
+/// (Claude Code ở màn hình phụ, vim, htop…) vẽ vừa khung, không bị che mất phần trên.
+#[no_mangle]
+pub unsafe extern "C" fn jv_resize_rows(s: *mut Session, cols: u16, rows: u16) {
     let Some(s) = s.as_ref() else { return };
     let cols = cols.clamp(20, 500);
-    if let Ok(m) = s._master.lock() {
-        let _ = m.resize(PtySize { rows: ROWS, cols, pixel_width: 0, pixel_height: 0 });
+    let rows = rows.clamp(8, 300);
+    if s.cols.swap(cols, Ordering::Relaxed) == cols && s.rows.swap(rows, Ordering::Relaxed) == rows {
+        return;
     }
-    let _ = s.tx.send(Msg::Resize(cols));
+    s.rows.store(rows, Ordering::Relaxed);
+    if let Ok(m) = s._master.lock() {
+        let _ = m.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
+    }
+    let _ = s.tx.send(Msg::Resize(cols, rows));
 }
 
 /// Dán chữ (⌘V): CLI bật bracketed paste thì bọc trong ESC[200~ … ESC[201~ để nó nhận là một lần dán
@@ -651,6 +682,40 @@ pub unsafe extern "C" fn jv_cwd(s: *mut Session) -> *mut c_char {
     }
 }
 
+/// Mã lăn chuột `count` nấc (lên nếu `up`) tại ô (cột, dòng) tính từ 1, theo cách mã hoá chương trình đã chọn
+/// (`mouse`: 1 kiểu cũ ESC [ M, 2 SGR ESC [ < …). Rỗng khi chương trình không bắt chuột.
+fn wheel_bytes(mouse: u8, up: bool, count: usize, col: u16, row: u16) -> Vec<u8> {
+    let button: u16 = if up { 64 } else { 65 };
+    let one: Vec<u8> = match mouse {
+        2 => format!("\x1b[<{button};{col};{row}M").into_bytes(),
+        1 => vec![0x1b, b'[', b'M', (32 + button) as u8, (32 + col.min(223)) as u8, (32 + row.min(223)) as u8],
+        _ => return vec![],
+    };
+    one.repeat(count)
+}
+
+/// Lăn chuột trên terminal: chương trình đang bắt chuột (vd Claude Code ở màn hình phụ) thì gửi `count` nấc lăn
+/// (lên nếu `up != 0`) vào chương trình để nó tự cuộn và trả 1; không thì trả 0 (giao diện tự cuộn lịch sử như thường).
+#[no_mangle]
+pub unsafe extern "C" fn jv_wheel(s: *mut Session, up: i32, count: i32) -> i32 {
+    let Some(s) = s.as_ref() else { return 0 };
+    let m = s.mouse.load(Ordering::Relaxed);
+    if m == 0 {
+        return 0;
+    }
+    if count <= 0 {
+        return 1;
+    }
+    // Vị trí: giữa màn hình giả lập (vùng nội dung, không phải khung nhập ở đáy).
+    let bytes = wheel_bytes(m, up != 0, count.min(50) as usize, 10, (s.rows.load(Ordering::Relaxed) / 2).max(1));
+    let _ = s.tx.send(Msg::Input);
+    if let Ok(mut w) = s.writer.lock() {
+        let _ = w.write_all(&bytes);
+        let _ = w.flush();
+    }
+    1
+}
+
 /// Gửi byte thô (phím điều khiển như ESC, Ctrl-C...).
 #[no_mangle]
 pub unsafe extern "C" fn jv_send_raw(s: *mut Session, bytes: *const u8, len: usize) {
@@ -712,6 +777,13 @@ mod tests {
         let all = super::collect_rows(&mut p, usize::MAX, false).join("\n");
         assert!(all.contains("line 0\n"), "dòng đầu tiên phải còn trong lịch sử cuộn");
         assert!(all.contains("line 99"));
+    }
+
+    #[test]
+    fn wheel_encodings() {
+        assert_eq!(super::wheel_bytes(2, true, 2, 10, 25), b"\x1b[<64;10;25M\x1b[<64;10;25M".to_vec());
+        assert_eq!(super::wheel_bytes(1, false, 1, 10, 25), vec![0x1b, b'[', b'M', 32 + 65, 42, 57]);
+        assert!(super::wheel_bytes(0, true, 3, 10, 25).is_empty());
     }
 
     #[test]

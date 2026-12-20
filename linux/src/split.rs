@@ -579,8 +579,9 @@ impl SplitView {
     }
 
     /// Số cột vừa khung của từng ô đang hiện: (chỉ số tab, số cột).
-    pub fn pane_cols(&self) -> Vec<(usize, u16)> {
-        self.panes.borrow().iter().map(|p| (p.tab, p.term.cols())).collect()
+    /// Số cột, số hàng vừa khung của từng ô (tab, cột, hàng).
+    pub fn pane_sizes(&self) -> Vec<(usize, u16, u16)> {
+        self.panes.borrow().iter().map(|p| (p.tab, p.term.cols(), p.term.rows())).collect()
     }
 
     /// Chỉ số các tab đang hiện trong ô (rỗng khi chưa chia).

@@ -72,6 +72,12 @@ final class PTYSession {
         return json.flatMap { try? JSONDecoder().decode(Foreground.self, from: Data($0.utf8)) }
     }
 
+    /// Lăn chuột `count` nấc (dương = lên). Chương trình đang bắt chuột (vd Claude Code ở màn hình phụ) thì gửi vào nó
+    /// và trả true; false thì khung terminal tự cuộn lịch sử như thường. `count` = 0 chỉ hỏi.
+    func wheel(_ count: Int) -> Bool {
+        sendQueue.sync { handle.map { jv_wheel($0, count > 0 ? 1 : 0, Int32(clamping: abs(count))) != 0 } ?? false }
+    }
+
     func sendKey(_ bytes: [UInt8]) {
         sendQueue.async { [weak self] in
             guard let h = self?.handle else { return }
@@ -79,11 +85,11 @@ final class PTYSession {
         }
     }
 
-    /// Đặt số cột của terminal (cỡ chữ hoặc cỡ cửa sổ đổi).
-    func resize(cols: Int) {
+    /// Đặt số cột và số hàng của terminal cho vừa khung (cỡ chữ hoặc cỡ cửa sổ đổi).
+    func resize(cols: Int, rows: Int) {
         sendQueue.async { [weak self] in
             guard let h = self?.handle else { return }
-            jv_resize(h, UInt16(clamping: cols))
+            jv_resize_rows(h, UInt16(clamping: cols), UInt16(clamping: rows))
         }
     }
 

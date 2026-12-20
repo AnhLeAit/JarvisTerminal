@@ -239,12 +239,15 @@ struct TerminalPane: View {
                     // Chụm hai ngón trên một ô: chỉ ô đó đổi cỡ chữ.
                     onZoom: { brain.focusPane(tab.id); brain.terminalZoom = tab.zoom * (1 + Double($0)) },
                     onCompose: { brain.composing = $0 },
+                    onWheel: { tab.session?.wheel($0) ?? false },
                     cursor: tab.termCursor,
                     idle: !tab.sessionRunning && tab.screenText.isEmpty,
                     onIdleClick: { brain.focusPane(tab.id); brain.manualFocusTick += 1 })
-                .onChange(of: TerminalTextView.cols(width: geo.size.width, fs: fs), initial: true) { _, c in
-                    tab.cols = c
-                    tab.session?.resize(cols: c)
+                .onChange(of: [TerminalTextView.cols(width: geo.size.width, fs: fs), TerminalTextView.rows(height: geo.size.height, fs: fs)],
+                          initial: true) { _, v in
+                    tab.cols = v[0]
+                    tab.rows = v[1]
+                    tab.session?.resize(cols: v[0], rows: v[1])
                 }
                 .overlay(alignment: .bottomLeading) {
                     if active, !brain.composing.isEmpty {

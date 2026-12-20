@@ -223,6 +223,8 @@ pub struct Tab {
     pty: Option<Arc<Pty>>,
     /// Số cột vừa khung hiện tại (UI báo qua `set_tab_cols`); phiên mới mở được đặt theo số này.
     cols: u16,
+    /// Số hàng vừa chiều cao khung (gửi cho PTY cùng số cột).
+    rows: u16,
     rx: Option<Receiver<Event>>,
     screen: String,
     lines: Vec<Vec<Run>>,
@@ -262,6 +264,7 @@ impl Tab {
             dir,
             pty: None,
             cols: 110,
+            rows: 50,
             rx: None,
             screen: String::new(),
             lines: vec![],
@@ -1382,15 +1385,30 @@ impl Engine {
 
     /// UI báo số cột vừa khung của tab `i` (đổi cỡ chữ / cỡ cửa sổ thì số ký tự mỗi dòng đổi theo). Không đổi thì bỏ qua.
     pub fn set_tab_cols(&mut self, i: usize, cols: u16) {
+        let rows = self.tabs.get(i).map_or(50, |t| t.rows);
+        self.set_tab_size(i, cols, rows);
+    }
+
+    /// Số cột và số hàng vừa khung terminal của tab `i`: chương trình dùng cả màn hình (Claude Code ở màn hình phụ,
+    /// vim…) vẽ vừa khung như ở terminal thật.
+    pub fn set_tab_size(&mut self, i: usize, cols: u16, rows: u16) {
         let Some(t) = self.tabs.get_mut(i) else { return };
         let cols = cols.clamp(20, 500);
-        if t.cols == cols {
+        let rows = rows.clamp(8, 300);
+        if t.cols == cols && t.rows == rows {
             return;
         }
         t.cols = cols;
+        t.rows = rows;
         if let Some(p) = &t.pty {
-            p.resize(cols);
+            p.resize(cols, rows);
         }
+    }
+
+    /// Lăn chuột trên terminal của tab đang mở, `count` nấc (dương = lên). true: chương trình trong terminal đang bắt
+    /// chuột và đã nhận (nó tự cuộn nội dung); false: giao diện tự cuộn lịch sử như thường. `count` = 0 chỉ hỏi.
+    pub fn wheel(&mut self, count: i32) -> bool {
+        self.tabs[self.active].pty.as_ref().is_some_and(|p| p.wheel(count))
     }
 
     /// UI báo những tab đang hiện (chia màn hình); snapshot kèm màn hình của các tab đó.
@@ -1595,9 +1613,7 @@ impl Engine {
         let command = if !shell { a.command.clone() } else if cfg!(windows) { "cmd".to_string() } else { "\"$SHELL\" -i".to_string() };
         match Pty::start(&command, &self.tabs[self.active].dir, tx) {
             Some(p) => {
-                if self.tabs[self.active].cols != 110 {
-                    p.resize(self.tabs[self.active].cols);
-                }
+                p.resize(self.tabs[self.active].cols, self.tabs[self.active].rows);
                 self.tabs[self.active].pty = Some(Arc::new(p));
                 self.tabs[self.active].rx = Some(rx);
                 self.tabs[self.active].screen.clear();

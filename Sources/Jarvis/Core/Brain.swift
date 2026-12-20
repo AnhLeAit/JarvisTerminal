@@ -727,7 +727,7 @@ final class Brain {
         let s = PTYSession(command: "\"$SHELL\" -i", cwd: workingDir) { [weak self, weak t] ev in if let t { self?.onPTY(ev, tab: t, gen: gen) } }
         session = s
         sessionRunning = s != nil
-        if let s, t.cols != 110 { s.resize(cols: t.cols) }
+        if let s { s.resize(cols: t.cols, rows: t.rows) }
         guard let s else { errorText = tr("Không mở được terminal", "Could not start terminal"); return }
         if phase != .off { phase = .working }
         armWorkingTimeout()

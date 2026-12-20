@@ -31,6 +31,8 @@ pub enum Input {
     ZoomBy(f64),
     /// Về cỡ chữ mặc định (Ctrl+0).
     ZoomReset,
+    /// Lăn chuột n nấc (dương = lên); xử lý được khi chương trình trong terminal đang bắt chuột. 0 = chỉ hỏi.
+    Wheel(i32),
     /// Bộ gõ đổi chữ đang soạn từ (cũ, mới): gửi thẳng vào terminal (xem `Engine::compose`).
     Compose(String, String),
 }
@@ -268,15 +270,29 @@ impl Terminal {
         });
         self.view.add_controller(keys);
 
-        // Ctrl + cuộn chuột / touchpad: phóng thu chữ. Cuộn thường vẫn cuộn terminal.
+        // Ctrl + cuộn chuột / touchpad: phóng thu chữ. Chương trình đang bắt chuột (Claude Code ở màn hình phụ, vim, less…):
+        // lăn chuột được gửi vào nó để nó tự cuộn nội dung. Còn lại (hoặc giữ Shift) thì cuộn lịch sử của terminal.
         let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
         wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
         let cb = on_input.clone();
+        let accum = Cell::new(0.0_f64);
         wheel.connect_scroll(move |c, _, dy| {
-            if !c.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) {
+            let state = c.current_event_state();
+            if state.contains(gdk::ModifierType::CONTROL_MASK) {
+                cb(Input::ZoomBy((1.0 - dy * 0.05).clamp(0.8, 1.25)));
+                return glib::Propagation::Stop;
+            }
+            if state.contains(gdk::ModifierType::SHIFT_MASK) || !cb(Input::Wheel(0)) {
+                accum.set(0.0);
                 return glib::Propagation::Proceed;
             }
-            cb(Input::ZoomBy((1.0 - dy * 0.05).clamp(0.8, 1.25)));
+            // Touchpad: delta tính bằng điểm ảnh (~16 một nấc); chuột: tính bằng nấc. dy > 0 là cuộn xuống.
+            let step = if c.unit() == gdk::ScrollUnit::Surface { dy / 16.0 } else { dy };
+            accum.set(accum.get() - step);
+            let n = accum.get().trunc() as i32;
+            if n != 0 && cb(Input::Wheel(n)) {
+                accum.set(accum.get() - n as f64);
+            }
             glib::Propagation::Stop
         });
         self.view.add_controller(wheel);
@@ -454,6 +470,17 @@ impl Terminal {
     /// Số cột vừa khung ở cỡ chữ hiện tại (đổi cỡ chữ thì số ký tự mỗi dòng đổi theo).
     pub fn cols(&self) -> u16 {
         self.cols.get()
+    }
+
+    /// Số hàng vừa chiều cao khung ở cỡ chữ hiện tại (trừ lề trên / dưới), để chương trình dùng cả màn hình
+    /// (Claude Code ở màn hình phụ, vim…) vẽ vừa khung.
+    pub fn rows(&self) -> u16 {
+        let h = self.scroller.height() as f64;
+        let lh = self.view.create_pango_layout(Some("X")).pixel_size().1 as f64;
+        if h <= 0.0 || lh <= 0.0 {
+            return 50;
+        }
+        (((h - 28.0) / lh).floor().max(8.0) as u16).min(300)
     }
 
     /// Co chữ để vừa 110 cột (như bản macOS), trong khoảng 8–15 px.
