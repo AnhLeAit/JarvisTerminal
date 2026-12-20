@@ -348,7 +348,7 @@ enum HelpContent {
             HelpSection(title: B("Giao diện sáng / tối và hiệu ứng", "Appearance and effects"), blocks: [
                 .bullets([
                     B("**Xem › Giao diện:** Theo hệ thống, Tối, Sáng (cũng ở Cài đặt).", "**View › Appearance:** System, Dark, Light (also in Settings)."),
-                    B("**Hiệu ứng phím vừa nhấn:** huy hiệu phím hiện ngắn khi Jarvis hoặc bạn nhấn phím.", "**Key Press Animation:** a key badge flashes when Jarvis or you press a key."),
+                    B("**Hiệu ứng phím vừa nhấn:** huy hiệu phím hiện ngắn giữa ô terminal đang gõ khi Jarvis hoặc bạn nhấn phím (bật / tắt ở Cài đặt › Chung › Hành vi).", "**Key Press Animation:** a key badge flashes in the middle of the terminal pane you're typing in when Jarvis or you press a key (toggle in Settings › General › Behavior)."),
                     B("Nền cực quang đổi màu theo trạng thái giọng nói. Vô lăng bật có màu cam.", "The aurora background changes colour with the voice state. The steering wheel turns orange when on."),
                 ]),
             ]),

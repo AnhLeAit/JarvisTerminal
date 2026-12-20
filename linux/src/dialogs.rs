@@ -412,7 +412,7 @@ pub fn show_settings(ui: &Rc<Ui>, anchor: &impl IsA<gtk::Widget>) {
     behavior.add(&alert);
     let flash = adw::SwitchRow::builder()
         .title(ui.tr("Hiệu ứng phím vừa nhấn", "Key press animation"))
-        .subtitle(ui.tr("Hiện phím vừa nhấn giữa cửa sổ", "Show the key you just pressed in the middle of the window"))
+        .subtitle(ui.tr("Hiện phím vừa nhấn giữa ô terminal đang gõ", "Show the key you just pressed in the middle of the terminal pane"))
         .active(set.show_key_flash)
         .build();
     flash.add_prefix(&gtk::Image::from_icon_name("jarvis-keyboard-symbolic"));

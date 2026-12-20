@@ -77,7 +77,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     /// Từ khoá cho ô tìm kiếm (cả Việt lẫn Anh).
     var keywords: String {
         switch self {
-        case .general: "ngôn ngữ language giao diện theme dark light tối sáng login khởi động thư mục folder độ trong opacity ngắt lời interrupt báo alert"
+        case .general: "ngôn ngữ language giao diện theme dark light tối sáng login khởi động thư mục folder độ trong opacity ngắt lời interrupt báo alert phím key hiệu ứng animation flash"
         case .voice: "giọng đọc voice vieneu tốc độ rate trầm depth pitch âm lượng volume tắt tiếng mute thử test"
         case .microphone: "micro microphone mic bluetooth quyền permission"
         case .agents: "trợ lý agent kiro claude lệnh command"
@@ -274,8 +274,8 @@ private struct SettingsDetail: View {
                 Toggle("", isOn: $brain.alertPrompts).labelsHidden()
             }
             SettingRow(symbol: "keyboard", color: .teal, title: brain.tr("Hiệu ứng phím vừa nhấn", "Key Press Animation"),
-                       detail: brain.tr("Hiện phím vừa nhấn (↑ ↓ ⏎ ⌘ ⌃…) giữa cửa sổ.",
-                                        "Show the key you just pressed (↑ ↓ ⏎ ⌘ ⌃…) in the middle of the window.")) {
+                       detail: brain.tr("Hiện phím vừa nhấn (↑ ↓ ⏎ ⌘ ⌃…) giữa ô terminal đang gõ.",
+                                        "Show the key you just pressed (↑ ↓ ⏎ ⌘ ⌃…) in the middle of the terminal pane you're typing in.")) {
                 Toggle("", isOn: $brain.showKeyFlash).labelsHidden()
             }
         }

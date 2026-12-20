@@ -329,7 +329,7 @@ fn topics() -> Vec<Topic> {
                     title: b("Sáng / tối và hiệu ứng", "Appearance and effects"),
                     blocks: vec![Block::Bullets(vec![
                         b("**Cài đặt › Chung › Giao diện:** theo hệ thống, tối hoặc sáng.", "**Settings › General › Appearance:** system, dark or light."),
-                        b("**Hiệu ứng phím vừa nhấn:** huy hiệu phím hiện ngắn giữa cửa sổ (bật / tắt ở Cài đặt › Chung).", "**Key Press Animation:** a key badge flashes in the middle of the window (toggle in Settings › General)."),
+                        b("**Hiệu ứng phím vừa nhấn:** huy hiệu phím hiện ngắn giữa ô terminal đang gõ (bật / tắt ở Cài đặt › Chung).", "**Key Press Animation:** a key badge flashes in the middle of the terminal pane you're typing in (toggle in Settings › General)."),
                         b("Nền cực quang đổi màu theo trạng thái. **Vô lăng** (Ctrl+Alt+S) khi bật có màu cam: tắt cả mic lẫn loa để tự điều khiển.", "The aurora background changes colour with the state. The **steering wheel** (Ctrl+Alt+S) turns orange when on: it switches both mic and speaker off for manual control."),
                     ])],
                 },

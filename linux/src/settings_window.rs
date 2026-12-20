@@ -61,7 +61,7 @@ impl Pane {
     /// Từ khoá cho ô tìm kiếm (cả Việt lẫn Anh).
     fn keywords(self) -> &'static str {
         match self {
-            Pane::General => "ngôn ngữ language giao diện theme dark light tối sáng màu nền background color login khởi động thư mục folder độ trong opacity báo alert",
+            Pane::General => "ngôn ngữ language giao diện theme dark light tối sáng màu nền background color login khởi động thư mục folder độ trong opacity báo alert phím key hiệu ứng animation flash",
             Pane::Voice => "giọng đọc voice tốc độ rate âm lượng volume tắt tiếng mute thử test speech-dispatcher espeak",
             Pane::Microphone => "micro microphone mic quyền permission",
             Pane::Agents => "trợ lý agent kiro claude lệnh command",
@@ -529,7 +529,7 @@ fn general(ui: &Rc<Ui>, page: &adw::PreferencesPage, win: &Win) {
         "keyboard",
         "teal",
         &ui.tr("Hiệu ứng phím vừa nhấn", "Key Press Animation"),
-        Some(&ui.tr("Hiện phím vừa nhấn (↑ ↓ ⏎ ⌃…) giữa cửa sổ.", "Show the key you just pressed (↑ ↓ ⏎ ⌃…) in the middle of the window.")),
+        Some(&ui.tr("Hiện phím vừa nhấn (↑ ↓ ⏎ ⌃…) giữa ô terminal đang gõ.", "Show the key you just pressed (↑ ↓ ⏎ ⌃…) in the middle of the terminal pane you're typing in.")),
         Some(&flash),
     ));
     page.add(&b);

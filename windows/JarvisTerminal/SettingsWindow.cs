@@ -208,7 +208,7 @@ public sealed class SettingsWindow : Window
     /// <summary>Từ khoá cho ô tìm kiếm (cả Việt lẫn Anh).</summary>
     static string Keywords(Pane p) => p switch
     {
-        Pane.General => "ngôn ngữ language giao diện theme dark light tối sáng login khởi động thư mục folder độ trong opacity báo alert",
+        Pane.General => "ngôn ngữ language giao diện theme dark light tối sáng login khởi động thư mục folder độ trong opacity báo alert phím key hiệu ứng animation flash",
         Pane.Voice => "giọng đọc voice tốc độ rate âm lượng volume tắt tiếng mute thử test",
         Pane.Microphone => "micro microphone mic quyền permission",
         Pane.Agents => "trợ lý agent kiro claude lệnh command",
@@ -551,7 +551,7 @@ public sealed class SettingsWindow : Window
             Tr("Claude / Kiro hỏi quyền (y/n) hoặc xong việc dài: phát chuông và đọc các lựa chọn.", "When Claude / Kiro asks permission (y/n) or finishes a long task: chime and read the options."),
             MakeSwitch(s.AlertPrompts, t => { Native.jb_set_alert_prompts(E, t.IsOn ? 1 : 0); Apply(); })),
             Row("keyboard", "teal", Tr("Hiệu ứng phím vừa nhấn", "Key Press Animation"),
-            Tr("Hiện phím vừa nhấn (↑ ↓ ⏎ ⌃…) giữa cửa sổ.", "Show the key you just pressed (↑ ↓ ⏎ ⌃…) in the middle of the window."),
+            Tr("Hiện phím vừa nhấn (↑ ↓ ⏎ ⌃…) giữa ô terminal đang gõ.", "Show the key you just pressed (↑ ↓ ⏎ ⌃…) in the middle of the terminal pane you're typing in."),
             MakeSwitch(s.ShowKeyFlash, t => { Native.jb_set_show_key_flash(E, t.IsOn ? 1 : 0); Apply(); }))));
 
         page.Children.Add(Header(Tr("Thư mục làm việc", "Working Folder")));
