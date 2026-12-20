@@ -727,11 +727,59 @@ final class Brain {
         if shellCommand == nil { acknowledge(announce ?? tr("Tôi đã mở \(a.title).", "I've opened \(a.title).")) }
         // Chờ shell nạp xong cấu hình rồi mới gõ lệnh.
         focusTick += 1
-        let run = shellCommand ?? ((a.id == "kiro" && trusted) ? "\(a.command) chat --trust-workspace" : a.command)
+        let run = shellCommand ?? startCommand(a, trusted: trusted)
         // cd tường minh vào thư mục đã chọn: .zshrc / plugin có thể đổi thư mục sau khi shell khởi động.
         let dir = "'" + workingDir.replacingOccurrences(of: "'", with: "'\\''") + "'"
         let cmd = "cd \(dir) && \(run)"
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { s.send(cmd) }
+    }
+
+    /// Lệnh gõ vào shell để chạy trợ lý (Kiro ở thư mục tin cậy thì không hỏi lại quyền thư mục).
+    private func startCommand(_ a: Agent, trusted: Bool) -> String {
+        (a.id == "kiro" && trusted) ? "\(a.command) chat --trust-workspace" : a.command
+    }
+
+    /// Dòng lệnh đang gõ trong terminal (sau dấu nhắc %, $, #, >, ❯…) là "open kiro" / "mở claude"… thì trả về id trợ lý
+    /// (tên khớp id, tên hiển thị hoặc lệnh của một trợ lý, kể cả trợ lý tự thêm như Codex).
+    /// Chỉ xét khi con trỏ nằm cuối dòng chữ, để không bắt nhầm khi đang sửa giữa dòng.
+    private func openCommandOnLine() -> String? {
+        guard !styledRuns.isEmpty else { return nil }
+        let lines = styledRuns.map(\.text).joined().components(separatedBy: "\n")
+        guard let cur = cursorPosition(lines), cur.line >= 0, cur.line < lines.count else { return nil }
+        let line = lines[cur.line]
+        let ns = line as NSString
+        guard cur.col >= (line.replacingOccurrences(of: "│", with: " ")
+            .replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression) as NSString).length else { return nil }
+        let re = try! NSRegularExpression(pattern: #"(?:^\s*|[%$#>❯➜→»)\]]\s+)(?:open|mở)\s+([^│]*?)\s*│?\s*$"#, options: [.caseInsensitive])
+        guard let m = re.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        // Khớp đúng tên (không gần đúng như lệnh nói): "open" còn là lệnh mở file của macOS.
+        let name = fold(ns.substring(with: m.range(at: 1)))
+        return agents.first { a in
+            [a.id, a.title, a.command, a.title + " code"].contains { fold($0) == name }
+        }?.id
+    }
+
+    /// Gõ "open …" rồi Enter trong terminal đang chạy: như ô gõ lệnh lúc chưa có phiên.
+    /// Terminal thường: xoá dòng rồi chạy trợ lý ngay trong shell đó (giữ thư mục hiện tại của shell).
+    /// Đang chạy trợ lý khác: hỏi đóng nó rồi mở trợ lý mới. Trả về false nếu không xử lý (Enter đi vào terminal như thường).
+    private func openFromTerminal(_ id: String) -> Bool {
+        guard let session, let a = agents.first(where: { $0.id == id }) else { return false }
+        if tab.isShell {
+            let trusted = isWorkingDirTrusted
+            if trusted && a.id == "claude" { setClaudeTrust(canon(workingDir), trusted: true) }
+            session.sendKey([21])      // ⌃U: xoá cả dòng đang gõ
+            session.send(startCommand(a, trusted: trusted))
+            agent = a
+            tab.isShell = false
+            typed = 0
+            if phase != .off { phase = .working }
+            armWorkingTimeout()
+            flash("open \(a.title) ⏎", wide: true)
+            acknowledge(tr("Tôi đã mở \(a.title).", "I've opened \(a.title)."))
+            return true
+        }
+        guard agent.id != a.id else { return false }
+        return requestOpen(id)
     }
 
     // MARK: Quản lý trợ lý tuỳ chỉnh
@@ -1569,7 +1617,9 @@ final class Brain {
         var bytes: [UInt8]?
         switch e.keyCode {
         case 36 where f.contains(.shift), 76 where f.contains(.shift): bytes = [10]   // Shift+Enter: xuống dòng, không thực thi
-        case 36, 76: bytes = [13]; typed = 0; speaker.stop(); if phase != .off { phase = .working }; armWorkingTimeout()
+        case 36, 76:
+            if let id = openCommandOnLine(), openFromTerminal(id) { return }
+            bytes = [13]; typed = 0; speaker.stop(); if phase != .off { phase = .working }; armWorkingTimeout()
         case 51: bytes = [127]; typed = max(0, typed - 1)
         case 117: bytes = [27, 91, 51, 126]
         case 48: bytes = f.contains(.shift) ? [27, 91, 90] : [9]
