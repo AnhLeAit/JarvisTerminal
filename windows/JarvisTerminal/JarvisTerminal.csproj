@@ -17,7 +17,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <Version>0.1.0</Version>
+    <Version>0.1.2</Version>
     <!-- Thư mục gốc repo và DLL của backend Rust. -->
     <RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..'))</RepoRoot>
     <RustTriple Condition="'$(Platform)' == 'ARM64'">aarch64-pc-windows-msvc</RustTriple>

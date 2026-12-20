@@ -1,6 +1,6 @@
 [package]
 name = "jarvis-linux"
-version = "0.1.0"
+version = "0.1.2"
 edition = "2021"
 description = "JarvisTerminal cho Linux: giao diện native GTK4 + libadwaita, backend Rust dùng chung."
 

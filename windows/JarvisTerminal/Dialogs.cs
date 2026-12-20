@@ -235,7 +235,7 @@ internal static class Dialogs
         }
 
         list.Children.Add(Header(w.Tr("Giới thiệu", "About")));
-        var ver = typeof(Dialogs).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+        var ver = typeof(Dialogs).Assembly.GetName().Version?.ToString(3) ?? "0.1.2";
         list.Children.Add(Caption($"JarvisTerminal {ver} · {Name} · {Email}"));
         list.Children.Add(Caption(w.Tr("Bọc kiro-cli / claude trong một terminal điều khiển bằng lời: gõ hoặc nói lệnh, nghe đọc kết quả.",
                                        "Wraps kiro-cli / claude in a terminal you drive with words: type or say commands, hear the results.")));

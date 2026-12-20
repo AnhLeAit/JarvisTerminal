@@ -118,7 +118,7 @@ sealed class AboutContent
 
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         head.Children.Add(new Image { Source = new BitmapImage(new Uri(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.png"))), Width = 56, Height = 56 });
-        var ver = typeof(AboutContent).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+        var ver = typeof(AboutContent).Assembly.GetName().Version?.ToString(3) ?? "0.1.2";
         var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
         names.Children.Add(new TextBlock { Text = "JarvisTerminal", Style = Res<Style>("SubtitleTextBlockStyle") });
         names.Children.Add(new TextBlock { Text = $"{Tr("Phiên bản", "Version")} {ver} · Windows Edition", Style = Res<Style>("CaptionTextBlockStyle"), Opacity = 0.7 });

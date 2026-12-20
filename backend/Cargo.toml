@@ -1,6 +1,6 @@
 [package]
 name = "jarvis-backend"
-version = "0.1.0"
+version = "0.1.2"
 edition = "2021"
 description = "Phần dùng chung của JarvisTerminal cho Windows và Linux: PTY, hiểu lệnh, trạng thái, cài đặt."
 

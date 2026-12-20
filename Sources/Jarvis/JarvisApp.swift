@@ -87,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 enum AppInfo {
-    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.2" }
+    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.2" }
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "2" }
 
     static func aboutTitle(_ lang: Lang) -> String { lang == .vi ? "Giới thiệu JarvisTerminal" : "About JarvisTerminal" }
