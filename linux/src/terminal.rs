@@ -31,6 +31,8 @@ pub enum Input {
     ZoomBy(f64),
     /// Về cỡ chữ mặc định (Ctrl+0).
     ZoomReset,
+    /// Bộ gõ đổi chữ đang soạn từ (cũ, mới): gửi thẳng vào terminal (xem `Engine::compose`).
+    Compose(String, String),
 }
 
 pub struct Terminal {
@@ -113,9 +115,24 @@ impl Terminal {
         // Bộ gõ: chữ thường và chữ có dấu đến qua "commit".
         let im = gtk::IMMulticontext::new();
         im.set_client_widget(Some(&self.view));
+        // Chữ đang soạn (preedit, vd ibus-bamboo / ibus-unikey) được gửi thẳng vào terminal khi gõ, không đợi chốt chữ:
+        // `sent` là phần đã gửi, bộ gõ đổi gì thì chỉ sửa phần khác.
+        let sent: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
         let cb = on_input.clone();
+        let sent_c = sent.clone();
         im.connect_commit(move |_, s| {
-            cb(Input::Text(s.to_string(), false, false));
+            let old = std::mem::take(&mut *sent_c.borrow_mut());
+            if old.is_empty() || !cb(Input::Compose(old, s.to_string())) {
+                cb(Input::Text(s.to_string(), false, false));
+            }
+        });
+        let cb = on_input.clone();
+        im.connect_preedit_changed(move |im| {
+            let (p, _, _) = im.preedit_string();
+            let old = sent.borrow().clone();
+            if p.as_str() != old && cb(Input::Compose(old, p.to_string())) {
+                *sent.borrow_mut() = p.to_string();
+            }
         });
 
         let keys = gtk::EventControllerKey::new();

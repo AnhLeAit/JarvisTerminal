@@ -135,9 +135,10 @@ impl Ui {
                     e.set_term_zoom(1.0);
                     true
                 }
+                Input::Compose(old, new) => e.compose(old, new),
             }
         };
-        let is_key = matches!(input, Input::Named(..) | Input::Text(..));
+        let is_key = matches!(input, Input::Named(..) | Input::Text(..) | Input::Compose(..));
         // Chưa có phiên: chữ gõ trong khung terminal chuyển sang ô lệnh.
         let handled = match input {
             Input::Text(t, false, false) if !handled => {
@@ -672,6 +673,36 @@ impl Ui {
         });
         orb.add_controller(click);
 
+        // Tab / Shift+Tab ở ô gõ lệnh (chưa mở terminal): gợi ý file / thư mục / lệnh như trong terminal.
+        let w = Rc::downgrade(&ui);
+        let tab_keys = gtk::EventControllerKey::new();
+        tab_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        tab_keys.connect_key_pressed(move |_, key, _, state| {
+            if !matches!(key, gdk::Key::Tab | gdk::Key::ISO_Left_Tab)
+                || state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
+            {
+                return glib::Propagation::Proceed;
+            }
+            let Some(ui) = w.upgrade() else { return glib::Propagation::Proceed };
+            if ui.engine.borrow().session_running() {
+                return glib::Propagation::Proceed;
+            }
+            let back = key == gdk::Key::ISO_Left_Tab || state.contains(gdk::ModifierType::SHIFT_MASK);
+            let e = &ui.cmd_entry;
+            let text = e.text().to_string();
+            let cursor = e.position().max(0) as usize;
+            let r = ui.engine.borrow_mut().complete_input(&text, cursor, back);
+            match r {
+                Some((t, end)) => {
+                    e.set_text(&t);
+                    e.set_position(end as i32);
+                }
+                None => e.error_bell(),
+            }
+            glib::Propagation::Stop
+        });
+        ui.cmd_entry.add_controller(tab_keys);
+
         let w = Rc::downgrade(&ui);
         ui.cmd_entry.connect_activate(move |e| {
             let Some(ui) = w.upgrade() else { return };
@@ -1057,7 +1088,7 @@ impl Ui {
         self.cmd_entry.set_placeholder_text(Some(&if s.session_running {
             self.tr("Lệnh cho Jarvis: dừng, làm đi, trạng thái, gõ …, xuống 2 lần…", "Jarvis command: stop, do it, status, type …, down 2 times…")
         } else {
-            self.tr("Gõ lệnh bất kỳ rồi Enter để mở terminal và chạy, hoặc “open claude” / “open kiro”…", "Type any command and press Enter to open a terminal and run it, or “open claude” / “open kiro”…")
+            self.tr("Enter để mở terminal, gõ lệnh bất kỳ rồi Enter để chạy, hoặc “open claude” / “open kiro”…", "Press Enter to open a terminal, type any command and Enter to run it, or “open claude” / “open kiro”…")
         }));
         self.quit_btn.set_visible(s.session_running);
         self.keys_box.set_visible(s.session_running);

@@ -306,6 +306,17 @@ pub struct Engine {
     system_dark: bool,
     dirty: bool,
     focus_tick: i32,
+    /// Lần Tab trước ở ô gõ lệnh, để Tab tiếp lần lượt qua các kết quả (xem `complete_input`).
+    tab_cycle: Option<TabCycle>,
+}
+
+/// Chữ đã chèn bắt đầu ở `start` (ký tự); ô gõ lệnh lúc đó là `text`, con trỏ ở `end`.
+struct TabCycle {
+    start: usize,
+    end: usize,
+    text: String,
+    options: Vec<String>,
+    index: usize,
 }
 
 const FLASH_MS: u64 = 1150;
@@ -342,6 +353,7 @@ impl Engine {
             system_dark: true,
             dirty: true,
             focus_tick: 0,
+            tab_cycle: None,
         };
         e.reload_agents();
         e
@@ -740,6 +752,11 @@ impl Engine {
     pub fn submit(&mut self, raw: &str) {
         let t = raw.trim();
         if t.is_empty() {
+            // Enter ở ô trống: mở terminal thường ở thư mục của tab.
+            if !self.running() {
+                let idx = self.tabs[self.active].agent;
+                self.launch_with(idx, true);
+            }
             return;
         }
         self.heard = format!("“{t}”");
@@ -813,7 +830,14 @@ impl Engine {
             NamedKey::Backspace => &[127],
             // Shift+Enter: xuống dòng (LF, như Ctrl+J), không thực thi lệnh.
             NamedKey::Enter if shift => &[10],
-            NamedKey::Enter => &[13],
+            NamedKey::Enter => {
+                if let Some(i) = self.open_command_on_line() {
+                    if self.open_from_terminal(i) {
+                        return true;
+                    }
+                }
+                &[13]
+            }
             NamedKey::Tab if shift => &[27, 91, 90],
             NamedKey::Tab => &[9],
             NamedKey::BackTab => &[27, 91, 90],
@@ -861,13 +885,144 @@ impl Engine {
         true
     }
 
-    /// Dán chữ (Ctrl+Shift+V): gửi nguyên văn, không nhấn Enter.
+    /// Dán chữ (Ctrl+Shift+V): không nhấn Enter; dùng bracketed paste nếu CLI bật (xem `Pty::paste`).
     pub fn paste(&mut self, text: &str) {
         if let Some(p) = self.tabs[self.active].pty.clone() {
             let t = text.replace("\r\n", "\n");
             self.tabs[self.active].typed += t.chars().count();
-            std::thread::spawn(move || p.send(&t, false));
+            std::thread::spawn(move || p.paste(&t));
         }
+    }
+
+    /// Chữ bộ gõ (Telex / VNI) đang soạn đổi từ `old` thành `new`: gửi thẳng vào terminal ngay, như gõ thường.
+    /// Chỉ sửa phần khác: Backspace bỏ phần cuối cũ rồi gõ phần mới (vd "tie" → "tiê" gửi ⌫ + "ê"). true nếu đã gửi.
+    pub fn compose(&mut self, old: &str, new: &str) -> bool {
+        if !self.running() {
+            return false;
+        }
+        let a: Vec<char> = old.chars().collect();
+        let b: Vec<char> = new.chars().collect();
+        let p = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+        let deleting = a.len() - p;
+        let tail: String = b[p..].iter().collect();
+        if deleting == 0 && tail.is_empty() {
+            return true;
+        }
+        let mut bytes = vec![127u8; deleting];
+        bytes.extend_from_slice(tail.as_bytes());
+        self.send_bytes(&bytes);
+        let t = &mut self.tabs[self.active];
+        t.typed = t.typed.saturating_sub(deleting) + b.len() - p;
+        true
+    }
+
+    /// Tab đang mở có phiên (terminal / trợ lý) đang chạy.
+    pub fn session_running(&self) -> bool {
+        self.running()
+    }
+
+    /// Tab / Shift+Tab ở ô gõ lệnh lúc chưa mở terminal: gợi ý file / thư mục / lệnh, tính từ thư mục của tab.
+    /// `cursor` tính bằng ký tự. Trả về chữ mới và vị trí con trỏ mới; None khi không có gợi ý nào.
+    pub fn complete_input(&mut self, text: &str, cursor: usize, backward: bool) -> Option<(String, usize)> {
+        let chars: Vec<char> = text.chars().collect();
+        let cursor = cursor.min(chars.len());
+        let put = |start: usize, ins: &str| -> (String, usize) {
+            let mut out: String = chars[..start].iter().collect();
+            out.push_str(ins);
+            let end = out.chars().count();
+            out.extend(&chars[cursor..]);
+            (out, end)
+        };
+        if let Some(c) = &mut self.tab_cycle {
+            if c.text == text && c.end == cursor {
+                let n = c.options.len();
+                c.index = (c.index + if backward { n - 1 } else { 1 }) % n;
+                let (out, end) = put(c.start, &c.options[c.index]);
+                c.text = out.clone();
+                c.end = end;
+                return Some((out, end));
+            }
+        }
+        self.tab_cycle = None;
+        let (start, raw) = crate::complete::token(text, cursor);
+        let first_word = chars[..start].iter().all(|c| c.is_whitespace());
+        let dir = self.tabs[self.active].dir.clone();
+        let r = crate::complete::complete(&raw, &dir, first_word)?;
+        if r.options.len() == 1 {
+            let ins = if r.finished { format!("{} ", r.options[0]) } else { r.options[0].clone() };
+            return Some(put(start, &ins));
+        }
+        if r.common != raw {
+            return Some(put(start, &r.common));
+        }
+        // Không điền thêm được: Tab lần lượt qua từng kết quả (Shift+Tab đi ngược).
+        let index = if backward { r.options.len() - 1 } else { 0 };
+        let (out, end) = put(start, &r.options[index]);
+        self.tab_cycle = Some(TabCycle { start, end, text: out.clone(), options: r.options, index });
+        Some((out, end))
+    }
+
+    /// Dòng lệnh đang gõ trong terminal (sau dấu nhắc %, $, #, >, ❯…) là "open kiro" / "mở claude"…: chỉ số trợ lý.
+    /// Tên phải khớp đúng id, tên hiển thị hoặc lệnh của một trợ lý ("open" còn là lệnh mở file); con trỏ phải ở cuối dòng.
+    fn open_command_on_line(&self) -> Option<usize> {
+        let (row, col) = self.cursor_position()?;
+        let line = ansi::plain(self.tabs[self.active].lines.get(row)?);
+        let trimmed = line.replace('│', " ");
+        let trimmed = trimmed.trim_end();
+        let width: usize = trimmed.chars().map(|c| char_width(c).max(1)).sum();
+        if col < width {
+            return None;
+        }
+        let lower = trimmed.to_lowercase();
+        let mut best = None;
+        for kw in ["open ", "mở "] {
+            let mut from = 0;
+            while let Some(i) = lower[from..].find(kw) {
+                let at = from + i;
+                let before = lower[..at].trim_end();
+                let ok = before.is_empty()
+                    || (before.len() < lower[..at].len() && before.ends_with(['%', '$', '#', '>', '❯', '➜', '→', '»', ')', ']']));
+                if ok {
+                    best = Some(at + kw.len());
+                }
+                from = at + kw.len();
+            }
+        }
+        let name = fold(trimmed.get(best?..)?.trim());
+        self.agents.iter().position(|a| {
+            [a.id.clone(), a.title.clone(), a.command.clone(), format!("{} code", a.title)].iter().any(|x| fold(x) == name)
+        })
+    }
+
+    /// Gõ "open …" rồi Enter trong terminal đang chạy: như ô gõ lệnh lúc chưa có phiên.
+    /// Terminal thường: xoá dòng rồi chạy trợ lý ngay trong shell đó (giữ thư mục hiện tại của shell).
+    /// Đang chạy trợ lý khác: hỏi đóng nó rồi mở trợ lý mới. false: không xử lý (Enter đi vào terminal như thường).
+    fn open_from_terminal(&mut self, i: usize) -> bool {
+        if self.tabs[self.active].shell {
+            let a = self.agents[i].clone();
+            // Xoá dòng đang gõ: cmd.exe dùng Esc, shell Unix dùng Ctrl+U.
+            self.send_bytes(if cfg!(windows) { &[27] } else { &[21] });
+            if let Some(p) = self.tabs[self.active].pty.clone() {
+                let cmd = a.command.clone();
+                std::thread::spawn(move || p.send(&cmd, true));
+            }
+            let t = &mut self.tabs[self.active];
+            t.agent = i;
+            t.shell = false;
+            t.typed = 0;
+            self.phase = Phase::Working;
+            self.flash(&format!("open {} ⏎", a.title), true);
+            let m = self.tr(&format!("Đang mở {}.", a.title), &format!("Opening {}.", a.title));
+            self.say(&m);
+            self.dirty = true;
+            return true;
+        }
+        if self.tabs[self.active].agent == i {
+            return false;
+        }
+        let id = self.agents[i].id.clone();
+        self.request_open(&id);
+        true
     }
 
     /// Bấm chuột vào ô (dòng `row` trong `snapshot().rows`, cột ô `col`): gửi ←/→ (và ↑/↓ trong ô nhập nhiều dòng)

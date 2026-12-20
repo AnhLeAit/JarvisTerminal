@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod ansi;
+pub mod complete;
 pub mod engine;
 pub mod ffi;
 pub mod files;

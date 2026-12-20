@@ -74,6 +74,7 @@ public sealed partial class MainWindow : Window
         InitChrome();
         // Phím tắt tab bắt ở gốc (pha tunneling) để chạy trước terminal: Ctrl+T / Ctrl+W nếu không sẽ thành mã điều khiển gửi vào CLI.
         Root.PreviewKeyDown += Root_PreviewKeyDown;
+        CmdBox.PreviewKeyDown += CmdBox_PreviewKeyDown;
 
         Speech.Ended += () => DispatcherQueue.TryEnqueue(() => { Native.jb_speech_ended(E); Refresh(); });
 
@@ -180,7 +181,7 @@ public sealed partial class MainWindow : Window
 
         CmdBox.PlaceholderText = s.SessionRunning
             ? Tr("Lệnh cho Jarvis: dừng, làm đi, trạng thái, gõ …, xuống 2 lần…", "Jarvis command: stop, do it, status, type …, down 2 times…")
-            : Tr("Gõ lệnh bất kỳ rồi Enter để mở terminal và chạy, hoặc “open claude” / “open kiro”…", "Type any command and press Enter to open a terminal and run it, or “open claude” / “open kiro”…");
+            : Tr("Enter để mở terminal, gõ lệnh bất kỳ rồi Enter để chạy, hoặc “open claude” / “open kiro”…", "Press Enter to open a terminal, type any command and Enter to run it, or “open claude” / “open kiro”…");
         QuitButton.Visibility = KeysPanel.Visibility = s.SessionRunning ? Visibility.Visible : Visibility.Collapsed;
         QuitButton.Content = Tr("✕ Thoát", "✕ Quit");
         ToolTipService.SetToolTip(QuitButton, Tr($"Đóng phiên {s.AgentTitle} và xoá terminal", $"Close the {s.AgentTitle} session and clear the terminal"));
@@ -284,6 +285,24 @@ public sealed partial class MainWindow : Window
         CmdBox.Text = "";
         Native.jb_submit(E, t);
         Refresh();
+    }
+
+    /// <summary>Tab / Shift+Tab ở ô gõ lệnh lúc chưa mở terminal: gợi ý file / thư mục / lệnh như trong terminal
+    /// (một kết quả thì điền luôn, nhiều kết quả thì điền phần chung, Tab tiếp để lần lượt qua từng kết quả).</summary>
+    void CmdBox_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != Windows.System.VirtualKey.Tab || Snap.SessionRunning) return;
+        bool Down(Windows.System.VirtualKey k) =>
+            Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (Down(Windows.System.VirtualKey.Control) || Down(Windows.System.VirtualKey.Menu)) return;
+        e.Handled = true;
+        int cursor = CmdBox.SelectionStart + CmdBox.SelectionLength;
+        string json = Native.TakeString(Native.jb_complete_input(E, CmdBox.Text, cursor, Down(Windows.System.VirtualKey.Shift) ? 1 : 0));
+        if (json.Length == 0) return;   // không có gợi ý
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        CmdBox.Text = doc.RootElement.GetProperty("text").GetString() ?? "";
+        CmdBox.SelectionStart = doc.RootElement.GetProperty("cursor").GetInt32();
+        CmdBox.SelectionLength = 0;
     }
 
     void QuitButton_Click(object sender, RoutedEventArgs e) { Native.jb_close_session(E); Refresh(); }

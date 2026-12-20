@@ -62,6 +62,14 @@ impl Pty {
         }
     }
 
+    /// Dán chữ: CLI bật bracketed paste thì bọc trong ESC[200~ … ESC[201~ (xuống dòng không thành Enter,
+    /// con trỏ nằm cuối đoạn dán), không thì gửi như gõ.
+    pub fn paste(&self, text: &str) {
+        if let Ok(c) = CString::new(text.replace('\0', "")) {
+            unsafe { core::jv_paste(self.handle, c.as_ptr()) };
+        }
+    }
+
     /// Đặt số cột của terminal (khi cỡ chữ hoặc cỡ khung đổi).
     pub fn resize(&self, cols: u16) {
         unsafe { core::jv_resize(self.handle, cols) };

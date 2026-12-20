@@ -64,6 +64,8 @@ internal static class Native
     /// <summary>code: 1 Up, 2 Down, 3 Left, 4 Right, 5 Home, 6 End, 7 PageUp, 8 PageDown, 9 Delete, 10 Escape, 11 Backspace, 12 Enter, 13 Tab, 14 BackTab.</summary>
     [DllImport(Dll)] public static extern int jb_key_named(IntPtr e, int code, int shift);
     [DllImport(Dll)] public static extern int jb_key_text(IntPtr e, [MarshalAs(U8)] string text, int ctrl, int alt);
+    /// <summary>Tab gợi ý ở ô gõ lệnh: JSON {"text","cursor"} (UTF-16), IntPtr.Zero khi không có gợi ý.</summary>
+    [DllImport(Dll)] public static extern IntPtr jb_complete_input(IntPtr e, [MarshalAs(U8)] string text, int cursor, int backward);
 
     [DllImport("user32.dll")] public static extern bool MessageBeep(uint type);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);

@@ -264,6 +264,34 @@ pub unsafe extern "C" fn jb_key_named(e: *mut JbEngine, code: i32, shift: i32) -
     named_key(code).map_or(0, |k| e.key_named(k, shift != 0) as i32)
 }
 
+/// Tab / Shift+Tab ở ô gõ lệnh (chưa mở terminal): gợi ý file / thư mục / lệnh như zsh.
+/// `cursor` và kết quả tính bằng đơn vị UTF-16 (như TextBox.SelectionStart). Trả JSON {"text","cursor"},
+/// hoặc NULL khi không có gợi ý (giải phóng bằng `jb_string_free`).
+///
+/// # Safety
+/// Như `jb_tick`; chuỗi UTF-8 kết thúc bằng NUL.
+#[no_mangle]
+pub unsafe extern "C" fn jb_complete_input(e: *mut JbEngine, text: *const c_char, cursor: i32, backward: i32) -> *mut c_char {
+    let text = s(text);
+    // UTF-16 → số ký tự.
+    let mut units = 0usize;
+    let mut chars = 0usize;
+    for c in text.chars() {
+        if units >= cursor.max(0) as usize {
+            break;
+        }
+        units += c.len_utf16();
+        chars += 1;
+    }
+    match eng!(e).complete_input(&text, chars, backward != 0) {
+        Some((t, end)) => {
+            let cur: usize = t.chars().take(end).map(char::len_utf16).sum();
+            out(serde_json::json!({ "text": t, "cursor": cur }).to_string())
+        }
+        None => std::ptr::null_mut(),
+    }
+}
+
 /// Chữ đã qua bàn phím / bộ gõ. Trả 1 nếu đã xử lý.
 ///
 /// # Safety
