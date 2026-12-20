@@ -7,6 +7,7 @@ use crate::terminal::Terminal;
 use adw::prelude::*;
 use gtk::glib;
 use jarvis_backend::engine::TabView;
+use jarvis_backend::session::{LayoutNode, SavedLayout};
 use jarvis_backend::Snapshot;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -136,6 +137,35 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// Dạng lưu được (session.json của backend, chung với bản Windows).
+    pub fn to_saved(&self) -> SavedLayout {
+        fn node(n: &PaneNode) -> LayoutNode {
+            match n {
+                PaneNode::Leaf(t) => LayoutNode::Leaf { leaf: *t },
+                PaneNode::Split { axis, ratio, a, b, .. } => LayoutNode::Split { h: *axis == Axis::Horizontal, ratio: *ratio, a: Box::new(node(a)), b: Box::new(node(b)) },
+            }
+        }
+        SavedLayout { tree: self.tree.as_ref().map(node), groups: self.groups.clone() }
+    }
+
+    /// Dựng lại từ bố cục đã lưu (đã kiểm tra hợp lệ với số tab hiện có, xem `SavedLayout::validated`).
+    pub fn from_saved(s: &SavedLayout) -> Layout {
+        fn node(n: &LayoutNode, next: &mut u64) -> PaneNode {
+            match n {
+                LayoutNode::Leaf { leaf } => PaneNode::Leaf(*leaf),
+                LayoutNode::Split { h, ratio, a, b } => {
+                    let id = *next;
+                    *next += 1;
+                    let (a, b) = (node(a, next), node(b, next));
+                    PaneNode::Split { id, axis: if *h { Axis::Horizontal } else { Axis::Vertical }, ratio: ratio.clamp(0.1, 0.9), a: Box::new(a), b: Box::new(b) }
+                }
+            }
+        }
+        let mut next_id = 0;
+        let tree = s.tree.as_ref().map(|t| node(t, &mut next_id));
+        Layout { groups: if tree.is_some() { s.groups.clone() } else { vec![] }, tree, next_id }
+    }
+
     fn group_index(&self, tab: usize) -> Option<usize> {
         self.groups.iter().position(|g| g.contains(&tab))
     }
@@ -609,6 +639,18 @@ impl SplitView {
     /// Thả tab `tab` vào cạnh `edge` của ô đang hiện tab `target` (giữa = vào nhóm của ô đó và hiện ra). true nếu bố cục đã đổi.
     pub fn dock(&self, tab: usize, target: usize, edge: Edge, count: usize) -> bool {
         self.model.borrow_mut().dock(tab, target, edge, count)
+    }
+
+    /// Bố cục hiện tại để lưu lại (mở lại app thì dựng lại như cũ).
+    pub fn saved(&self) -> SavedLayout {
+        self.model.borrow().to_saved()
+    }
+
+    /// Lúc mở app: dựng lại bố cục đã lưu, `active` là tab đang mở.
+    pub fn restore(&self, s: &SavedLayout, active: usize) {
+        *self.model.borrow_mut() = Layout::from_saved(s);
+        self.prev_active.set(active);
+        self.active.set(active);
     }
 
     pub fn unsplit(&self) {
@@ -1129,6 +1171,19 @@ mod tests {
     }
 
     /// Chia lần đầu: tab kéo ra thành ô riêng, các tab còn lại chung một nhóm.
+    #[test]
+    fn saved_layout_round_trip() {
+        let mut m = Layout::default();
+        assert!(m.dock(2, 0, Edge::Right, 3));
+        assert!(m.dock(1, 0, Edge::Bottom, 3));
+        let back = Layout::from_saved(&m.to_saved());
+        assert_eq!(back.to_saved(), m.to_saved());
+        assert_eq!(leaves(&back), leaves(&m));
+        assert_eq!(back.groups, m.groups);
+        let mut back = back;
+        assert!(back.dock(1, 2, Edge::Left, 3));
+    }
+
     #[test]
     fn first_split_groups_the_rest() {
         let mut m = Layout::default();

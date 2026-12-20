@@ -15,6 +15,7 @@ use crate::brain::screen::{self, Answer};
 use crate::brain::text::fold;
 use crate::brain::{catalog, keys};
 use crate::pty::{Event, Pty};
+use crate::session::{SavedLayout, SavedTab, Session};
 use crate::settings::Settings;
 use serde::Serialize;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -321,6 +322,10 @@ pub struct Engine {
     tab_cycle: Option<TabCycle>,
     /// Lần đọc thư mục hiện tại của các terminal gần nhất (xem `sync_terminal_state`).
     last_dir_sync: Instant,
+    /// Bố cục chia màn hình đọc từ session.json lúc mở app (giao diện dựng lại theo nó, xem `saved_layout`).
+    saved_layout: SavedLayout,
+    /// JSON của lần ghi session.json gần nhất: không đổi thì không ghi lại.
+    session_saved: String,
 }
 
 /// Chữ đã chèn bắt đầu ở `start` (ký tự); ô gõ lệnh lúc đó là `text`, con trỏ ở `end`.
@@ -342,8 +347,13 @@ impl Default for Engine {
 }
 
 impl Engine {
+    /// Động cơ của app: đọc cài đặt và mở lại các tab / bố cục lúc tắt app lần trước.
     pub fn new() -> Engine {
-        Self::with_settings(Settings::load())
+        let mut e = Self::with_settings(Settings::load());
+        if let Some(s) = Session::load() {
+            e.restore_session(s);
+        }
+        e
     }
 
     pub fn with_settings(cfg: Settings) -> Engine {
@@ -368,6 +378,8 @@ impl Engine {
             focus_tick: 0,
             tab_cycle: None,
             last_dir_sync: Instant::now(),
+            saved_layout: SavedLayout::default(),
+            session_saved: String::new(),
         };
         e.reload_agents();
         e
@@ -647,6 +659,50 @@ impl Engine {
     }
 
     // ---------- Tab ----------
+
+    /// Dựng lại các tab đã lưu (chưa chạy phiên). Thư mục không còn thì dùng thư mục nhà; trợ lý đã xoá thì dùng trợ lý mặc định.
+    pub fn restore_session(&mut self, s: Session) {
+        if s.tabs.is_empty() {
+            return;
+        }
+        let home = directories::UserDirs::new().map(|d| d.home_dir().to_string_lossy().into_owned()).unwrap_or_else(|| ".".into());
+        let def = self.agents.iter().position(|a| a.id == self.cfg.default_agent).unwrap_or(0);
+        self.tabs = s
+            .tabs
+            .iter()
+            .map(|t| {
+                let dir = if std::path::Path::new(&t.dir).is_dir() { t.dir.clone() } else { home.clone() };
+                Tab::new(self.agents.iter().position(|a| a.id == t.agent).unwrap_or(def), dir)
+            })
+            .collect();
+        self.active = s.active.min(self.tabs.len() - 1);
+        self.saved_layout = s.layout.validated(self.tabs.len());
+        self.session_saved = serde_json::to_string(&self.session(self.saved_layout.clone())).unwrap_or_default();
+        self.activate();
+    }
+
+    /// Bố cục chia màn hình đã lưu, để giao diện dựng lại lúc mở app (chỉ số tab theo danh sách tab hiện tại).
+    pub fn saved_layout(&self) -> SavedLayout {
+        self.saved_layout.clone()
+    }
+
+    fn session(&self, layout: SavedLayout) -> Session {
+        Session {
+            tabs: self.tabs.iter().map(|t| SavedTab { dir: t.dir.clone(), agent: self.agents.get(t.agent).map(|a| a.id.clone()).unwrap_or_default() }).collect(),
+            active: self.active,
+            layout,
+        }
+    }
+
+    /// Lưu tab và bố cục `layout` của giao diện vào session.json (gọi định kỳ và lúc thoát); giống lần trước thì bỏ qua.
+    pub fn save_session(&mut self, layout: SavedLayout) {
+        let s = self.session(layout.validated(self.tabs.len()));
+        let j = serde_json::to_string(&s).unwrap_or_default();
+        if j != self.session_saved {
+            s.save();
+            self.session_saved = j;
+        }
+    }
 
     /// Tab mới: mở ở thư mục của tab đang chọn, chưa chạy trợ lý (như lúc vừa mở app), rồi chọn nó.
     pub fn new_tab(&mut self) {
@@ -2634,6 +2690,34 @@ mod tests {
         e.move_tab(9, 0);
         e.move_tab(1, 1);
         assert_eq!((dirs(&e), e.active), ("/d/a/c/b".to_string(), 0));
+    }
+
+    #[test]
+    fn restore_session_rebuilds_tabs_and_layout() {
+        use crate::session::LayoutNode;
+        let mut e = engine();
+        let tmp = std::env::temp_dir().to_string_lossy().into_owned();
+        let leaf = |i| Box::new(LayoutNode::Leaf { leaf: i });
+        e.restore_session(Session {
+            tabs: vec![
+                SavedTab { dir: tmp.clone(), agent: "claude".into() },
+                SavedTab { dir: "/khong/con/thu/muc/nay".into(), agent: "da-xoa".into() },
+                SavedTab { dir: tmp.clone(), agent: "kiro".into() },
+            ],
+            active: 2,
+            layout: SavedLayout { tree: Some(LayoutNode::Split { h: true, ratio: 0.3, a: leaf(0), b: leaf(2) }), groups: vec![vec![0, 1], vec![2]] },
+        });
+        assert_eq!((e.tabs.len(), e.active), (3, 2));
+        assert_eq!(e.agents[e.tabs[0].agent].id, "claude");
+        assert_eq!(e.tabs[0].dir, tmp);
+        // Thư mục không còn: về thư mục nhà; trợ lý đã xoá: trợ lý mặc định.
+        assert_ne!(e.tabs[1].dir, "/khong/con/thu/muc/nay");
+        assert_eq!(e.agents[e.tabs[1].agent].id, e.cfg.default_agent);
+        assert_eq!(e.cfg.work_dir, tmp);
+        assert_eq!(e.saved_layout().tree.map(|t| t.leaves()), Some(vec![0, 2]));
+        // Bố cục trỏ tới tab không có: bỏ chia.
+        e.restore_session(Session { tabs: vec![SavedTab { dir: tmp, agent: "kiro".into() }], active: 5, layout: e.saved_layout() });
+        assert_eq!((e.tabs.len(), e.active, e.saved_layout()), (1, 0, SavedLayout::default()));
     }
 
     #[test]

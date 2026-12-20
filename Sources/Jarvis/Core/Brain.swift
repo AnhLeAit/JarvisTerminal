@@ -260,8 +260,16 @@ final class Brain {
         let custom = (defaults.data(forKey: "customAgents").flatMap { try? JSONDecoder().decode([Agent].self, from: $0) }) ?? []
         customAgents = custom
         let savedID = defaults.string(forKey: "agent") ?? "kiro"
-        tabs = [TerminalTab(agent: ([Agent.kiro, .claude] + custom).first { $0.id == savedID } ?? .kiro,
-                            workingDir: defaults.string(forKey: "cwd") ?? NSHomeDirectory())]
+        let savedAgent = ([Agent.kiro, .claude] + custom).first { $0.id == savedID } ?? .kiro
+        // Mở lại đúng các tab (thư mục, trợ lý, cỡ chữ) và bố cục chia màn hình lúc tắt app.
+        if let r = Self.restoreTabLayout(agents: [.kiro, .claude] + custom, fallback: savedAgent) {
+            tabs = r.tabs
+            activeTab = r.active
+            paneRoot = r.root
+            paneGroups = r.groups
+        } else {
+            tabs = [TerminalTab(agent: savedAgent, workingDir: defaults.string(forKey: "cwd") ?? NSHomeDirectory())]
+        }
         rate = defaults.object(forKey: "rate") as? Double ?? 0.5
         let wasManual = defaults.bool(forKey: "manualMode")
         manualMode = wasManual
@@ -304,8 +312,9 @@ final class Brain {
         voiceStatus = voiceServer.status
         WakeWord.learned = personalPhrases["wake"] ?? []      // tên gọi đã dạy
         // Thư mục và chương trình đang chạy trong terminal (cd, mở trợ lý khác, nano…): cập nhật mỗi giây lên tên tab.
+        normalizeLayout()
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.syncTerminalState() }
+            MainActor.assumeIsolated { self?.syncTerminalState(); self?.saveTabLayout() }
         }
         // Hai máy chủ cục bộ (PhoWhisper, giọng đọc VieNeu) có thể tắt ngoài ý muốn: kiểm tra mỗi 5 giây, tắt thì chạy lại.
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
@@ -2662,6 +2671,7 @@ final class Brain {
 
     /// Dọn sạch khi thoát: dừng mic, giọng đọc, terminal (cả nhóm tiến trình con) và server giọng nói.
     func shutdown() {
+        saveTabLayout()
         listener.stop()
         speaker.stop()
         for t in tabs { t.stop() }

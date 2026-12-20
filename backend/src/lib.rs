@@ -9,6 +9,7 @@ pub mod engine;
 pub mod ffi;
 pub mod files;
 pub mod pty;
+pub mod session;
 pub mod settings;
 
 /// "Bộ não" dùng chung với bản macOS (core/src/brain).

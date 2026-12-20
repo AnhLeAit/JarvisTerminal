@@ -100,6 +100,7 @@ public sealed partial class MainWindow : Window
             HelpWindow.CloseIfOpen();
             _timer?.Stop();
             Speech.Stop();
+            SaveSession(now: true);
             Native.jb_close_session(E);
             Engine.Dispose();
         };
@@ -132,6 +133,7 @@ public sealed partial class MainWindow : Window
         bool changed = Engine.Tick();
         foreach (var a in Engine.TakeActions()) Handle(a);
         if (changed) Update();
+        SaveSession();
         // Huy hiệu hết hạn
         if (_flashes.Count > 0 && _flashes.TrueForAll(x => _tint.Time - x.born > 1.1)) { _flashes.Clear(); Badges.Invalidate(); }
     }

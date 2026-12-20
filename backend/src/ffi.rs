@@ -346,3 +346,23 @@ mod tests {
         }
     }
 }
+
+/// Bố cục chia màn hình đã lưu (JSON của `SavedLayout`: `{"tree":…|null,"groups":[[…]]}`), để dựng lại lúc mở app.
+///
+/// # Safety
+/// Như `jb_tick`.
+#[no_mangle]
+pub unsafe extern "C" fn jb_saved_layout(e: *mut JbEngine) -> *mut c_char {
+    let e = eng!(e);
+    out(serde_json::to_string(&e.saved_layout()).unwrap_or_else(|_| "{}".into()))
+}
+
+/// Lưu tab và bố cục chia màn hình `layout` (JSON như `jb_saved_layout`); gọi định kỳ và lúc thoát.
+///
+/// # Safety
+/// Như `jb_tick`; `layout` là chuỗi UTF-8 kết thúc bằng NUL (hoặc NULL = không chia).
+#[no_mangle]
+pub unsafe extern "C" fn jb_save_session(e: *mut JbEngine, layout: *const c_char) {
+    let e = eng!(e);
+    e.save_session(serde_json::from_str(&s(layout)).unwrap_or_default());
+}

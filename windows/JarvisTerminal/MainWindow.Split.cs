@@ -92,7 +92,7 @@ public sealed partial class MainWindow
     static readonly List<List<RunView>> NoRows = new();
 
     readonly Dictionary<TabItem, PaneUi> _panes = new();
-    /// <summary>Cây bố cục; null = không chia (chỉ một ô là tab đang chọn). Không lưu khi thoát app.</summary>
+    /// <summary>Cây bố cục; null = không chia (chỉ một ô là tab đang chọn). Lưu khi thoát app (MainWindow.Session.cs).</summary>
     PaneNode? _layout;
     /// <summary>Nhóm tab của từng ô (khi chia): mỗi nhóm chứa tab đang hiện của ô, theo thứ tự trên thanh tab của ô. Rỗng khi không chia.</summary>
     readonly List<List<TabItem>> _groups = new();
@@ -885,6 +885,7 @@ public sealed partial class MainWindow
     {
         var s = Snap;
         if (s.Tabs.Count == 0 || _tabItems.Count != s.Tabs.Count) return;
+        RestoreLayoutOnce();
         int ai = Math.Clamp(s.ActiveTab, 0, _tabItems.Count - 1);
         var active = _tabItems[ai];
 

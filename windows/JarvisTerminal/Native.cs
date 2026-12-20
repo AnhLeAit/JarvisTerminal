@@ -62,6 +62,9 @@ internal static class Native
     [DllImport(Dll)] public static extern void jb_set_term_alpha(IntPtr e, float v);
     [DllImport(Dll)] public static extern void jb_set_term_zoom(IntPtr e, float v);
     [DllImport(Dll)] public static extern void jb_zoom_by(IntPtr e, float k);
+    /// <summary>Bố cục chia màn hình đã lưu (JSON, xem MainWindow.Session.cs).</summary>
+    [DllImport(Dll)] public static extern IntPtr jb_saved_layout(IntPtr e);
+    [DllImport(Dll)] public static extern void jb_save_session(IntPtr e, [MarshalAs(U8)] string layout);
     [DllImport(Dll)] public static extern void jb_set_show_key_flash(IntPtr e, [MarshalAs(UnmanagedType.U1)] bool v);
 
     /// <summary>code: 1 Up, 2 Down, 3 Left, 4 Right, 5 Home, 6 End, 7 PageUp, 8 PageDown, 9 Delete, 10 Escape, 11 Backspace, 12 Enter, 13 Tab, 14 BackTab.</summary>

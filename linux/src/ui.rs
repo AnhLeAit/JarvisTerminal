@@ -898,6 +898,21 @@ impl Ui {
             }
         });
 
+        // Mở lại đúng bố cục chia màn hình lúc tắt app; mỗi giây lưu tab / thư mục / bố cục (session.json).
+        {
+            let (saved, active) = { let e = ui.engine.borrow(); (e.saved_layout(), e.snapshot().active_tab) };
+            ui.split.restore(&saved, active);
+        }
+        let w = Rc::downgrade(&ui);
+        glib::timeout_add_local(Duration::from_secs(1), move || match w.upgrade() {
+            Some(ui) => {
+                let l = ui.split.saved();
+                ui.engine.borrow_mut().save_session(l);
+                glib::ControlFlow::Continue
+            }
+            None => glib::ControlFlow::Break,
+        });
+
         // Vòng lặp ~30 lần/giây.
         let w = Rc::downgrade(&ui);
         glib::timeout_add_local(Duration::from_millis(33), move || match w.upgrade() {
@@ -912,6 +927,8 @@ impl Ui {
         ui.window.connect_close_request(move |_| {
             if let Some(ui) = w.upgrade() {
                 ui.speech.borrow_mut().stop();
+                let l = ui.split.saved();
+                ui.engine.borrow_mut().save_session(l);
                 ui.engine.borrow_mut().close();
             }
             glib::Propagation::Proceed
