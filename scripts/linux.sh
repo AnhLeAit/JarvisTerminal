@@ -7,7 +7,7 @@
 #   test       Chạy test của core và backend
 #   install    Cài vào ~/.local (có mục trong menu ứng dụng); đổi chỗ bằng PREFIX=...
 #   uninstall  Gỡ bản đã cài
-#   deps       Cài thư viện cần thiết (apt / dnf / pacman / zypper, cần sudo)
+#   deps       Cài thư viện cần thiết (apt / dnf / pacman / zypper cần sudo; macOS: brew)
 #   clean      Xoá thư mục build target/
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -48,6 +48,9 @@ deps() {
     sudo pacman -S --needed base-devel pkgconf gtk4 libadwaita speech-dispatcher
   elif command -v zypper >/dev/null; then
     sudo zypper install -y gcc pkgconf gtk4-devel libadwaita-devel speech-dispatcher
+  elif [ "$(uname -s)" = Darwin ] && command -v brew >/dev/null; then
+    # Chạy thử bản GTK trên macOS: giọng đọc dùng lệnh `say` có sẵn.
+    brew install pkgconf gtk4 libadwaita
   else
     echo "Không nhận ra trình quản lý gói. Cần cài: GTK 4.12+ (dev), libadwaita 1.5+ (dev), pkg-config, speech-dispatcher."
     exit 1
@@ -56,7 +59,7 @@ deps() {
 }
 
 warn_voice() {
-  command -v spd-say >/dev/null || command -v espeak-ng >/dev/null || command -v espeak >/dev/null ||
+  command -v spd-say >/dev/null || { [ "$(uname -s)" = Darwin ] && command -v say >/dev/null; } || command -v espeak-ng >/dev/null || command -v espeak >/dev/null ||
     echo "Lưu ý: chưa có giọng đọc (speech-dispatcher hoặc espeak-ng), app sẽ hiện chữ thay vì đọc to."
 }
 
