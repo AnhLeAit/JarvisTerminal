@@ -59,7 +59,13 @@ public sealed partial class MainWindow : Window
         Badges.Draw += (s, e) =>
         {
             foreach (var (f, born) in _flashes)
-                Visuals.DrawBadge(e.DrawingSession, (float)s.ActualWidth, (float)s.ActualHeight, f.Label, f.Wide, _tint.Time - born, Snap.Dark);
+            {
+                // Chia màn hình: giữa ô của tab nhận phím; chưa chia: giữa cả vùng terminal.
+                var r = BadgeRect(f.Tab) ?? new Windows.Foundation.Rect(0, 0, s.ActualWidth, s.ActualHeight);
+                e.DrawingSession.Transform = System.Numerics.Matrix3x2.CreateTranslation((float)r.X, (float)r.Y);
+                Visuals.DrawBadge(e.DrawingSession, (float)r.Width, (float)r.Height, f.Label, f.Wide, _tint.Time - born, Snap.Dark);
+            }
+            e.DrawingSession.Transform = System.Numerics.Matrix3x2.Identity;
         };
         // Mỗi khung hình: vẽ lại các lớp chuyển động.
         CompositionTarget.Rendering += (_, _) =>

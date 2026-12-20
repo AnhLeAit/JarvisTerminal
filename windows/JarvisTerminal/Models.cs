@@ -33,6 +33,8 @@ public sealed class FlashView
     public int Id { get; set; }
     public string Label { get; set; } = "";
     public bool Wide { get; set; }
+    /// <summary>Tab nhận phím: huy hiệu hiện giữa ô terminal đang hiện tab đó khi chia màn hình.</summary>
+    public int Tab { get; set; }
 }
 
 public sealed class CmdView

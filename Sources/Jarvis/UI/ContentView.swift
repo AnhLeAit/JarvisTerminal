@@ -755,12 +755,8 @@ struct TerminalPanel: View {
 
     private var panel: some View {
         VStack(spacing: 0) {
+            // Hiệu ứng phím vừa nhấn: hiện giữa ô terminal của tab nhận phím (xem `TerminalPane`).
             SplitArea(brain: brain, fg: fg, bg: bg)
-                // Hiệu ứng phím vừa nhấn: chỉ hiện giữa vùng terminal.
-                .overlay {
-                    ZStack { ForEach(brain.flashes.filter { $0.window == nil }) { KeyBadge(flash: $0) } }
-                        .allowsHitTesting(false)
-                }
             Divider().opacity(0.3)
             HStack(spacing: 8) {
                 if brain.sessionRunning {

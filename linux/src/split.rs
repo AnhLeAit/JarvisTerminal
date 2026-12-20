@@ -578,10 +578,17 @@ impl SplitView {
         self.model.borrow().tree.is_some()
     }
 
-    /// Số cột vừa khung của từng ô đang hiện: (chỉ số tab, số cột).
     /// Số cột, số hàng vừa khung của từng ô (tab, cột, hàng).
     pub fn pane_sizes(&self) -> Vec<(usize, u16, u16)> {
         self.panes.borrow().iter().map(|p| (p.tab, p.term.cols(), p.term.rows())).collect()
+    }
+
+    /// Vùng terminal của ô đang hiện tab `tab` (toạ độ trong `widget`): (x, y, rộng, cao). None khi chưa chia / không có ô đó.
+    pub fn pane_rect(&self, tab: usize) -> Option<(f64, f64, f64, f64)> {
+        let panes = self.panes.borrow();
+        let p = panes.iter().find(|p| p.tab == tab)?;
+        let b = p.term.scroller.compute_bounds(&self.widget)?;
+        Some((b.x() as f64, b.y() as f64, b.width() as f64, b.height() as f64))
     }
 
     /// Chỉ số các tab đang hiện trong ô (rỗng khi chưa chia).

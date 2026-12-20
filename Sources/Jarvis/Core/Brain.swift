@@ -26,6 +26,8 @@ struct KeyFlash: Identifiable {
     var wide = false
     /// Cửa sổ nhận phím; nil = cửa sổ chính.
     weak var window: NSWindow?
+    /// Tab nhận phím (cửa sổ chính): huy hiệu hiện giữa ô terminal đang hiện tab đó, không phải giữa cả vùng chia ô.
+    var tab: UUID?
 }
 
 struct Message: Identifiable {
@@ -1630,7 +1632,8 @@ final class Brain {
 
     func flash(_ label: String, wide: Bool = false, window: NSWindow? = nil) {
         if !wide && !showKeyFlash { return }
-        let f = KeyFlash(label: label, wide: wide, window: window === mainWindow ? nil : window)
+        let main = window == nil || window === mainWindow
+        let f = KeyFlash(label: label, wide: wide, window: main ? nil : window, tab: main ? tab.id : nil)
         flashes.append(f)
         if flashes.count > 4 { flashes.removeFirst() }
         Task { @MainActor [weak self] in

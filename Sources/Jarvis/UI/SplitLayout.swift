@@ -249,6 +249,11 @@ struct TerminalPane: View {
                     tab.rows = v[1]
                     tab.session?.resize(cols: v[0], rows: v[1])
                 }
+                // Hiệu ứng phím vừa nhấn: giữa ô terminal đang hiện tab nhận phím.
+                .overlay {
+                    ZStack { ForEach(brain.flashes.filter { $0.window == nil && $0.tab == tab.id }) { KeyBadge(flash: $0) } }
+                        .allowsHitTesting(false)
+                }
                 .overlay(alignment: .bottomLeading) {
                     if active, !brain.composing.isEmpty {
                         Text(brain.composing)

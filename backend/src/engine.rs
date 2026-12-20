@@ -76,6 +76,8 @@ pub struct FlashView {
     pub id: i32,
     pub label: String,
     pub wide: bool,
+    /// Tab nhận phím: huy hiệu hiện giữa ô terminal đang hiện tab đó (khi chia màn hình), không phải giữa cả vùng.
+    pub tab: usize,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -307,7 +309,7 @@ pub struct Engine {
     phase: Phase,
     heard: String,
     speaking_until: Option<Instant>,
-    flashes: Vec<(i32, String, bool, Instant)>,
+    flashes: Vec<(i32, String, bool, Instant, usize)>,
     flash_id: i32,
     atx: Sender<Async>,
     arx: Receiver<Async>,
@@ -1194,7 +1196,7 @@ impl Engine {
                     default: a.id == self.cfg.default_agent,
                 })
                 .collect(),
-            flashes: self.flashes.iter().map(|f| FlashView { id: f.0, label: f.1.clone(), wide: f.2 }).collect(),
+            flashes: self.flashes.iter().map(|f| FlashView { id: f.0, label: f.1.clone(), wide: f.2, tab: f.4 }).collect(),
             rows,
             hint: if self.running() {
                 String::new()
@@ -1709,7 +1711,7 @@ impl Engine {
             return;
         }
         self.flash_id += 1;
-        self.flashes.push((self.flash_id, label.to_string(), wide, Instant::now()));
+        self.flashes.push((self.flash_id, label.to_string(), wide, Instant::now(), self.active));
         if self.flashes.len() > 4 {
             self.flashes.remove(0);
         }

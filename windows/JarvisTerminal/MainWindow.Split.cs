@@ -454,6 +454,17 @@ public sealed partial class MainWindow
         return t;
     }
 
+    /// <summary>Vùng terminal của ô đang hiện tab `tab`, theo toạ độ của lớp huy hiệu phím. null khi chưa chia màn hình
+    /// hoặc tab không hiện trong ô nào (huy hiệu khi đó hiện giữa cả vùng terminal).</summary>
+    Windows.Foundation.Rect? BadgeRect(int tab)
+    {
+        if (_layout == null || tab < 0 || tab >= _tabItems.Count) return null;
+        var item = _tabItems[tab];
+        if (!LeavesOf(_layout).Contains(item) || !_panes.TryGetValue(item, out var p) || p.Term.ActualWidth <= 0) return null;
+        var pt = p.Term.TransformToVisual(Badges).TransformPoint(new Windows.Foundation.Point(0, 0));
+        return new Windows.Foundation.Rect(pt.X, pt.Y, p.Term.ActualWidth, p.Term.ActualHeight);
+    }
+
     PaneUi PaneFor(TabItem item)
     {
         if (_panes.TryGetValue(item, out var existing)) return existing;

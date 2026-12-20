@@ -48,7 +48,8 @@ pub struct Ui {
     en_btn: gtk::ToggleButton,
     coffee_btn: gtk::MenuButton,
     pub speech: RefCell<Speech>,
-    flashes: Rc<RefCell<Vec<(FlashView, Instant)>>>,
+    /// Huy hiệu phím, lúc hiện, và vùng ô terminal của tab nhận phím (None: giữa cả vùng terminal).
+    flashes: Rc<RefCell<Vec<(FlashView, Instant, Option<(f64, f64, f64, f64)>)>>>,
     badges: gtk::DrawingArea,
     updating: Cell<bool>,
     last: RefCell<Option<Snapshot>>,
@@ -501,7 +502,7 @@ impl Ui {
 
         // Huy hiệu phím: lớp vẽ trên vùng terminal, không nhận chuột.
         let badges = gtk::DrawingArea::builder().can_target(false).hexpand(true).vexpand(true).build();
-        let flashes: Rc<RefCell<Vec<(FlashView, Instant)>>> = Rc::new(RefCell::new(vec![]));
+        let flashes: Rc<RefCell<Vec<(FlashView, Instant, Option<(f64, f64, f64, f64)>)>>> = Rc::new(RefCell::new(vec![]));
         {
             let flashes = flashes.clone();
             badges.set_draw_func(move |a, cr, w, h| {
@@ -511,8 +512,13 @@ impl Ui {
                 }
                 let dark = adw::StyleManager::default().is_dark();
                 let layout = a.create_pango_layout(None);
-                for (f, born) in list.iter() {
-                    visuals::draw_badge(cr, w as f64, h as f64, &f.label, f.wide, born.elapsed().as_secs_f64(), dark, &layout);
+                for (f, born, rect) in list.iter() {
+                    // Chia màn hình: giữa ô của tab nhận phím; chưa chia: giữa cả vùng terminal.
+                    let (x, y, rw, rh) = rect.unwrap_or((0.0, 0.0, w as f64, h as f64));
+                    cr.save().ok();
+                    cr.translate(x, y);
+                    visuals::draw_badge(cr, rw, rh, &f.label, f.wide, born.elapsed().as_secs_f64(), dark, &layout);
+                    cr.restore().ok();
                 }
             });
         }
@@ -1190,16 +1196,16 @@ impl Ui {
         {
             let mut list = self.flashes.borrow_mut();
             let now = Instant::now();
-            let mut births: HashMap<i32, Instant> = list.iter().map(|(f, b)| (f.id, *b)).collect();
+            let mut births: HashMap<i32, Instant> = list.iter().map(|(f, b, _)| (f.id, *b)).collect();
             list.clear();
             for f in &s.flashes {
                 let b = *births.entry(f.id).or_insert(now);
-                list.push((f.clone(), b));
+                list.push((f.clone(), b, self.split.pane_rect(f.tab)));
             }
             // Chỉ vẽ huy hiệu mới nhất cho dễ đọc khi phím đến liên tục (như ZStack của macOS, cái sau đè cái trước).
             if list.len() > 1 {
                 let last = list.pop().unwrap();
-                list.retain(|(_, b)| b.elapsed().as_secs_f64() > 0.3);
+                list.retain(|(_, b, _)| b.elapsed().as_secs_f64() > 0.3);
                 list.push(last);
             }
         }
