@@ -1684,7 +1684,16 @@ impl Engine {
         self.cfg.work_dir = path.clone();
         self.save();
         let name = dir_name(&path);
-        if self.running() {
+        if self.running() && self.tabs[self.active].shell {
+            // Terminal thường: cd ngay trong shell đó (đang chạy chương trình khác như nano thì không gõ gì vào).
+            if self.tabs[self.active].program.is_none() {
+                self.send_bytes(if cfg!(windows) { &[27] } else { &[21] });
+                let cmd = if cfg!(windows) { format!("cd /d \"{path}\"") } else { format!("cd '{}'", path.replace('\'', "'\\''")) };
+                if let Some(p) = self.tabs[self.active].pty.clone() {
+                    std::thread::spawn(move || p.send(&cmd, true));
+                }
+            }
+        } else if self.running() {
             let idx = self.tabs[self.active].agent;
             self.launch(idx);
         }

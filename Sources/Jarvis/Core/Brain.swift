@@ -2599,7 +2599,17 @@ final class Brain {
         p.directoryURL = URL(fileURLWithPath: workingDir)
         guard p.runModal() == .OK, let u = p.url else { return }
         workingDir = u.path
+        cdShellToWorkingDir()
         confirmTrust()
+    }
+
+    /// Terminal thường đang ở dấu nhắc shell: xoá dòng đang gõ rồi `cd` vào thư mục làm việc vừa chọn.
+    /// Đang chạy trợ lý hay chương trình khác (nano…) thì không gõ gì vào.
+    private func cdShellToWorkingDir() {
+        guard let session, tab.isShell, tab.program == nil else { return }
+        let dir = "'" + workingDir.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        session.sendKey([21])      // ⌃U: xoá cả dòng đang gõ
+        session.send("cd \(dir)")
     }
 
     private func confirmTrust() {
