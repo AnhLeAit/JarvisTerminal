@@ -129,6 +129,33 @@ fn row(icon: &str, color: &str, title: &str, detail: Option<&str>, control: Opti
     r
 }
 
+/// Hàng có control rộng (vd dãy ô màu): tiêu đề + mô tả ở trên, control xuống dòng dưới, thẳng hàng với tiêu đề.
+/// Đặt control bên phải như `row` thì nó chiếm hết chỗ, tiêu đề bị ép thành từng chữ một dòng.
+fn wide_row(icon: &str, color: &str, title: &str, detail: Option<&str>, control: &gtk::Widget) -> gtk::ListBoxRow {
+    let head = gtk::Box::builder().spacing(12).build();
+    head.append(&tile(icon, color, 28));
+    let texts = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).valign(gtk::Align::Center).hexpand(true).build();
+    texts.append(&gtk::Label::builder().label(title).xalign(0.0).wrap(true).css_classes(["title"]).build());
+    if let Some(d) = detail {
+        texts.append(&gtk::Label::builder().label(d).xalign(0.0).wrap(true).css_classes(["subtitle", "dim-label"]).build());
+    }
+    head.append(&texts);
+    let body = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .margin_start(12)
+        .margin_end(12)
+        .margin_top(10)
+        .margin_bottom(10)
+        .build();
+    body.append(&head);
+    // Thẳng cột với tiêu đề: bỏ qua ô biểu tượng 28 + khoảng cách 12.
+    control.set_margin_start(40);
+    control.set_halign(gtk::Align::Start);
+    body.append(control);
+    gtk::ListBoxRow::builder().child(&body).activatable(false).selectable(false).build()
+}
+
 fn group(title: Option<&str>) -> adw::PreferencesGroup {
     let g = adw::PreferencesGroup::new();
     if let Some(t) = title {
@@ -477,7 +504,7 @@ fn general(ui: &Rc<Ui>, page: &adw::PreferencesPage, win: &Win) {
     });
     g.add(&row("contrast", "indigo", &ui.tr("Giao diện", "Appearance"), None, Some(&theme)));
     let picker: gtk::Widget = crate::dialogs::term_bg_picker(ui).upcast();
-    g.add(&row("contrast", "pink", &ui.tr("Màu nền terminal", "Terminal background"), Some(&ui.tr("Chữ tự đổi sáng / tối theo màu nền.", "Text switches light / dark to match.")), Some(&picker)));
+    g.add(&wide_row("contrast", "pink", &ui.tr("Màu nền terminal", "Terminal background"), Some(&ui.tr("Chữ tự đổi sáng / tối theo màu nền.", "Text switches light / dark to match.")), &picker));
     let w = Rc::downgrade(ui);
     let alpha = slider(0.1, 1.0, s.term_alpha as f64, 160, move |v| {
         if let Some(ui) = w.upgrade() {
