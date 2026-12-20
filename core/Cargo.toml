@@ -8,7 +8,8 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 portable-pty = "0.9"
-vt100 = "0.16"
+# Bản vt100 0.16.2 có sửa (core/vendor/vt100, xem PATCH.md): giữ lịch sử cuộn khi CLI dùng vùng cuộn.
+vt100 = { path = "vendor/vt100" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 unicode-normalization = "0.1"

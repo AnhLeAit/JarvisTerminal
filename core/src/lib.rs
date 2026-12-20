@@ -552,6 +552,20 @@ pub unsafe extern "C" fn jv_stop(s: *mut Session) {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn keeps_history_scrolled_out_of_top_scroll_region() {
+        // Như Codex: vùng cuộn dòng 1..=40 (khung nhập ở dưới), in 100 dòng ở đáy vùng cuộn.
+        let mut p = vt100::Parser::new(50, 80, 1000);
+        p.process(b"\x1b[1;40r\x1b[40;1H");
+        for i in 0..100 {
+            p.process(format!("\r\nline {i}").as_bytes());
+        }
+        p.process(b"\x1b[r");
+        let all = super::collect_rows(&mut p, usize::MAX, false).join("\n");
+        assert!(all.contains("line 0\n"), "dòng đầu tiên phải còn trong lịch sử cuộn");
+        assert!(all.contains("line 99"));
+    }
+
+    #[test]
     fn collapses_long_blank_runs() {
         let rows: Vec<String> = ["a", "", "", "", "", "b", "", "c"].iter().map(|s| s.to_string()).collect();
         let (out, cur) = super::collapse_blank_runs(rows.clone(), Some(5));
