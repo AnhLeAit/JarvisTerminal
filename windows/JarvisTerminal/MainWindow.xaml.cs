@@ -188,7 +188,8 @@ public sealed partial class MainWindow : Window
         CmdBox.PlaceholderText = s.SessionRunning
             ? Tr("Lệnh cho Jarvis: dừng, làm đi, trạng thái, gõ …, xuống 2 lần…", "Jarvis command: stop, do it, status, type …, down 2 times…")
             : Tr("Enter để mở terminal, gõ lệnh bất kỳ rồi Enter để chạy, hoặc “open claude” / “open kiro”…", "Press Enter to open a terminal, type any command and Enter to run it, or “open claude” / “open kiro”…");
-        QuitButton.Visibility = KeysPanel.Visibility = s.SessionRunning ? Visibility.Visible : Visibility.Collapsed;
+        // Nút Tự duyệt (KeysPanel) luôn hiện như bản macOS: bật sẵn trước khi mở Kiro / Claude.
+        QuitButton.Visibility = s.SessionRunning ? Visibility.Visible : Visibility.Collapsed;
         QuitButton.Content = Tr("✕ Thoát", "✕ Quit");
         ToolTipService.SetToolTip(QuitButton, Tr($"Đóng phiên {s.AgentTitle} và xoá terminal", $"Close the {s.AgentTitle} session and clear the terminal"));
 

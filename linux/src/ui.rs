@@ -1098,7 +1098,7 @@ impl Ui {
             self.tr("Enter để mở terminal, gõ lệnh bất kỳ rồi Enter để chạy, hoặc “open claude” / “open kiro”…", "Press Enter to open a terminal, type any command and Enter to run it, or “open claude” / “open kiro”…")
         }));
         self.quit_btn.set_visible(s.session_running);
-        self.keys_box.set_visible(s.session_running);
+        // Nút Tự duyệt luôn hiện (như bản macOS): bật sẵn trước khi mở Kiro / Claude.
         self.quit_btn.set_label(&self.tr("✕ Thoát", "✕ Quit"));
         self.quit_btn.set_tooltip_text(Some(&self.tr(&format!("Đóng phiên {} và xoá terminal", s.agent_title), &format!("Close the {} session and clear the terminal", s.agent_title))));
 

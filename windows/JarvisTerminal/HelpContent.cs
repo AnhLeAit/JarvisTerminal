@@ -179,8 +179,8 @@ internal static class HelpContent
         [
             new(B("Tự duyệt", "Auto Approve"),
             [
-                new TextBlockItem(B("Bật bằng nút **Tự duyệt** ở góc dưới phải khung terminal (hiện khi có phiên đang chạy), hoặc Ctrl+Alt+A. Khi Kiro hiện hộp “… requires approval”, Jarvis tự thao tác bằng phím:",
-                                    "Turn it on with the **Auto Approve** button at the bottom right of the terminal (shown while a session runs), or Ctrl+Alt+A. When Kiro shows a “… requires approval” box, Jarvis drives it with keys:")),
+                new TextBlockItem(B("Bật bằng nút **Tự duyệt** ở góc dưới phải khung terminal, hoặc Ctrl+Alt+A. Khi Kiro hiện hộp “… requires approval”, Jarvis tự thao tác bằng phím:",
+                                    "Turn it on with the **Auto Approve** button at the bottom right of the terminal, or Ctrl+Alt+A. When Kiro shows a “… requires approval” box, Jarvis drives it with keys:")),
                 new Steps([
                     B("↓ tới **Create allow rule to approve future similar actions**, rồi Enter.", "↓ to **Create allow rule to approve future similar actions**, then Enter."),
                     B("↓ tới **Trust entire tool (…)**, rồi Enter. Quyền này được Kiro lưu nên lần sau không hỏi lại.", "↓ to **Trust entire tool (…)**, then Enter. Kiro saves the rule, so it won't ask again."),
