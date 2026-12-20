@@ -391,7 +391,7 @@ impl Ui {
         let vi_btn = gtk::ToggleButton::with_label("VI");
         let en_btn = gtk::ToggleButton::with_label("EN");
         en_btn.set_group(Some(&vi_btn));
-        let lang_box = gtk::Box::builder().css_classes(["linked", "lang-seg"]).valign(gtk::Align::Center).build();
+        let lang_box = gtk::Box::builder().css_classes(["lang-seg"]).valign(gtk::Align::Center).build();
         lang_box.set_overflow(gtk::Overflow::Hidden);
         lang_box.append(&vi_btn);
         lang_box.append(&en_btn);

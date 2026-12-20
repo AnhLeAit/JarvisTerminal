@@ -199,11 +199,39 @@
                     </Button.Flyout>
                 </Button>
 
-                <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center" Height="32" CornerRadius="16"
-                            Background="{ThemeResource SubtleFillColorSecondaryBrush}">
-                    <ToggleButton x:Name="ViButton" Content="VI" Width="36" Height="26" Padding="0" FontSize="12" CornerRadius="13" Margin="3,0,0,0" VerticalAlignment="Center" Click="Lang_Click" Tag="vi" BorderThickness="0" />
-                    <ToggleButton x:Name="EnButton" Content="EN" Width="36" Height="26" Padding="0" FontSize="12" CornerRadius="13" Margin="0,0,3,0" VerticalAlignment="Center" Click="Lang_Click" Tag="en" BorderThickness="0" />
-                </StackPanel>
+                <!-- VI / EN như bản macOS: viên thuốc kính cao 32 (viền 1 + padding 2 + nút 26) như các nút tròn bên cạnh,
+                     nút đang chọn tô màu nhấn 45 %, nút còn lại trong suốt; nút tắt (chưa cài nhận dạng) chữ mờ. -->
+                <Border Grid.Column="6" VerticalAlignment="Center" Height="32" CornerRadius="16" Padding="2" BorderThickness="1"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}">
+                    <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <StackPanel.Resources>
+                            <SolidColorBrush x:Key="ToggleButtonBackground" Color="Transparent" />
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundPointerOver" Color="{ThemeResource TextFillColorPrimary}" Opacity="0.08" />
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundPressed" Color="{ThemeResource TextFillColorPrimary}" Opacity="0.14" />
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundDisabled" Color="Transparent" />
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="{ThemeResource SystemAccentColor}" Opacity="0.45" />
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="{ThemeResource SystemAccentColor}" Opacity="0.55" />
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="{ThemeResource SystemAccentColor}" Opacity="0.65" />
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedDisabled" Color="{ThemeResource SystemAccentColor}" Opacity="0.2" />
+                            <StaticResource x:Key="ToggleButtonForeground" ResourceKey="TextFillColorPrimaryBrush" />
+                            <StaticResource x:Key="ToggleButtonForegroundPointerOver" ResourceKey="TextFillColorPrimaryBrush" />
+                            <StaticResource x:Key="ToggleButtonForegroundPressed" ResourceKey="TextFillColorPrimaryBrush" />
+                            <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="TextFillColorPrimaryBrush" />
+                            <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="TextFillColorPrimaryBrush" />
+                            <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="TextFillColorPrimaryBrush" />
+                            <StaticResource x:Key="ToggleButtonForegroundDisabled" ResourceKey="TextFillColorDisabledBrush" />
+                            <SolidColorBrush x:Key="ToggleButtonBorderBrush" Color="Transparent" />
+                            <SolidColorBrush x:Key="ToggleButtonBorderBrushPointerOver" Color="Transparent" />
+                            <SolidColorBrush x:Key="ToggleButtonBorderBrushPressed" Color="Transparent" />
+                            <SolidColorBrush x:Key="ToggleButtonBorderBrushDisabled" Color="Transparent" />
+                            <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="Transparent" />
+                            <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="Transparent" />
+                            <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPressed" Color="Transparent" />
+                        </StackPanel.Resources>
+                        <ToggleButton x:Name="ViButton" Content="VI" Width="36" Height="26" Padding="0" FontSize="12" FontWeight="Medium" CornerRadius="13" VerticalAlignment="Center" Click="Lang_Click" Tag="vi" BorderThickness="0" />
+                        <ToggleButton x:Name="EnButton" Content="EN" Width="36" Height="26" Padding="0" FontSize="12" FontWeight="Medium" CornerRadius="13" VerticalAlignment="Center" Click="Lang_Click" Tag="en" BorderThickness="0" />
+                    </StackPanel>
+                </Border>
                 <!-- Bấm: thẻ mời cà phê dạng TeachingTip có mũi tên chỉ vào nút (như popover của bản macOS). -->
                 <Button x:Name="CoffeeButton" Grid.Column="7" Style="{StaticResource GlassButton}" Padding="0" Width="32" Click="CoffeeButton_Click">
                     <local:CoffeeIcon />
