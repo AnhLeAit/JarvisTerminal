@@ -1561,7 +1561,7 @@ final class Brain {
                 if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
                     pasteFiles(urls)
                 } else if let t = pb.string(forType: .string) {
-                    session.send(t, enter: false); typed += t.count
+                    session.paste(t); typed += t.count
                 }
             }
             return

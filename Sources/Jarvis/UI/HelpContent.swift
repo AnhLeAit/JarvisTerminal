@@ -208,8 +208,8 @@ enum HelpContent {
                    "Type like a normal terminal, plus a few extras: click to move the cursor, drag files to insert paths, accented Vietnamese input."),
         sections: [
             HelpSection(title: B("Gõ phím", "Typing"), blocks: [
-                .text(B("Terminal nhận focus sẵn (bấm vào vùng terminal để lấy lại). Hỗ trợ chữ, Enter, Backspace, Tab, Esc, mũi tên, Home / End, Ctrl+chữ cái, ⌘V để dán, ⌘← / ⌘→ về đầu / cuối dòng. Bộ gõ Telex / VNI hoạt động bình thường; chữ đang soạn hiện ở góc dưới trái.",
-                        "The terminal has focus by default (click it to get focus back). Supports letters, Enter, Backspace, Tab, Esc, arrows, Home / End, Ctrl+letter, ⌘V to paste, ⌘← / ⌘→ for start / end of line. Telex / VNI input works; text being composed shows at the bottom left.")),
+                .text(B("Terminal nhận focus sẵn (bấm vào vùng terminal để lấy lại). Hỗ trợ chữ, Enter, Backspace, Tab, Esc, mũi tên, Home / End, Ctrl+chữ cái, ⌘V để dán, ⌘← / ⌘→ về đầu / cuối dòng. Bộ gõ Telex / VNI hoạt động bình thường, chữ hiện ngay trong terminal khi đang gõ. Giữ phím mũi tên để con trỏ chạy nhanh dần.",
+                        "The terminal has focus by default (click it to get focus back). Supports letters, Enter, Backspace, Tab, Esc, arrows, Home / End, Ctrl+letter, ⌘V to paste, ⌘← / ⌘→ for start / end of line. Telex / VNI input works, and text appears in the terminal as you type. Hold an arrow key and the cursor speeds up.")),
             ]),
             HelpSection(title: B("Chuột", "Mouse"), blocks: [
                 .bullets([

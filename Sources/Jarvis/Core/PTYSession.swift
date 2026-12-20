@@ -51,6 +51,14 @@ final class PTYSession {
         }
     }
 
+    /// Dán chữ: dùng bracketed paste nếu CLI bật (xem `jv_paste`).
+    func paste(_ text: String) {
+        sendQueue.async { [weak self] in
+            guard let h = self?.handle else { return }
+            jv_paste(h, text)
+        }
+    }
+
     func sendKey(_ bytes: [UInt8]) {
         sendQueue.async { [weak self] in
             guard let h = self?.handle else { return }

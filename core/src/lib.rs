@@ -49,6 +49,8 @@ pub struct Session {
     child: Mutex<Box<dyn Child + Send + Sync>>,
     tx: Sender<Msg>,
     app_cursor: Arc<AtomicBool>,
+    /// CLI bật bracketed paste (ESC [ ? 2004 h): chữ dán được bọc trong ESC[200~ … ESC[201~.
+    bracketed: Arc<AtomicBool>,
 }
 
 fn emit(cb: Callback, user: usize, kind: i32, s: &str) {
@@ -191,7 +193,7 @@ impl ClearScrollback {
     }
 }
 
-fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cursor: Arc<AtomicBool>) {
+fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cursor: Arc<AtomicBool>, bracketed: Arc<AtomicBool>) {
     let mut parser = vt100::Parser::new(ROWS, COLS, SCROLLBACK);
     let mut clear_sb = ClearScrollback::default();
     let mut seen: HashSet<String> = HashSet::new();
@@ -249,6 +251,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Msg>, cb: Callback, user: usize, app_cur
             Ok(Msg::Data(d)) => {
                 clear_sb.feed(&mut parser, &d);
                 app_cursor.store(parser.screen().application_cursor(), Ordering::Relaxed);
+                bracketed.store(parser.screen().bracketed_paste(), Ordering::Relaxed);
                 screen_dirty = true;
                 speak_dirty = true;
                 last_data = Instant::now();
@@ -345,7 +348,9 @@ pub unsafe extern "C" fn jv_start(
     let user = user as usize;
     let app_cursor = Arc::new(AtomicBool::new(false));
     let ac = app_cursor.clone();
-    thread::spawn(move || worker(rx, cb, user, ac));
+    let bracketed = Arc::new(AtomicBool::new(false));
+    let bp = bracketed.clone();
+    thread::spawn(move || worker(rx, cb, user, ac, bp));
     let txr = tx.clone();
     thread::spawn(move || {
         let mut buf = [0u8; 8192];
@@ -370,6 +375,7 @@ pub unsafe extern "C" fn jv_start(
         child: Mutex::new(child),
         tx,
         app_cursor,
+        bracketed,
     }))
 }
 
@@ -401,6 +407,23 @@ pub unsafe extern "C" fn jv_resize(s: *mut Session, cols: u16) {
         let _ = m.resize(PtySize { rows: ROWS, cols, pixel_width: 0, pixel_height: 0 });
     }
     let _ = s.tx.send(Msg::Resize(cols));
+}
+
+/// Dán chữ (⌘V): CLI bật bracketed paste thì bọc trong ESC[200~ … ESC[201~ để nó nhận là một lần dán
+/// (xuống dòng không bị coi là Enter, con trỏ nằm ở cuối đoạn dán), không thì gửi như gõ.
+#[no_mangle]
+pub unsafe extern "C" fn jv_paste(s: *mut Session, text: *const c_char) {
+    let (Some(s), Some(t)) = (s.as_ref(), cstr(text)) else { return };
+    let _ = s.tx.send(Msg::Mark);
+    let data = if s.bracketed.load(Ordering::Relaxed) {
+        format!("\x1b[200~{}\x1b[201~", t.replace("\x1b[201~", ""))
+    } else {
+        t
+    };
+    if let Ok(mut w) = s.writer.lock() {
+        let _ = w.write_all(data.as_bytes());
+        let _ = w.flush();
+    }
 }
 
 /// Gửi byte thô (phím điều khiển như ESC, Ctrl-C...).

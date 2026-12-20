@@ -296,7 +296,7 @@ struct TerminalTextView: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             blinkTimer?.invalidate()
-            guard window != nil else { blinkTimer = nil; return }
+            guard window != nil else { blinkTimer = nil; stopArrowRepeat(); return }
             blinkTimer = Timer.scheduledTimer(withTimeInterval: 0.53, repeats: true) { [weak self] _ in
                 guard let self else { return }
                 self.blinkOn.toggle()
@@ -379,13 +379,16 @@ struct TerminalTextView: NSViewRepresentable {
         }
         override func resignFirstResponder() -> Bool {
             let ok = super.resignFirstResponder()
+            stopArrowRepeat()
             needsDisplay = true
             return ok
         }
-        private var markedString = ""       // chữ bộ gõ đang soạn: chỉ hiển thị, chưa gửi vào terminal
+        private var markedString = ""       // chữ bộ gõ đang soạn (đã gửi vào terminal, bộ gõ còn có thể sửa)
         private var pendingEvent: NSEvent?
         /// Sau ↑/↓ (duyệt lịch sử lệnh) cuộn xuống cuối khi nội dung đổi, để thấy dòng lệnh đang soạn.
         var forceBottomUntil: Date = .distantPast
+        /// Sau ⌘V: luôn cuộn xuống cuối trong lúc đoạn dán (có thể dài) được vẽ ra qua nhiều lần cập nhật.
+        var stickBottomUntil: Date = .distantPast
         private func fileURLs(_ info: NSDraggingInfo) -> [URL] {
             info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         }
@@ -461,6 +464,15 @@ struct TerminalTextView: NSViewRepresentable {
             if !event.modifierFlags.contains(.command) || event.keyCode == 123 || event.keyCode == 124 { clearShiftSelection() }
             // ⌘ + phím (trừ ⌘V dán) không gõ gì vào terminal: giữ nguyên chỗ đang xem.
             if !event.modifierFlags.contains(.command) || event.charactersIgnoringModifiers == "v" { followTyping() }
+            // Giữ ←/→/↑/↓: tự lặp nhanh và đều thay cho tốc độ lặp phím của hệ thống (xem `startArrowRepeat`).
+            if Self.arrowKeys.contains(event.keyCode), !hasMarkedText(),
+               event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+                if event.isARepeat { if arrowTimer == nil { onKey(event) } ; return }
+                onKey(event)
+                startArrowRepeat(event)
+                return
+            }
+            stopArrowRepeat()
             if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control)
                 || (!hasMarkedText() && Self.specialKeys.contains(event.keyCode)) {
                 onKey(event); return
@@ -469,33 +481,79 @@ struct TerminalTextView: NSViewRepresentable {
             defer { pendingEvent = nil }
             if inputContext?.handleEvent(event) != true { onKey(event) }
         }
+        private static let arrowKeys: Set<UInt16> = [123, 124, 125, 126]
+        private var arrowTimer: Timer?
+        /// Nhấn giữ mũi tên: sau một nhịp chờ ngắn thì gửi đều ~60 lần / giây, giữ lâu thì nhanh dần.
+        /// Màn hình gom nhiều bước vào một lần vẽ nên con trỏ chạy mượt, không ùn phím như lặp phím của hệ thống.
+        private func startArrowRepeat(_ e: NSEvent) {
+            stopArrowRepeat()
+            let code = e.keyCode
+            guard let rep = NSEvent.keyEvent(with: .keyDown, location: e.locationInWindow, modifierFlags: e.modifierFlags,
+                                             timestamp: e.timestamp, windowNumber: e.windowNumber, context: nil,
+                                             characters: e.characters ?? "", charactersIgnoringModifiers: e.charactersIgnoringModifiers ?? "",
+                                             isARepeat: true, keyCode: code) else { return }
+            let start = Date()
+            let delay = min(NSEvent.keyRepeatDelay, 0.25)
+            var next = start.addingTimeInterval(delay)
+            let t = Timer(timeInterval: 0.008, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    // Đổi cửa sổ / mất focus thì không còn nhận keyUp: dừng luôn.
+                    guard self.window?.isKeyWindow == true, self.window?.firstResponder === self else {
+                        self.stopArrowRepeat(); return
+                    }
+                    let now = Date()
+                    guard now >= next else { return }
+                    let held = now.timeIntervalSince(start) - delay
+                    let step = held < 0.6 ? 1.0 / 45 : (held < 1.5 ? 1.0 / 70 : 1.0 / 110)
+                    // Bù nhịp bị trễ nhưng không dồn quá 3 bước một lần.
+                    var n = 0
+                    self.followTyping()
+                    while next <= now, n < 3 { self.onKey(rep); next = next.addingTimeInterval(step); n += 1 }
+                    if next <= now { next = now.addingTimeInterval(step) }
+                }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            arrowTimer = t
+        }
+        private func stopArrowRepeat() { arrowTimer?.invalidate(); arrowTimer = nil }
+        override func keyUp(with event: NSEvent) {
+            if Self.arrowKeys.contains(event.keyCode) { stopArrowRepeat() }
+            super.keyUp(with: event)
+        }
+
         private func plain(_ s: Any) -> String {
             (s as? NSAttributedString)?.string ?? (s as? String) ?? ""
         }
         override func insertText(_ string: Any, replacementRange: NSRange) {
-            setComposing("")
-            let t = plain(string)
-            if !t.isEmpty { onText(t, 0) }
+            compose(plain(string))
+            markedString = ""
         }
         override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
-            setComposing(plain(string))
+            compose(plain(string))
         }
         override func unmarkText() {
-            // Bộ gõ bỏ trạng thái soạn mà không gọi insertText: gửi nốt chữ đang soạn.
-            let t = markedString
-            setComposing("")
-            if !t.isEmpty { onText(t, 0) }
+            // Chữ đang soạn đã nằm trong terminal (xem `compose`): chỉ cần chốt lại.
+            markedString = ""
         }
-        private func setComposing(_ s: String) {
-            guard s != markedString else { return }
-            markedString = s
-            onCompose(s)
+        /// Bộ gõ (Telex/VNI) đổi chữ đang soạn: gửi thẳng vào terminal ngay, như gõ thường. Chỉ phần khác với lần
+        /// trước được sửa: Backspace bỏ phần cuối cũ rồi gõ phần mới (vd "tie" → "tiê" gửi ⌫ + "ê").
+        private func compose(_ s: String) {
+            let new = s.precomposedStringWithCanonicalMapping
+            let a = Array(markedString.unicodeScalars), b = Array(new.unicodeScalars)
+            var p = 0
+            while p < a.count, p < b.count, a[p] == b[p] { p += 1 }
+            markedString = new
+            let deleting = a.count - p
+            var tail = String.UnicodeScalarView()
+            tail.append(contentsOf: b[p...])
+            if deleting > 0 || !tail.isEmpty { onText(String(tail), deleting) }
         }
         override func hasMarkedText() -> Bool { !markedString.isEmpty }
         override func markedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
         override func mouseDown(with event: NSEvent) {
             if idle { onIdleClick(); return }
-            if hasMarkedText() { inputContext?.discardMarkedText(); unmarkText() }
+            if hasMarkedText() { inputContext?.discardMarkedText(); markedString = "" }
             clickDown(event)
         }
         override func doCommand(by selector: Selector) {
@@ -506,7 +564,9 @@ struct TerminalTextView: NSViewRepresentable {
             // ⌘← / ⌘→ (về đầu / cuối dòng) và ⇧⌘← / ⇧⌘→ (chọn tới đó): đi qua keyDown để xử lý vùng chọn.
             if event.keyCode == 123 || event.keyCode == 124 { keyDown(with: event); return true }
             switch event.charactersIgnoringModifiers {
-            case "v": followTyping(); onKey(event); return true
+            case "v":
+                followTyping(); stickBottomUntil = Date().addingTimeInterval(1.5)
+                onKey(event); return true
             case "c": copy(nil); return true
             case "x": cut(nil); return true
             case "a": selectAll(nil); return true
@@ -608,7 +668,7 @@ struct TerminalTextView: NSViewRepresentable {
         if let storage = tv.textStorage, !storage.isEqual(to: text) {
             let clip = sv.contentView.bounds
             let atBottom = clip.maxY >= tv.frame.height - 24
-            let forced = tv.forceBottomUntil > Date()
+            let forced = tv.forceBottomUntil > Date() || tv.stickBottomUntil > Date()
             // Chỉ thay đoạn khác nhau (không thay cả văn bản) để không nhấp nháy khi gõ / di chuyển con trỏ.
             let (p, q) = Self.changedRange(old: storage, new: text)
             let oldRange = NSRange(location: p, length: storage.length - p - q)

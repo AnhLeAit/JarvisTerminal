@@ -43,7 +43,7 @@ import SwiftUI
         if f.contains(.command) {
             if e.keyCode == 123 || e.keyCode == 124 { session.sendKey([e.keyCode == 123 ? 1 : 5]) }
             else if e.charactersIgnoringModifiers == "v", let t = NSPasteboard.general.string(forType: .string) {
-                session.send(t, enter: false)
+                session.paste(t)
             }
             return
         }
