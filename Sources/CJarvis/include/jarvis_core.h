@@ -13,6 +13,10 @@ JvSession *jv_start(const char *command, const char *cwd, JvCallback cb, void *u
 void jv_send(JvSession *s, const char *text, int32_t enter);
 void jv_send_raw(JvSession *s, const uint8_t *bytes, size_t len);
 void jv_paste(JvSession *s, const char *text);
+/* Thư mục hiện tại trong terminal; NULL nếu không biết. Giải phóng bằng jv_free. */
+char *jv_cwd(JvSession *s);
+/* Chương trình phía trước: JSON {"cwd","program","shell"}; NULL nếu không biết. Giải phóng bằng jv_free. */
+char *jv_foreground(JvSession *s);
 void jv_resize(JvSession *s, uint16_t cols);
 void jv_stop(JvSession *s);
 

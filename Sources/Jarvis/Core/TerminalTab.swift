@@ -10,6 +10,10 @@ import AppKit
     var sessionRunning = false
     /// Terminal thường (không chạy trợ lý): mở khi gõ lệnh bất kỳ ở ô nhập lúc chưa có phiên.
     var isShell = false
+    /// Chương trình khác đang chạy trong terminal (vd "nano", "htop"), không phải shell hay trợ lý: hiện trên tên tab.
+    var program: String?
+    /// Lúc mở phiên: vài giây đầu shell còn đang khởi động / chưa chạy trợ lý, chưa đọc chương trình phía trước.
+    @ObservationIgnored var startedAt = Date.distantPast
     var screenText = ""
     var styledRuns: [ANSI.Run] = [] { didSet { styledVersion &+= 1 } }
     @ObservationIgnored private var styledVersion = 0
@@ -51,7 +55,7 @@ import AppKit
 
     var dirName: String { URL(fileURLWithPath: workingDir).lastPathComponent }
     /// Đang chạy trợ lý: "Kiro • JarvisTerminal"; chưa chạy: tên thư mục.
-    var title: String { sessionRunning ? "\(isShell ? "Terminal" : agent.title) • \(dirName)" : dirName }
+    var title: String { sessionRunning ? "\(program ?? (isShell ? "Terminal" : agent.title)) • \(dirName)" : dirName }
 
     func stop() {
         approveTask?.cancel(); approveTask = nil

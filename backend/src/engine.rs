@@ -247,6 +247,10 @@ pub struct Tab {
     queued: Option<(String, Instant)>,
     /// Terminal thường (không chạy trợ lý): mở khi gõ lệnh bất kỳ ở ô nhập lúc chưa có phiên.
     shell: bool,
+    /// Chương trình khác đang chạy trong terminal (vd "nano"), không phải shell hay trợ lý: hiện trên tên tab.
+    program: Option<String>,
+    /// Lúc mở phiên / chạy trợ lý: vài giây đầu chưa đọc chương trình phía trước (đang khởi động).
+    started: Instant,
     /// Tab nền có trợ lý đang hỏi hoặc vừa xong việc; xoá khi chọn tab.
     attention: bool,
 }
@@ -279,6 +283,8 @@ impl Tab {
             last_ctrl_c: None,
             queued: None,
             shell: false,
+            program: None,
+            started: Instant::now(),
             attention: false,
         }
     }
@@ -308,6 +314,8 @@ pub struct Engine {
     focus_tick: i32,
     /// Lần Tab trước ở ô gõ lệnh, để Tab tiếp lần lượt qua các kết quả (xem `complete_input`).
     tab_cycle: Option<TabCycle>,
+    /// Lần đọc thư mục hiện tại của các terminal gần nhất (xem `sync_terminal_state`).
+    last_dir_sync: Instant,
 }
 
 /// Chữ đã chèn bắt đầu ở `start` (ký tự); ô gõ lệnh lúc đó là `text`, con trỏ ở `end`.
@@ -354,6 +362,7 @@ impl Engine {
             dirty: true,
             focus_tick: 0,
             tab_cycle: None,
+            last_dir_sync: Instant::now(),
         };
         e.reload_agents();
         e
@@ -916,6 +925,48 @@ impl Engine {
         true
     }
 
+    /// Thư mục và chương trình đang chạy phía trước trong terminal của mọi tab (mỗi giây):
+    /// - thư mục đổi (cd…): cập nhật thư mục của tab (tên tab, panel file, tab mới mở sau đó đều theo);
+    /// - đang chạy một trợ lý (tự tắt trợ lý rồi mở trợ lý khác ngay trong terminal): tab chuyển sang trợ lý đó;
+    /// - về dấu nhắc shell: tab là terminal thường; chạy chương trình khác (nano…): tên chương trình hiện trên tab.
+    fn sync_terminal_state(&mut self) {
+        for i in 0..self.tabs.len() {
+            let Some(fg) = self.tabs[i].pty.as_ref().and_then(|p| p.foreground()) else { continue };
+            if let Some(d) = fg.cwd.filter(|d| *d != self.tabs[i].dir && std::path::Path::new(d).is_dir()) {
+                self.tabs[i].dir = d.clone();
+                if i == self.active {
+                    self.cfg.work_dir = d;
+                    self.save();
+                }
+                self.dirty = true;
+            }
+            let Some(name) = fg.program else { continue };
+            if self.tabs[i].started.elapsed() < Duration::from_secs(3) {
+                continue;
+            }
+            let agent = self.agents.iter().position(|a| {
+                let cmd = a.command.split_whitespace().next().unwrap_or("");
+                let cmd = cmd.rsplit(['/', '\\']).next().unwrap_or(cmd);
+                [a.id.as_str(), cmd, a.title.as_str()].iter().any(|x| !x.is_empty() && fold(x) == fold(&name))
+            });
+            let t = &mut self.tabs[i];
+            let before = (t.shell, t.agent, t.program.clone());
+            if fg.shell {
+                t.shell = true;
+                t.program = None;
+            } else if let Some(a) = agent {
+                t.agent = a;
+                t.shell = false;
+                t.program = None;
+            } else {
+                t.program = Some(name);
+            }
+            if before != (t.shell, t.agent, t.program.clone()) {
+                self.dirty = true;
+            }
+        }
+    }
+
     /// Tab đang mở có phiên (terminal / trợ lý) đang chạy.
     pub fn session_running(&self) -> bool {
         self.running()
@@ -1009,6 +1060,8 @@ impl Engine {
             let t = &mut self.tabs[self.active];
             t.agent = i;
             t.shell = false;
+            t.program = None;
+            t.started = Instant::now();
             t.typed = 0;
             self.phase = Phase::Working;
             self.flash(&format!("open {} ⏎", a.title), true);
@@ -1188,7 +1241,7 @@ impl Engine {
                 .map(|t| {
                     let dir_label = dir_name(&t.dir);
                     let running = t.pty.is_some();
-                    TabView { title: if running { format!("{} • {}", if t.shell { "Terminal" } else { self.agents[t.agent].title.as_str() }, dir_label) } else { dir_label.clone() }, dir_label, running, attention: t.attention }
+                    TabView { title: if running { format!("{} • {}", t.program.as_deref().unwrap_or(if t.shell { "Terminal" } else { self.agents[t.agent].title.as_str() }), dir_label) } else { dir_label.clone() }, dir_label, running, attention: t.attention }
                 })
                 .collect(),
             active_tab: self.active,
@@ -1199,6 +1252,10 @@ impl Engine {
     /// Gọi ~30 lần/giây. Trả về true nếu có gì đổi (app nên vẽ lại theo `snapshot()`).
     pub fn tick(&mut self) -> bool {
         let now = Instant::now();
+        if now.duration_since(self.last_dir_sync) >= Duration::from_secs(1) {
+            self.last_dir_sync = now;
+            self.sync_terminal_state();
+        }
         // Mọi tab đều được rút sự kiện PTY, kể cả tab nền.
         for i in 0..self.tabs.len() {
             let mut events = vec![];
@@ -1531,6 +1588,8 @@ impl Engine {
         self.close_session(false);
         self.tabs[self.active].agent = idx;
         self.tabs[self.active].shell = shell;
+        self.tabs[self.active].program = None;
+        self.tabs[self.active].started = Instant::now();
         let (tx, rx) = channel();
         let a = self.agent().clone();
         let command = if !shell { a.command.clone() } else if cfg!(windows) { "cmd".to_string() } else { "\"$SHELL\" -i".to_string() };

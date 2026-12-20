@@ -59,6 +59,19 @@ final class PTYSession {
         }
     }
 
+    /// Chương trình đang chạy phía trước trong terminal (xem `jv_foreground` ở lõi).
+    struct Foreground: Decodable {
+        var cwd: String?
+        var program: String?
+        var shell: Bool
+    }
+
+    /// Thư mục và chương trình đang chạy phía trước (shell sau khi cd, trợ lý, nano…). nil nếu không biết.
+    func foreground() -> Foreground? {
+        let json = sendQueue.sync { handle.flatMap { coreString(jv_foreground($0)) } }
+        return json.flatMap { try? JSONDecoder().decode(Foreground.self, from: Data($0.utf8)) }
+    }
+
     func sendKey(_ bytes: [UInt8]) {
         sendQueue.async { [weak self] in
             guard let h = self?.handle else { return }

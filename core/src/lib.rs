@@ -502,6 +502,155 @@ pub unsafe extern "C" fn jv_paste(s: *mut Session, text: *const c_char) {
     }
 }
 
+/// Thư mục hiện tại của tiến trình `pid` (macOS: proc_pidinfo, Linux: /proc). None nếu không đọc được.
+#[cfg(target_os = "macos")]
+fn cwd_of(pid: libc::pid_t) -> Option<String> {
+    let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+    let n = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, &mut info as *mut _ as *mut c_void, size) };
+    if n != size {
+        return None;
+    }
+    let p = unsafe { CStr::from_ptr(info.pvi_cdir.vip_path.as_ptr() as *const c_char) };
+    Some(p.to_string_lossy().into_owned()).filter(|s| !s.is_empty())
+}
+#[cfg(all(unix, not(target_os = "macos")))]
+fn cwd_of(pid: libc::pid_t) -> Option<String> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok().map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Dòng lệnh (argv) của tiến trình `pid`. macOS: sysctl KERN_PROCARGS2, Linux: /proc/<pid>/cmdline.
+#[cfg(target_os = "macos")]
+fn argv_of(pid: libc::pid_t) -> Option<Vec<String>> {
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mut size: libc::size_t = 0;
+    if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) } != 0 || size < 4 {
+        return None;
+    }
+    let mut buf = vec![0u8; size];
+    if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr() as *mut c_void, &mut size, std::ptr::null_mut(), 0) } != 0 {
+        return None;
+    }
+    buf.truncate(size);
+    // Bố cục: argc (i32), đường dẫn file chạy, các byte 0 đệm, rồi argv[0..argc] cách nhau bằng 0.
+    let argc = i32::from_ne_bytes(buf[..4].try_into().ok()?) as usize;
+    let mut rest = &buf[4..];
+    let exe_end = rest.iter().position(|&b| b == 0)?;
+    rest = &rest[exe_end..];
+    let start = rest.iter().position(|&b| b != 0)?;
+    rest = &rest[start..];
+    Some(rest.split(|&b| b == 0).take(argc).map(|a| String::from_utf8_lossy(a).into_owned()).collect())
+}
+#[cfg(all(unix, not(target_os = "macos")))]
+fn argv_of(pid: libc::pid_t) -> Option<Vec<String>> {
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let v: Vec<String> = raw.split(|&b| b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+    (!v.is_empty()).then_some(v)
+}
+
+/// Tên chương trình để hiện cho người dùng: tên file chạy, bỏ "-" của login shell. Chạy qua trình thông dịch
+/// (node, python, bun…) thì lấy tên script (vd `node /usr/local/bin/codex` → "codex"), bỏ đuôi .js / .py…
+pub fn program_name(argv: &[String]) -> Option<String> {
+    fn base(s: &str) -> String {
+        let b = s.rsplit(['/', '\\']).next().unwrap_or(s).trim_start_matches('-');
+        let b = b.strip_suffix(".exe").unwrap_or(b);
+        for ext in [".js", ".mjs", ".cjs", ".ts", ".py", ".rb", ".pl", ".sh"] {
+            if let Some(x) = b.strip_suffix(ext) {
+                return x.to_string();
+            }
+        }
+        b.to_string()
+    }
+    let name = base(argv.first()?);
+    let interp = ["node", "nodejs", "bun", "deno", "ruby", "perl", "tsx", "ts-node"].contains(&name.as_str())
+        || name.starts_with("python");
+    if interp {
+        for a in &argv[1..] {
+            if a == "-c" || a == "-e" || a == "-m" {
+                break;
+            }
+            if !a.starts_with('-') {
+                return Some(base(a));
+            }
+        }
+    }
+    (!name.is_empty()).then_some(name)
+}
+
+/// Shell tương tác (đang ở dấu nhắc lệnh, không chạy chương trình nào).
+pub fn is_shell_name(name: &str) -> bool {
+    ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh", "powershell", "cmd"].contains(&name)
+}
+
+/// Chương trình đang chạy phía trước trong terminal.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Foreground {
+    /// Thư mục hiện tại (None nếu không đọc được).
+    pub cwd: Option<String>,
+    /// Tên chương trình (xem `program_name`).
+    pub program: Option<String>,
+    /// Đang ở dấu nhắc của shell.
+    pub shell: bool,
+}
+
+impl Session {
+    /// Tiến trình đang chạy phía trước (shell, trợ lý, nano…), không biết thì tiến trình chính.
+    #[cfg(unix)]
+    fn foreground_pid(&self) -> Option<libc::pid_t> {
+        let fg = self._master.lock().ok().and_then(|m| m.process_group_leader());
+        fg.or_else(|| self.child.lock().ok().and_then(|c| c.process_id()).map(|p| p as libc::pid_t))
+    }
+
+    /// Thư mục, tên chương trình đang chạy phía trước trong terminal. Windows: chưa hỗ trợ (None).
+    pub fn foreground(&self) -> Option<Foreground> {
+        #[cfg(unix)]
+        {
+            let pid = self.foreground_pid()?;
+            let program = argv_of(pid).and_then(|a| program_name(&a));
+            let shell = program.as_deref().is_some_and(is_shell_name);
+            Some(Foreground { cwd: cwd_of(pid), program, shell })
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
+    /// Thư mục hiện tại trong terminal: của tiến trình đang chạy phía trước (shell sau khi `cd`, hoặc lệnh / trợ lý
+    /// đang chạy), không có thì của tiến trình chính. Windows: chưa hỗ trợ (None).
+    pub fn cwd(&self) -> Option<String> {
+        #[cfg(unix)]
+        {
+            let fg = self._master.lock().ok().and_then(|m| m.process_group_leader());
+            let main = || self.child.lock().ok().and_then(|c| c.process_id()).map(|p| p as libc::pid_t);
+            fg.and_then(cwd_of).or_else(|| main().and_then(cwd_of))
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+}
+
+/// Chương trình đang chạy phía trước trong terminal, dạng JSON {"cwd","program","shell"} (xem `Foreground`);
+/// NULL nếu không biết. Giải phóng bằng `jv_free`.
+#[no_mangle]
+pub unsafe extern "C" fn jv_foreground(s: *mut Session) -> *mut c_char {
+    match s.as_ref().and_then(|s| s.foreground()).and_then(|f| serde_json::to_string(&f).ok()).and_then(|j| CString::new(j).ok()) {
+        Some(c) => c.into_raw(),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Thư mục hiện tại trong terminal (xem `Session::cwd`); NULL nếu không biết. Giải phóng bằng `jv_free`.
+#[no_mangle]
+pub unsafe extern "C" fn jv_cwd(s: *mut Session) -> *mut c_char {
+    match s.as_ref().and_then(|s| s.cwd()).and_then(|d| CString::new(d).ok()) {
+        Some(c) => c.into_raw(),
+        None => std::ptr::null_mut(),
+    }
+}
+
 /// Gửi byte thô (phím điều khiển như ESC, Ctrl-C...).
 #[no_mangle]
 pub unsafe extern "C" fn jv_send_raw(s: *mut Session, bytes: *const u8, len: usize) {
@@ -563,6 +712,54 @@ mod tests {
         let all = super::collect_rows(&mut p, usize::MAX, false).join("\n");
         assert!(all.contains("line 0\n"), "dòng đầu tiên phải còn trong lịch sử cuộn");
         assert!(all.contains("line 99"));
+    }
+
+    #[test]
+    fn program_names() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::program_name(&v(&["-zsh"])).as_deref(), Some("zsh"));
+        assert_eq!(super::program_name(&v(&["/usr/bin/nano", "a.txt"])).as_deref(), Some("nano"));
+        assert_eq!(super::program_name(&v(&["node", "--no-warnings", "/opt/homebrew/bin/codex"])).as_deref(), Some("codex"));
+        assert_eq!(super::program_name(&v(&["node", "/x/bin/codex.js"])).as_deref(), Some("codex"));
+        assert_eq!(super::program_name(&v(&["python3", "-m", "http.server"])).as_deref(), Some("python3"));
+        assert_eq!(super::program_name(&v(&["kiro-cli", "chat"])).as_deref(), Some("kiro-cli"));
+        assert!(super::is_shell_name("zsh"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_foreground_program() {
+        extern "C" fn cb(_: *mut c_void, _: i32, _: *const c_char) {}
+        let cmd = CString::new("sleep 5").unwrap();
+        let cwd = CString::new("/").unwrap();
+        unsafe {
+            let s = jv_start(cmd.as_ptr(), cwd.as_ptr(), cb, std::ptr::null_mut());
+            assert!(!s.is_null());
+            std::thread::sleep(Duration::from_millis(1500));
+            let f = (*s).foreground();
+            jv_stop(s);
+            let f = f.expect("đọc được tiến trình phía trước");
+            assert_eq!(f.program.as_deref(), Some("sleep"));
+            assert!(!f.shell);
+            assert_eq!(f.cwd.as_deref(), Some("/"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_terminal_cwd() {
+        extern "C" fn cb(_: *mut c_void, _: i32, _: *const c_char) {}
+        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let cmd = CString::new("sleep 5").unwrap();
+        let cwd = CString::new(dir.to_string_lossy().as_ref()).unwrap();
+        unsafe {
+            let s = jv_start(cmd.as_ptr(), cwd.as_ptr(), cb, std::ptr::null_mut());
+            assert!(!s.is_null());
+            std::thread::sleep(Duration::from_millis(1500));
+            let got = (*s).cwd();
+            jv_stop(s);
+            assert_eq!(got.map(std::path::PathBuf::from), Some(dir));
+        }
     }
 
     #[test]

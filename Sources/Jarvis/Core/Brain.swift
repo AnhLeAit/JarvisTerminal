@@ -301,6 +301,10 @@ final class Brain {
         }
         voiceStatus = voiceServer.status
         WakeWord.learned = personalPhrases["wake"] ?? []      // tên gọi đã dạy
+        // Thư mục và chương trình đang chạy trong terminal (cd, mở trợ lý khác, nano…): cập nhật mỗi giây lên tên tab.
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncTerminalState() }
+        }
         // Hai máy chủ cục bộ (PhoWhisper, giọng đọc VieNeu) có thể tắt ngoài ý muốn: kiểm tra mỗi 5 giây, tắt thì chạy lại.
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -713,6 +717,8 @@ final class Brain {
         let gen = t.gen
         if shellCommand == nil { agent = a }
         t.isShell = shellCommand != nil
+        t.program = nil
+        t.startedAt = Date()
         let shown = shellCommand ?? a.command
         messages.append(Message(role: .system, text: shown.isEmpty ? tr("Mở terminal…", "Opening terminal…")
                                  : tr("Mở terminal và chạy \(shown)…", "Opening terminal and running \(shown)…")))
@@ -772,6 +778,8 @@ final class Brain {
             session.send(startCommand(a, trusted: trusted))
             agent = a
             tab.isShell = false
+            tab.program = nil
+            tab.startedAt = Date()      // trợ lý đang khởi động: chưa đọc lại chương trình phía trước
             typed = 0
             if phase != .off { phase = .working }
             armWorkingTimeout()
@@ -982,6 +990,40 @@ final class Brain {
         if e.keyCode == 48, f == .control { nextTab(1); return true }
         if e.keyCode == 48, f == [.control, .shift] { nextTab(-1); return true }
         return false
+    }
+
+    /// Đọc thư mục và chương trình đang chạy phía trước trong terminal ở mọi tab đang chạy (mỗi giây):
+    /// - thư mục đổi (cd…): cập nhật `workingDir` của tab (tên tab, panel file, tab mới mở sau đó đều theo);
+    /// - đang chạy một trợ lý (người dùng tự tắt trợ lý này rồi mở trợ lý khác ngay trong terminal): tab chuyển sang trợ lý đó;
+    /// - về dấu nhắc shell: tab là terminal thường; chạy chương trình khác (nano…): tên chương trình hiện trên tab.
+    func syncTerminalState() {
+        for t in tabs {
+            guard t.sessionRunning, let s = t.session, let fg = s.foreground() else { continue }
+            if let d = fg.cwd, d != t.workingDir {
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: d, isDirectory: &isDir), isDir.boolValue {
+                    t.workingDir = d
+                    if t === tab { defaults.set(d, forKey: "cwd") }
+                }
+            }
+            // Vài giây đầu: shell vừa mở, lệnh chạy trợ lý chưa được gõ vào.
+            guard Date().timeIntervalSince(t.startedAt) > 3, let name = fg.program else { continue }
+            if fg.shell {
+                if !t.isShell { t.isShell = true }
+                if t.program != nil { t.program = nil }
+            } else if let a = agents.first(where: { Self.programMatches(name, $0) }) {
+                if t.isShell || t.agent.id != a.id { t.agent = a; t.isShell = false }
+                if t.program != nil { t.program = nil }
+            } else if t.program != name {
+                t.program = name
+            }
+        }
+    }
+
+    /// Tên chương trình đang chạy là trợ lý `a`: khớp id hoặc tên file trong lệnh của trợ lý (vd "kiro-cli", "claude").
+    static func programMatches(_ name: String, _ a: Agent) -> Bool {
+        let cmd = a.command.split(separator: " ").first.map { (String($0) as NSString).lastPathComponent } ?? ""
+        return [a.id, cmd, a.title].contains { !$0.isEmpty && fold($0) == fold(name) }
     }
 
     /// Mở tab mới ở thư mục của tab đang mở, chưa chạy trợ lý nào.

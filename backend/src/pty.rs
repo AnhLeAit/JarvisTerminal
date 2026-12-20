@@ -75,6 +75,11 @@ impl Pty {
         unsafe { core::jv_resize(self.handle, cols) };
     }
 
+    /// Thư mục và chương trình đang chạy phía trước trong terminal (shell sau khi cd, trợ lý, nano…). Windows: None.
+    pub fn foreground(&self) -> Option<core::Foreground> {
+        unsafe { self.handle.as_ref() }?.foreground()
+    }
+
     pub fn send_raw(&self, bytes: &[u8]) {
         unsafe { core::jv_send_raw(self.handle, bytes.as_ptr(), bytes.len()) };
     }
