@@ -347,6 +347,14 @@ final class Brain {
                     swallow = true
                     return
                 }
+                // Tab / ⇧Tab ở ô gõ lệnh (chưa mở terminal): gợi ý tên file / thư mục như trong terminal.
+                if e.type == .keyDown, e.keyCode == 48, self.session == nil, e.window === self.mainWindow,
+                   e.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+                   let tv = e.window?.firstResponder as? NSTextView, tv.isFieldEditor, tv.string == self.manualInput {
+                    self.completeManual(in: tv, backward: e.modifierFlags.contains(.shift))
+                    swallow = true
+                    return
+                }
                 guard e.type == .keyDown, e.window?.canBecomeMain == true, !(e.window?.firstResponder is NSText) else { return }
                 // Gõ phím khác lúc ô gõ đang bị tạm bỏ focus: trả focus lại để phím đi vào đúng chỗ.
                 if self.parkedResponder != nil, e.modifierFlags.intersection([.command]).isEmpty {
@@ -1457,6 +1465,40 @@ final class Brain {
         if case .open(let id) = Core.route(t, routeContext(spoken: false)) { execute("open:" + id) }
         else if session == nil { launch(agent, shellCommand: t) }
         else { sendCommand(t, spoken: false) }
+    }
+
+    /// Lần Tab trước để lần lượt qua các kết quả: chữ đã chèn bắt đầu ở `start`, ô gõ lệnh lúc đó là `text`, con trỏ ở `end`.
+    @ObservationIgnored private var tabCycle: (start: Int, end: Int, text: String, options: [String], index: Int)?
+
+    /// Tab gợi ý file / thư mục / lệnh cho ô gõ lệnh, tính từ thư mục của tab đang mở. Xem `PathCompletion`.
+    func completeManual(in tv: NSTextView, backward: Bool) {
+        let cursor = NSMaxRange(tv.selectedRange())
+        func put(_ text: String, from start: Int) {
+            tv.insertText(text, replacementRange: NSRange(location: start, length: cursor - start))
+            manualInput = tv.string
+        }
+        if var c = tabCycle, tv.string == c.text, cursor == c.end {
+            c.index = (c.index + (backward ? c.options.count - 1 : 1)) % c.options.count
+            put(c.options[c.index], from: c.start)
+            c.end = NSMaxRange(tv.selectedRange()); c.text = tv.string
+            tabCycle = c
+            return
+        }
+        tabCycle = nil
+        let s = tv.string as NSString
+        let (start, raw) = PathCompletion.token(in: s, cursor: cursor)
+        let firstWord = s.substring(to: start).trimmingCharacters(in: .whitespaces).isEmpty
+        guard let r = PathCompletion.complete(raw, cwd: workingDir, firstWord: firstWord) else { NSSound.beep(); return }
+        if r.options.count == 1 {
+            put(r.options[0] + (r.finished ? " " : ""), from: start)
+        } else if r.common != raw {
+            put(r.common, from: start)
+        } else {
+            // Không điền thêm được: Tab lần lượt qua từng kết quả (⇧Tab đi ngược).
+            let i = backward ? r.options.count - 1 : 0
+            put(r.options[i], from: start)
+            tabCycle = (start, NSMaxRange(tv.selectedRange()), tv.string, r.options, i)
+        }
     }
 
     func key(_ bytes: [UInt8]) {
