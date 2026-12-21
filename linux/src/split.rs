@@ -879,7 +879,7 @@ impl SplitView {
     fn teardown(&self) {
         for p in self.panes.borrow_mut().drain(..) {
             self.fixed.remove(&p.root);
-            p.content.remove(&p.term.scroller);
+            p.content.remove(&p.term.root);
         }
         for d in self.divs.borrow_mut().drain(..) {
             self.fixed.remove(&d.root);
@@ -890,7 +890,7 @@ impl SplitView {
 
     /// Cập nhật các ô theo snapshot: tab đang mở lấy màn hình ở `Snapshot.rows`, các tab khác ở `Snapshot.panes`.
     /// Trả về true nếu đang chia (khi đó khung terminal đơn không cần vẽ).
-    pub fn render(self: &Rc<Self>, s: &Snapshot, accent: (f64, f64, f64)) -> bool {
+    pub fn render(self: &Rc<Self>, s: &Snapshot, accent: (f64, f64, f64), idle_hint: &str) -> bool {
         self.active.set(s.active_tab);
         self.count.set(s.tabs.len());
         *self.titles.borrow_mut() = s.tabs.iter().map(|t| t.title.clone()).collect();
@@ -912,6 +912,8 @@ impl SplitView {
                 continue;
             }
             let active = p.tab == s.active_tab;
+            let t = &s.tabs[p.tab];
+            p.term.set_manual(p.tab, !t.running, &t.manual, idle_hint);
             self.update_bar(p, s, active);
             if active {
                 p.root.add_css_class("active");
@@ -929,12 +931,10 @@ impl SplitView {
         true
     }
 
-    /// Terminal của ô đang mở (để đưa focus bàn phím vào).
-    pub fn focus_active(&self) {
+    /// Terminal của ô đang mở.
+    pub fn active_term(&self) -> Option<Rc<Terminal>> {
         let a = self.active.get();
-        if let Some(p) = self.panes.borrow().iter().find(|p| p.tab == a) {
-            p.term.view.grab_focus();
-        }
+        self.panes.borrow().iter().find(|p| p.tab == a).map(|p| p.term.clone())
     }
 
     fn build(self: &Rc<Self>, node: &PaneNode) {
@@ -956,8 +956,8 @@ impl SplitView {
 
     fn make_pane(self: &Rc<Self>, tab: usize) -> PaneW {
         let term = self.pool.borrow_mut().entry(tab).or_insert_with(|| (self.new_term)(tab)).clone();
-        if let Some(b) = term.scroller.parent().and_then(|p| p.downcast::<gtk::Box>().ok()) {
-            b.remove(&term.scroller);
+        if let Some(b) = term.root.parent().and_then(|p| p.downcast::<gtk::Box>().ok()) {
+            b.remove(&term.root);
         }
         // Thanh tab của ô: các tab của nhóm (kiểu tab Chrome, bo hai góc trên), nút + thêm tab vào ô, phần còn lại của thanh hơi đậm hơn.
         let bar = gtk::Box::builder().valign(gtk::Align::Fill).build();
@@ -976,7 +976,7 @@ impl SplitView {
         header.append(&gtk::Box::builder().css_classes(["pane-fill"]).hexpand(true).build());
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         content.append(&header);
-        content.append(&term.scroller);
+        content.append(&term.root);
         let border = gtk::Box::builder().css_classes(["pane-border"]).can_target(false).build();
         let root = gtk::Overlay::builder().child(&content).css_classes(["split-pane"]).build();
         root.set_overflow(gtk::Overflow::Hidden);

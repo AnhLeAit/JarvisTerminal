@@ -129,6 +129,8 @@ pub struct TabView {
     pub running: bool,
     /// Tab nền có trợ lý đang hỏi hoặc vừa xong việc.
     pub attention: bool,
+    /// Lệnh đang gõ ở ô nhập của tab lúc chưa có phiên (ô nằm trong khung terminal của tab).
+    pub manual: String,
 }
 
 /// Mọi thứ app cần để vẽ một khung hình.
@@ -262,6 +264,8 @@ pub struct Tab {
     started: Instant,
     /// Tab nền có trợ lý đang hỏi hoặc vừa xong việc; xoá khi chọn tab.
     attention: bool,
+    /// Lệnh đang gõ ở ô nhập của tab (lúc chưa có phiên): mỗi tab một ô riêng, nằm trong khung terminal của tab.
+    manual_input: String,
 }
 
 impl Tab {
@@ -296,6 +300,7 @@ impl Tab {
             program: None,
             started: Instant::now(),
             attention: false,
+            manual_input: String::new(),
         }
     }
 }
@@ -758,6 +763,15 @@ impl Engine {
             self.active
         };
         self.dirty = true;
+    }
+
+    /// Lưu lệnh đang gõ ở ô nhập của tab `i` (lúc chưa có phiên). Không đánh dấu vẽ lại: ô nhập tự giữ chữ.
+    pub fn set_manual_input(&mut self, i: usize, text: &str) {
+        if let Some(t) = self.tabs.get_mut(i) {
+            if t.manual_input != text {
+                t.manual_input = text.to_string();
+            }
+        }
     }
 
     pub fn select_tab(&mut self, i: usize) {
@@ -1410,7 +1424,7 @@ impl Engine {
                 .map(|t| {
                     let dir_label = dir_name(&t.dir);
                     let running = t.pty.is_some();
-                    TabView { title: if running { format!("{} • {}", t.program.as_deref().unwrap_or(if t.shell { "Terminal" } else { self.agents[t.agent].title.as_str() }), dir_label) } else { dir_label.clone() }, dir_label, running, attention: t.attention }
+                    TabView { title: if running { format!("{} • {}", t.program.as_deref().unwrap_or(if t.shell { "Terminal" } else { self.agents[t.agent].title.as_str() }), dir_label) } else { dir_label.clone() }, dir_label, running, attention: t.attention, manual: t.manual_input.clone() }
                 })
                 .collect(),
             active_tab: self.active,

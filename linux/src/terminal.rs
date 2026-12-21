@@ -40,7 +40,14 @@ pub enum Input {
 }
 
 pub struct Terminal {
+    /// Khung của ô: vùng chữ (`scroller`) và, lúc chưa có phiên, ô nhập lệnh của tab ngay bên dưới.
+    pub root: gtk::Box,
     pub scroller: gtk::ScrolledWindow,
+    /// Ô nhập lệnh của tab (lúc chưa có phiên) và hàng chứa nó.
+    pub entry: gtk::Entry,
+    manual_row: gtk::Box,
+    /// Tab mà ô nhập đang hiện chữ của nó (khung đơn đổi tab thì nạp chữ của tab mới).
+    manual_tab: Cell<usize>,
     pub view: gtk::TextView,
     buffer: gtk::TextBuffer,
     tags: RefCell<HashMap<TagKey, gtk::TextTag>>,
@@ -90,7 +97,28 @@ impl Terminal {
         let font_css = gtk::CssProvider::new();
         gtk::style_context_add_provider_for_display(&gdk::Display::default().unwrap(), &font_css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 
+        let entry = gtk::Entry::builder().hexpand(true).css_classes(["cmd-entry"]).build();
+        let prompt = gtk::Label::builder().label("›").css_classes(["prompt"]).build();
+        let inner = gtk::Box::builder().spacing(8).margin_start(14).margin_end(14).margin_top(9).margin_bottom(9).build();
+        inner.append(&prompt);
+        inner.append(&entry);
+        let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
+        sep.add_css_class("faint");
+        let manual_row = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        manual_row.append(&sep);
+        manual_row.append(&inner);
+        manual_row.set_visible(false);
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.set_hexpand(true);
+        root.set_vexpand(true);
+        root.append(&scroller);
+        root.append(&manual_row);
+
         let t = Rc::new(Terminal {
+            root,
+            entry,
+            manual_row,
+            manual_tab: Cell::new(usize::MAX),
             scroller,
             view,
             buffer,
@@ -112,6 +140,28 @@ impl Terminal {
         });
         t.attach_input(Rc::new(on_input));
         t
+    }
+
+    /// Ô nhập lệnh của tab `tab` trong khung này: hiện khi chưa có phiên (`show`), chữ lấy từ động cơ.
+    /// Đang gõ trong ô thì giữ nguyên chữ, trừ khi khung vừa chuyển sang tab khác.
+    pub fn set_manual(&self, tab: usize, show: bool, text: &str, placeholder: &str) {
+        self.manual_row.set_visible(show);
+        self.entry.set_placeholder_text(Some(placeholder));
+        let switched = self.manual_tab.replace(tab) != tab;
+        let typing = self.entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN);
+        if (switched || !typing) && self.entry.text() != text {
+            self.entry.set_text(text);
+            self.entry.set_position(-1);
+        }
+    }
+
+    /// Đưa focus bàn phím vào ô nhập (đang hiện) hoặc vào vùng chữ.
+    pub fn focus(&self) {
+        if self.manual_row.is_visible() {
+            self.entry.grab_focus();
+        } else {
+            self.view.grab_focus();
+        }
     }
 
     fn attach_input(self: &Rc<Self>, on_input: Rc<dyn Fn(Input) -> bool>) {

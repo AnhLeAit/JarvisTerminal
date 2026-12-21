@@ -54,6 +54,10 @@ public sealed partial class MainWindow
         public Canvas Bar = new();
         public Button Plus = new();
         public TerminalCanvas Term = null!;
+        /// <summary>Ô nhập lệnh của tab lúc chưa có phiên, nằm dưới terminal trong khung của ô (mỗi tab một ô riêng, giữ chữ đang gõ).</summary>
+        public StackPanel ManualRow = new();
+        public TextBox Manual = new();
+        public Rectangle ManualLine = new() { Height = 1 };
         public bool HasData;
     }
 
@@ -107,8 +111,12 @@ public sealed partial class MainWindow
     int[] _lastVisible = Array.Empty<int>();
     bool _noReconcile, _needFocus, _rebuilding;
     TerminalCanvas? _focusTerm;
+    bool _focusIdle;
 
     TabItem? ActiveItem => Snap.ActiveTab >= 0 && Snap.ActiveTab < _tabItems.Count ? _tabItems[Snap.ActiveTab] : null;
+
+    /// <summary>Ô nhập đang dùng: ô lệnh cho Jarvis ở hàng dưới khi có phiên, không thì ô nhập trong khung của tab đang mở.</summary>
+    TextBox ManualBox() => !Snap.SessionRunning && ActiveItem is { } it && _panes.TryGetValue(it, out var p) ? p.Manual : CmdBox;
 
     TerminalCanvas? ActiveTerm => ActiveItem is { } it && _panes.TryGetValue(it, out var p) ? p.Term : null;
 
@@ -433,9 +441,10 @@ public sealed partial class MainWindow
             // Chưa có phiên: chữ gõ trong khung terminal chuyển sang ô lệnh.
             if (!handled && !ctrl && !alt)
             {
-                CmdBox.Focus(FocusState.Keyboard);
-                CmdBox.Text += text;
-                CmdBox.SelectionStart = CmdBox.Text.Length;
+                var box = ManualBox();
+                box.Focus(FocusState.Keyboard);
+                box.Text += text;
+                box.SelectionStart = box.Text.Length;
                 handled = true;
             }
             return After(handled);
@@ -510,9 +519,40 @@ public sealed partial class MainWindow
         var body = new Grid();
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(p.Term, 1);
         body.Children.Add(p.Header);
         body.Children.Add(p.Term);
+
+        // Ô nhập lệnh của tab (hiện khi chưa có phiên): Enter chạy lệnh, Tab gợi ý, bấm vào thì ô thành tab đang mở.
+        var mono = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas");
+        p.Manual.FontFamily = mono;
+        p.Manual.FontSize = 12.5;
+        p.Manual.BorderThickness = new Thickness(0);
+        p.Manual.Background = new SolidColorBrush(Colors.Transparent);
+        var mrow = new Grid { Padding = new Thickness(14, 6, 14, 6), ColumnSpacing = 8 };
+        mrow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        mrow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        mrow.Children.Add(new TextBlock { Text = "›", FontFamily = mono, FontSize = 14, Opacity = 0.5, VerticalAlignment = VerticalAlignment.Center });
+        Grid.SetColumn(p.Manual, 1);
+        mrow.Children.Add(p.Manual);
+        p.ManualRow.Children.Add(p.ManualLine);
+        p.ManualRow.Children.Add(mrow);
+        p.ManualRow.Visibility = Visibility.Collapsed;
+        Grid.SetRow(p.ManualRow, 2);
+        body.Children.Add(p.ManualRow);
+        p.Manual.GotFocus += (_, _) => FocusPane(item);
+        p.Manual.PreviewKeyDown += (_, e) => TabComplete(p.Manual, e);
+        p.Manual.KeyDown += (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.Enter) return;
+            e.Handled = true;
+            FocusPane(item);
+            string t = p.Manual.Text;
+            p.Manual.Text = "";
+            Native.jb_submit(E, t);
+            Refresh();
+        };
         p.Frame.Child = body;
         _panes[item] = p;
         return p;
@@ -670,6 +710,7 @@ public sealed partial class MainWindow
     {
         var fg = PaneFg;
         var accent = _uiSettings.GetColorValue(UIColorType.Accent);
+        p.ManualLine.Fill = WithAlpha(fg, 0x26);
         p.Header.Visibility = split ? Visibility.Visible : Visibility.Collapsed;
         if (!split)
         {
@@ -923,6 +964,9 @@ public sealed partial class MainWindow
             else if (s.Panes.Find(x => x.Tab == i) is { } pv) { p.Term.Update(s, pv.Rows, pv.Cursor); p.HasData = true; }
             else if (!p.HasData) p.Term.Update(s, NoRows, null);
             StylePane(p, split, i == ai);
+            bool idle = i < s.Tabs.Count && !s.Tabs[i].Running;
+            p.ManualRow.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
+            p.Manual.PlaceholderText = Tr("Enter để mở terminal, gõ lệnh bất kỳ rồi Enter để chạy, hoặc “open claude” / “open kiro”…", "Press Enter to open a terminal, type any command and Enter to run it, or “open claude” / “open kiro”…");
             // Số cột, số hàng vừa khung: engine đổi cỡ PTY theo cỡ chữ / cỡ ô.
             Native.jb_set_tab_size(E, i, p.Term.Cols, p.Term.Rows);
         }
@@ -944,8 +988,14 @@ public sealed partial class MainWindow
     {
         if (focusTick != _lastFocusTick) { _lastFocusTick = focusTick; _needFocus = true; }
         var at = ActiveTerm;
-        if (at != _focusTerm) { _focusTerm = at; _needFocus = true; }
-        if (_needFocus && at != null) _needFocus = !at.Focus(FocusState.Programmatic);
+        // Chưa có phiên: focus vào ô nhập của tab (con trỏ nháy ở đó), không vào vùng chữ.
+        bool idle = !Snap.SessionRunning;
+        if (at != _focusTerm || idle != _focusIdle) { _focusTerm = at; _focusIdle = idle; _needFocus = true; }
+        if (_needFocus && at != null)
+        {
+            UIElement target = idle && ActiveItem is { } it && _panes.TryGetValue(it, out var p) ? p.Manual : at;
+            _needFocus = !target.Focus(FocusState.Programmatic);
+        }
     }
 
     // ---------- Kéo tab trên thanh tab của ô ----------

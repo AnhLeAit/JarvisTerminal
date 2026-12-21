@@ -88,7 +88,7 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="›" FontFamily="Cascadia Mono, Consolas" FontSize="14" Opacity="0.5" VerticalAlignment="Center" />
+                        <TextBlock x:Name="CmdPrompt" Text="›" FontFamily="Cascadia Mono, Consolas" FontSize="14" Opacity="0.5" VerticalAlignment="Center" />
                         <TextBox x:Name="CmdBox" Grid.Column="1" FontFamily="Cascadia Mono, Consolas" FontSize="12.5"
                                  BorderThickness="0" Background="Transparent" KeyDown="CmdBox_KeyDown" />
                         <local:IconView Grid.Column="2" Icon="contrast" Size="13" Opacity="0.55" />

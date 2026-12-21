@@ -30,6 +30,9 @@ pub struct Ui {
     heard: gtk::Label,
     pub term: Rc<Terminal>,
     cmd_entry: gtk::Entry,
+    /// Dấu › và khoảng trống của hàng nút dưới: ô lệnh cho Jarvis chỉ hiện khi có phiên; lúc chưa có phiên ô nhập nằm trong khung terminal của từng tab.
+    prompt: gtk::Label,
+    bottom_spacer: gtk::Box,
     quit_btn: gtk::Button,
     keys_box: gtk::Box,
     alpha_scale: gtk::Scale,
@@ -97,6 +100,58 @@ fn popover(child: &impl IsA<gtk::Widget>) -> gtk::Popover {
     p
 }
 
+/// Nối ô nhập lệnh nằm trong khung terminal của một tab (lúc chưa có phiên): chữ lưu theo tab trong động cơ,
+/// Enter chạy lệnh ở tab đó, Tab / Shift+Tab gợi ý file / thư mục / lệnh. `fixed` = tab cố định của ô; None = tab đang mở (khung đơn).
+fn wire_manual(ui_cell: &Rc<RefCell<Option<std::rc::Weak<Ui>>>>, term: &Rc<Terminal>, fixed: Option<usize>) {
+    let tab_of = move |ui: &Rc<Ui>| fixed.unwrap_or_else(|| ui.active_tab());
+    let uc = ui_cell.clone();
+    term.entry.connect_changed(move |e| {
+        let Some(ui) = uc.borrow().as_ref().and_then(|w| w.upgrade()) else { return };
+        if !ui.updating.get() {
+            ui.engine.borrow_mut().set_manual_input(tab_of(&ui), &e.text());
+        }
+    });
+    let uc = ui_cell.clone();
+    term.entry.connect_activate(move |e| {
+        let Some(ui) = uc.borrow().as_ref().and_then(|w| w.upgrade()) else { return };
+        let tab = tab_of(&ui);
+        let t = e.text().to_string();
+        e.set_text("");
+        if ui.active_tab() != tab {
+            ui.engine.borrow_mut().select_tab(tab);
+        }
+        ui.engine.borrow_mut().submit(&t);
+        ui.refresh();
+    });
+    let uc = ui_cell.clone();
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    keys.connect_key_pressed(move |k, key, _, state| {
+        if !matches!(key, gdk::Key::Tab | gdk::Key::ISO_Left_Tab) || state.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK) {
+            return glib::Propagation::Proceed;
+        }
+        let Some(ui) = uc.borrow().as_ref().and_then(|w| w.upgrade()) else { return glib::Propagation::Proceed };
+        let Some(e) = k.widget().and_downcast::<gtk::Entry>() else { return glib::Propagation::Proceed };
+        let tab = tab_of(&ui);
+        if ui.active_tab() != tab {
+            ui.engine.borrow_mut().select_tab(tab);
+        }
+        let back = key == gdk::Key::ISO_Left_Tab || state.contains(gdk::ModifierType::SHIFT_MASK);
+        let text = e.text().to_string();
+        let cursor = e.position().max(0) as usize;
+        let r = ui.engine.borrow_mut().complete_input(&text, cursor, back);
+        match r {
+            Some((t, end)) => {
+                e.set_text(&t);
+                e.set_position(end as i32);
+            }
+            None => e.error_bell(),
+        }
+        glib::Propagation::Stop
+    });
+    term.entry.add_controller(keys);
+}
+
 fn animated(area: &gtk::DrawingArea) {
     area.add_tick_callback(|w, _| {
         w.queue_draw();
@@ -148,10 +203,11 @@ impl Ui {
         // Chưa có phiên: chữ gõ trong khung terminal chuyển sang ô lệnh.
         let handled = match input {
             Input::Text(t, false, false) if !handled => {
-                ui.cmd_entry.grab_focus();
-                let mut pos = ui.cmd_entry.text_length() as i32;
-                ui.cmd_entry.insert_text(&t, &mut pos);
-                ui.cmd_entry.set_position(pos);
+                let entry = ui.active_entry();
+                entry.grab_focus();
+                let mut pos = entry.text_length() as i32;
+                entry.insert_text(&t, &mut pos);
+                entry.set_position(pos);
                 true
             }
             _ => handled,
@@ -165,10 +221,25 @@ impl Ui {
 
     /// Đưa focus bàn phím vào terminal của ô đang mở.
     pub fn focus_term(&self) {
+        self.active_term().focus();
+    }
+
+    /// Terminal của ô đang mở (khung đơn khi chưa chia màn hình).
+    fn active_term(&self) -> Rc<Terminal> {
         if self.split.is_split() {
-            self.split.focus_active();
+            if let Some(t) = self.split.active_term() {
+                return t;
+            }
+        }
+        self.term.clone()
+    }
+
+    /// Ô nhập đang dùng: ô lệnh cho Jarvis ở hàng dưới khi có phiên, không thì ô nhập trong khung terminal của tab đang mở.
+    fn active_entry(&self) -> gtk::Entry {
+        if self.engine.borrow().session_running() {
+            self.cmd_entry.clone()
         } else {
-            self.term.view.grab_focus();
+            self.active_term().entry.clone()
         }
     }
 
@@ -292,6 +363,7 @@ impl Ui {
                 Ui::term_input(&ui, input)
             })
         };
+        wire_manual(&ui_cell, &term, None);
         let prompt = gtk::Label::builder().label("›").css_classes(["prompt"]).build();
         let cmd_entry = gtk::Entry::builder().hexpand(true).css_classes(["cmd-entry"]).build();
         let alpha_icon = gtk::Image::from_icon_name("jarvis-contrast-symbolic");
@@ -313,6 +385,8 @@ impl Ui {
         let bottom = gtk::Box::builder().spacing(8).margin_start(14).margin_end(14).margin_top(9).margin_bottom(9).build();
         bottom.append(&prompt);
         bottom.append(&cmd_entry);
+        let bottom_spacer = gtk::Box::builder().hexpand(true).visible(false).build();
+        bottom.append(&bottom_spacer);
         bottom.append(&alpha_icon);
         bottom.append(&alpha_scale);
         bottom.append(&keys_box);
@@ -323,16 +397,18 @@ impl Ui {
         let split = {
             let (uc1, uc2) = (ui_cell.clone(), ui_cell.clone());
             SplitView::new(
-                &term.scroller,
+                &term.root,
                 move |tab| {
                     let uc = uc1.clone();
-                    Terminal::new(move |input| {
+                    let t = Terminal::new(move |input| {
                         let Some(ui) = uc.borrow().as_ref().and_then(|w| w.upgrade()) else { return false };
                         if ui.active_tab() != tab {
                             ui.engine.borrow_mut().select_tab(tab);
                         }
                         Ui::term_input(&ui, input)
-                    })
+                    });
+                    wire_manual(&uc1, &t, Some(tab));
+                    t
                 },
                 move |ev| {
                     let Some(ui) = uc2.borrow().as_ref().and_then(|w| w.upgrade()) else { return };
@@ -574,6 +650,8 @@ impl Ui {
             heard,
             term,
             cmd_entry,
+            prompt,
+            bottom_spacer,
             quit_btn,
             keys_box,
             alpha_scale,
@@ -1098,8 +1176,11 @@ impl Ui {
         self.heard.set_text(&s.heard);
 
         let accent = visuals::phase_colors(if s.phase == Phase::Off { Phase::Ready } else { s.phase })[0];
-        if !self.split.render(&s, (accent.0, accent.1, accent.2)) {
+        let idle_hint = self.tr("Enter để mở terminal, gõ lệnh bất kỳ rồi Enter để chạy, hoặc “open claude” / “open kiro”…", "Press Enter to open a terminal, type any command and Enter to run it, or “open claude” / “open kiro”…");
+        if !self.split.render(&s, (accent.0, accent.1, accent.2), &idle_hint) {
             self.term.update(&s, (accent.0, accent.1, accent.2));
+            let manual = s.tabs.get(s.active_tab).map_or("", |t| t.manual.as_str());
+            self.term.set_manual(s.active_tab, !s.session_running, manual, &idle_hint);
         }
         // Báo số cột vừa khung cho engine để PTY đổi cỡ theo cỡ chữ / cỡ cửa sổ.
         let sizes = self.split.pane_sizes();
@@ -1113,11 +1194,10 @@ impl Ui {
         }
         drop(e);
 
-        self.cmd_entry.set_placeholder_text(Some(&if s.session_running {
-            self.tr("Lệnh cho Jarvis: dừng, làm đi, trạng thái, gõ …, xuống 2 lần…", "Jarvis command: stop, do it, status, type …, down 2 times…")
-        } else {
-            self.tr("Enter để mở terminal, gõ lệnh bất kỳ rồi Enter để chạy, hoặc “open claude” / “open kiro”…", "Press Enter to open a terminal, type any command and Enter to run it, or “open claude” / “open kiro”…")
-        }));
+        self.cmd_entry.set_placeholder_text(Some(&self.tr("Lệnh cho Jarvis: dừng, làm đi, trạng thái, gõ …, xuống 2 lần…", "Jarvis command: stop, do it, status, type …, down 2 times…")));
+        self.prompt.set_visible(s.session_running);
+        self.cmd_entry.set_visible(s.session_running);
+        self.bottom_spacer.set_visible(!s.session_running);
         self.quit_btn.set_visible(s.session_running);
         // Nút Tự duyệt luôn hiện (như bản macOS): bật sẵn trước khi mở Kiro / Claude.
         self.quit_btn.set_label(&self.tr("✕ Thoát", "✕ Quit"));
@@ -1525,9 +1605,10 @@ impl Ui {
                     if let Some(p) = box_.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
                         p.popdown();
                     }
-                    ui.cmd_entry.set_text(&say);
-                    ui.cmd_entry.grab_focus();
-                    ui.cmd_entry.set_position(-1);
+                    let entry = ui.active_entry();
+                    entry.set_text(&say);
+                    entry.grab_focus();
+                    entry.set_position(-1);
                 }
             });
             self.help_box.append(&b);
