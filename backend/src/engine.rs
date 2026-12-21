@@ -1226,6 +1226,57 @@ impl Engine {
         matches!((above, below), (Some(x), Some(y)) if screen::is_border(&x) && screen::is_border(&y))
     }
 
+    /// Ctrl+X / Delete trên vùng chọn nhiều dòng trong ô nhập có viền ─ (Claude / Kiro): vùng chọn từ ô (`r1`,`c1`) tới ô (`r2`,`c2`,
+    /// không gồm). Con trỏ ở một đầu của vùng chọn (như khi chọn bằng Shift): ở đầu dưới thì Backspace đúng số ký tự,
+    /// ở đầu trên thì sang phải hết vùng chọn rồi Backspace. Mỗi chỗ xuống dòng tính một ký tự; chỗ thụt đầu dòng
+    /// (dấu nhắc, dấu cách căn lề) không tính.
+    pub fn terminal_cut_range(&mut self, r1: usize, c1: usize, r2: usize, c2: usize) {
+        if !self.running() || r2 <= r1 {
+            return;
+        }
+        let off = self.row_offset();
+        let (r1, r2) = (r1 + off, r2 + off);
+        let Some((cl, _)) = self.cursor_position() else { return };
+        let a = self.active;
+        if r2 >= self.tabs[a].lines.len() || r2 - r1 > 30 || (cl != r1 && cl != r2) {
+            return;
+        }
+        if (r1..=r2).any(|i| screen::is_border(&ansi::plain(&self.tabs[a].lines[i]))) || !self.in_bordered_box(r1, r2) {
+            return;
+        }
+        let mut n = 0;
+        for row in r1..=r2 {
+            let mut cells: Vec<(char, usize)> = Vec::new();
+            let mut w = 0;
+            for r in &self.tabs[a].lines[row] {
+                for ch in r.text.chars() {
+                    cells.push((ch, w));
+                    w += char_width(ch).max(1);
+                }
+            }
+            let start = if row == r1 { c1 } else { cells.iter().find(|(c, _)| *c != ' ').map_or(usize::MAX, |(_, w)| *w) };
+            let end = if row == r2 { c2 } else { usize::MAX };
+            n += cells.iter().filter(|(_, w)| *w >= start && *w < end).count();
+            if row < r2 {
+                n += 1;
+            }
+        }
+        let n = n.min(2000);
+        if n == 0 {
+            return;
+        }
+        if cl == r1 {
+            for _ in 0..n {
+                self.send_bytes(keys::RIGHT);
+            }
+        }
+        for _ in 0..n {
+            self.send_bytes(&[127]);
+        }
+        self.tabs[a].typed = 0;
+        self.focus_tick += 1;
+    }
+
     /// Ctrl+X / ⌘X: chữ đã được copy; xoá phần chọn nằm trên dòng của con trỏ (cột ô `from`..`to`) khỏi dòng lệnh đang soạn:
     /// đưa con trỏ tới cuối vùng chọn rồi gửi Backspace đúng số ký tự. Vùng chọn ngoài dòng con trỏ thì bỏ qua.
     pub fn terminal_cut(&mut self, row: usize, from: usize, to: usize) {

@@ -27,6 +27,8 @@ pub enum Input {
     Click(usize, usize),
     /// Ctrl+X: xoá phần chọn (dòng, cột ô đầu, cột ô cuối) khỏi dòng lệnh; chữ đã được copy.
     Cut(usize, usize, usize),
+    /// Như `Cut` cho vùng chọn nhiều dòng: (dòng, cột ô) đầu và (dòng, cột ô) cuối (không gồm).
+    CutRange(usize, usize, usize, usize),
     /// Phóng / thu chữ theo hệ số (Ctrl +/-, Ctrl+cuộn, chụm hai ngón).
     ZoomBy(f64),
     /// Về cỡ chữ mặc định (Ctrl+0).
@@ -209,9 +211,9 @@ impl Terminal {
                     return glib::Propagation::Stop;
                 } else if plain && matches!(named, Some(NamedKey::Delete | NamedKey::Backspace)) && t.kb_anchor.get().is_some() {
                     // Đang chọn bằng Shift + mũi tên: Delete / Backspace xoá đúng vùng chọn (như Ctrl+X nhưng không copy).
-                    if let Some((row, from, to)) = t.selection_cells() {
+                    if let Some(cut) = t.selection_cut() {
                         t.kb_anchor.set(None);
-                        cb(Input::Cut(row, from, to));
+                        cb(cut);
                         return glib::Propagation::Stop;
                     }
                     t.clear_kb_selection();
@@ -234,9 +236,9 @@ impl Terminal {
             }
             // Ctrl+X khi đang chọn chữ trên dòng lệnh: copy rồi xoá khỏi dòng lệnh (không chọn gì thì vẫn là mã ^X).
             if ctrl && !shift && !alt && matches!(key, gdk::Key::X | gdk::Key::x) {
-                if let Some((row, from, to)) = me_keys.upgrade().and_then(|t| t.selection_cells()) {
+                if let Some(cut) = me_keys.upgrade().and_then(|t| t.selection_cut()) {
                     view.emit_copy_clipboard();
-                    cb(Input::Cut(row, from, to));
+                    cb(cut);
                     return glib::Propagation::Stop;
                 }
             }
@@ -461,10 +463,10 @@ impl Terminal {
         if t.kb_anchor.get().is_none() {
             return;
         }
-        let sel = t.selection_cells();
+        let sel = t.selection_cut();
         t.clear_kb_selection();
-        if let Some((row, from, to)) = sel {
-            cb(Input::Cut(row, from, to));
+        if let Some(cut) = sel {
+            cb(cut);
         }
     }
 
@@ -490,6 +492,23 @@ impl Terminal {
     }
 
     /// Phần chọn trên một dòng: (dòng, cột ô đầu, cột ô cuối). None nếu không chọn gì hoặc chọn nhiều dòng.
+    /// Việc xoá phần đang chọn khỏi dòng lệnh: một dòng (`Cut`) hoặc nhiều dòng (`CutRange`).
+    fn selection_cut(&self) -> Option<Input> {
+        if let Some((row, from, to)) = self.selection_cells() {
+            return Some(Input::Cut(row, from, to));
+        }
+        let (a, b) = self.buffer.selection_bounds()?;
+        if a.line() == b.line() {
+            return None;
+        }
+        let cells = self.cells.borrow();
+        let col = |it: &gtk::TextIter| {
+            let line = cells.get(it.line() as usize)?;
+            Some(line.get(it.line_offset() as usize).copied().unwrap_or_else(|| line.last().map_or(0, |c| c + 1)))
+        };
+        Some(Input::CutRange(a.line() as usize, col(&a)?, b.line() as usize, col(&b)?))
+    }
+
     fn selection_cells(&self) -> Option<(usize, usize, usize)> {
         let (a, b) = self.buffer.selection_bounds()?;
         if a.line() != b.line() {

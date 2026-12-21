@@ -93,6 +93,12 @@ import SwiftUI
     /// ⌘X / Delete trên vùng chọn: chỉ phần nằm trên dòng của con trỏ; tới cuối đoạn rồi Backspace theo số ký tự.
     func cut(_ range: NSRange) {
         let lines = runs.map(\.text).joined().components(separatedBy: "\n")
+        if let session, let c = cursor, c.visible, let m = Brain.multiLineCut(lines: lines, range: range, cursorLine: c.line) {
+            if m.cursorAtStart { for _ in 0..<m.count { session.sendKey([27, 91, 67]) } }
+            for _ in 0..<m.count { session.sendKey([127]) }
+            focusTick += 1
+            return
+        }
         guard let session, let c = cursor, c.visible, c.line < lines.count,
               let sel = Brain.cutSelection(lines: lines, range: range, cursorLine: c.line), sel.line == c.line else {
             NSSound.beep(); return

@@ -128,6 +128,10 @@ impl Ui {
                     e.terminal_cut(*r, *f, *t);
                     true
                 }
+                Input::CutRange(r1, c1, r2, c2) => {
+                    e.terminal_cut_range(*r1, *c1, *r2, *c2);
+                    true
+                }
                 Input::ZoomBy(k) => {
                     e.zoom_by(*k as f32);
                     true

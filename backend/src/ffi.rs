@@ -179,6 +179,15 @@ pub unsafe extern "C" fn jb_terminal_cut(e: *mut JbEngine, row: i32, from: i32, 
     eng!(e).terminal_cut(row.max(0) as usize, from.max(0) as usize, to.max(0) as usize);
 }
 
+/// Ctrl+X / Delete trên vùng chọn nhiều dòng (xem `Engine::terminal_cut_range`).
+///
+/// # Safety
+/// Như `jb_tick`.
+#[no_mangle]
+pub unsafe extern "C" fn jb_terminal_cut_range(e: *mut JbEngine, r1: i32, c1: i32, r2: i32, c2: i32) {
+    eng!(e).terminal_cut_range(r1.max(0) as usize, c1.max(0) as usize, r2.max(0) as usize, c2.max(0) as usize);
+}
+
 /// Đóng tab `index` (tính từ 0). Chỉ số sai thì bỏ qua.
 ///
 /// # Safety

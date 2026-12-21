@@ -26,6 +26,7 @@ public sealed class TerminalCanvas : Grid
     public Action<string>? OnPaste;
     public Action<IReadOnlyList<string>>? OnPasteFiles;   // đường dẫn file đang nằm trong clipboard
     public Action<int, int>? OnClick;                   // dòng, cột ô
+    public Action<int, int, int, int>? OnCutRange;      // như OnCut cho vùng chọn nhiều dòng: dòng + cột đầu, dòng + cột cuối (không gồm)
     public Action<int, int, int>? OnCut;                // Ctrl+X: dòng, cột ô đầu, cột ô cuối (không gồm) của phần chọn cần xoá khỏi dòng lệnh
     /// <summary>Lăn chuột n nấc (dương = lên): true nếu chương trình trong terminal đang bắt chuột và đã nhận. 0 = chỉ hỏi.</summary>
     public Func<int, bool>? OnWheel;
@@ -337,12 +338,19 @@ public sealed class TerminalCanvas : Grid
     /// <summary>Đang chọn bằng Shift trên một dòng: xoá vùng chọn khỏi dòng lệnh (gõ chữ / dán sẽ thay vào chỗ đó).</summary>
     bool CutKbSelection()
     {
-        if (_kbAnchor == null || SelectionRange() is not { } ks || ks.Item1.Item1 != ks.Item2.Item1) return false;
-        int row = ks.Item1.Item1, from = ks.Item1.Item2, to = ks.Item2.Item2 + 1;
+        if (_kbAnchor == null || SelectionRange() is not { } ks) return false;
         _selA = _selB = null; _kbAnchor = null;
-        OnCut?.Invoke(row, from, to);
+        CutRange(ks);
         Canvas.Invalidate();
         return true;
+    }
+
+    /// <summary>Xoá vùng chọn khỏi dòng lệnh: một dòng thì xoá phần đó, nhiều dòng thì xoá hết cả các dòng trong ô nhập.</summary>
+    void CutRange(((int, int), (int, int)) r)
+    {
+        var ((ar, ac), (br, bc)) = r;
+        if (ar == br) OnCut?.Invoke(ar, ac, bc + 1);
+        else OnCutRange?.Invoke(ar, ac, br, bc + 1);
     }
 
     /// <summary>Số lần ←/→ để con trỏ thật tới đầu (left) hoặc cuối vùng chọn bằng Shift; 0 nếu đã ở đó hoặc không chọn được.</summary>
@@ -455,11 +463,10 @@ public sealed class TerminalCanvas : Grid
             if (e.Key == VirtualKey.Number0 || e.Key == VirtualKey.NumberPad0) { OnZoomReset?.Invoke(); e.Handled = true; return; }
         }
         // Ctrl+X khi đang chọn chữ trên một dòng: copy rồi xoá khỏi dòng lệnh (không chọn gì thì vẫn là mã ^X ở dưới).
-        if (ctrl && !shift && !alt && e.Key == VirtualKey.X && SelectionRange() is { } sel && sel.Item1.Item1 == sel.Item2.Item1 && SelectedText().Length > 0)
+        if (ctrl && !shift && !alt && e.Key == VirtualKey.X && SelectionRange() is { } sel && SelectedText().Length > 0)
         {
-            int row = sel.Item1.Item1, from = sel.Item1.Item2, to = sel.Item2.Item2 + 1;
             CopySelection();
-            OnCut?.Invoke(row, from, to);
+            CutRange(sel);
             e.Handled = true;
             return;
         }

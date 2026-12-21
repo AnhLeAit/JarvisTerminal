@@ -1775,8 +1775,17 @@ final class Brain {
     func terminalCut(_ range: NSRange) {
         guard session != nil, range.length > 0, !styledRuns.isEmpty else { return }
         let lines = styledRuns.map(\.text).joined().components(separatedBy: "\n")
-        guard let cur = cursorPosition(lines),
-              let sel = Self.cutSelection(lines: lines, range: range, cursorLine: cur.line) else { NSSound.beep(); return }
+        guard let cur = cursorPosition(lines) else { NSSound.beep(); return }
+        // Vùng chọn nhiều dòng trong ô nhập có viền: xoá hết, không chỉ phần nằm trên dòng của con trỏ.
+        if let m = Self.multiLineCut(lines: lines, range: range, cursorLine: cur.line) {
+            seekTask?.cancel()
+            typed = 0
+            focusTick += 1
+            if m.cursorAtStart { for _ in 0..<m.count { session?.sendKey([27, 91, 67]) } }
+            for _ in 0..<m.count { session?.sendKey([127]) }
+            return
+        }
+        guard let sel = Self.cutSelection(lines: lines, range: range, cursorLine: cur.line) else { NSSound.beep(); return }
         seekTask?.cancel()
         typed = 0
         focusTick += 1
@@ -1815,6 +1824,38 @@ final class Brain {
         guard n > 0 else { NSSound.beep(); return }
         moveColumn(in: line, from: cursorCol, to: b)
         for _ in 0..<min(n, 2000) { session?.sendKey([127]) }
+    }
+
+    /// Vùng chọn vắt qua nhiều dòng của một ô nhập có viền ─ (Claude / Kiro), con trỏ ở một đầu của nó (như khi chọn bằng ⇧):
+    /// số ký tự cần xoá và con trỏ đang ở đầu trên (`cursorAtStart`: sang phải hết vùng chọn rồi Backspace) hay đầu dưới.
+    /// Mỗi chỗ xuống dòng tính một ký tự; chỗ thụt đầu dòng (dấu nhắc, dấu cách căn lề) không tính. nil nếu không phải trường hợp đó.
+    nonisolated static func multiLineCut(lines: [String], range: NSRange, cursorLine: Int) -> (count: Int, cursorAtStart: Bool)? {
+        guard !lines.isEmpty, range.length > 0 else { return nil }
+        let lens = lines.map { ($0 as NSString).length }
+        var starts: [Int] = [], acc = 0
+        for l in lens { starts.append(acc); acc += l + 1 }
+        func locate(_ index: Int) -> (line: Int, col: Int) {
+            var line = 0
+            while line < lines.count - 1, starts[line] + lens[line] < index { line += 1 }
+            return (line, min(lens[line], max(0, index - starts[line])))
+        }
+        var from = locate(range.location), to = locate(NSMaxRange(range))
+        while from.line < to.line, from.col >= lens[from.line] { from = (from.line + 1, 0) }
+        while to.line > from.line, to.col == 0 { to = (to.line - 1, lens[to.line - 1]) }
+        guard from.line < to.line, to.line - from.line <= 30, cursorLine == from.line || cursorLine == to.line,
+              !(from.line...to.line).contains(where: { Core.isBorder(lines[$0]) }),
+              inBorderedBox(lines, from.line, to.line) else { return nil }
+        var n = 0
+        for i in from.line...to.line {
+            let ns = lines[i] as NSString
+            var lo = 0
+            if i == from.line { lo = from.col }
+            else { while lo < ns.length, ns.character(at: lo) == 32 { lo += 1 } }
+            let hi = i == to.line ? to.col : ns.length
+            if hi > lo { n += ns.substring(with: NSRange(location: lo, length: hi - lo)).count }
+            if i < to.line { n += 1 }
+        }
+        return n > 0 ? (min(n, 2000), cursorLine == from.line) : nil
     }
 
     /// Phần vùng chọn có thể xoá: một dòng và đoạn cột [lo, hi) (UTF-16) trên dòng đó.
