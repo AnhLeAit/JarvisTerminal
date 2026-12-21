@@ -1741,7 +1741,8 @@ final class Brain {
         if line != cur.line {
             // Khác dòng: chỉ đi khi cả hai dòng nằm trong cùng ô nhập (không vắt qua viền ─), để ↑/↓ không lỡ mở lịch sử lệnh.
             guard abs(line - cur.line) <= 12, line < lines.count, cur.line >= 0, cur.line < lines.count,
-                  !(min(line, cur.line)...max(line, cur.line)).contains(where: { Self.isBorder(lines[$0]) }) else { return }
+                  !(min(line, cur.line)...max(line, cur.line)).contains(where: { Self.isBorder(lines[$0]) }),
+                  Self.inBorderedBox(lines, min(line, cur.line), max(line, cur.line)) else { return }
             let up = line < cur.line
             for _ in 0..<abs(line - cur.line) { session?.sendKey(up ? [27, 91, 65] : [27, 91, 66]) }
             // Chờ màn hình vẽ lại rồi chỉnh cột trên dòng mới.
@@ -1831,6 +1832,15 @@ final class Brain {
             return hi > lo ? (cursorLine, lo, hi) : nil
         }
         return to.col > from.col ? (from.line, from.col, to.col) : nil
+    }
+
+    /// Các dòng `top...bottom` nằm trong ô nhập có viền ─ ở trên và dưới (Claude / Kiro). Ngoài ô có viền (vd. shell) là false:
+    /// ↑/↓ ở đó mở lịch sử lệnh, nên bấm chuột vào dòng khác không được gửi ↑/↓.
+    nonisolated static func inBorderedBox(_ lines: [String], _ top: Int, _ bottom: Int) -> Bool {
+        guard top >= 0, bottom < lines.count else { return false }
+        let blank: (String) -> Bool = { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard let a = lines[..<top].last(where: { !blank($0) }), let b = lines[(bottom + 1)...].first(where: { !blank($0) }) else { return false }
+        return Core.isBorder(a) && Core.isBorder(b)
     }
 
     /// Gửi ←/→ theo số ký tự (không phải UTF-16) giữa hai cột trên cùng một dòng.

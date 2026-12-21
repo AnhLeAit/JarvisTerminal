@@ -1153,7 +1153,7 @@ impl Engine {
                 return;
             }
             let (a, b) = (row.min(cl), row.max(cl));
-            if (a..=b).any(|i| screen::is_border(&ansi::plain(&self.tabs[self.active].lines[i]))) {
+            if (a..=b).any(|i| screen::is_border(&ansi::plain(&self.tabs[self.active].lines[i]))) || !self.in_bordered_box(a, b) {
                 return;
             }
             let up = row < cl;
@@ -1167,6 +1167,16 @@ impl Engine {
         }
         self.tabs[self.active].typed = 0; // không còn biết chắc con trỏ ở cuối dòng: "xoá đi" dùng ⌃U
         self.focus_tick += 1;
+    }
+
+    /// Các dòng `a..=b` nằm trong ô nhập có viền ─ ở trên và dưới (Claude / Kiro). Ngoài ô có viền (vd. shell) là false:
+    /// ↑/↓ ở đó mở lịch sử lệnh, nên bấm chuột vào dòng khác không được gửi ↑/↓.
+    fn in_bordered_box(&self, a: usize, b: usize) -> bool {
+        let lines = &self.tabs[self.active].lines;
+        let plain = |i: usize| ansi::plain(&lines[i]);
+        let above = (0..a).rev().map(plain).find(|t| !t.trim().is_empty());
+        let below = (b + 1..lines.len()).map(plain).find(|t| !t.trim().is_empty());
+        matches!((above, below), (Some(x), Some(y)) if screen::is_border(&x) && screen::is_border(&y))
     }
 
     /// Ctrl+X / ⌘X: chữ đã được copy; xoá phần chọn nằm trên dòng của con trỏ (cột ô `from`..`to`) khỏi dòng lệnh đang soạn:
