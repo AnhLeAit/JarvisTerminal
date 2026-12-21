@@ -182,6 +182,10 @@ pub enum NamedKey {
     Enter,
     Tab,
     BackTab,
+    /// ⌘↑ / Ctrl+↑: về đầu toàn bộ nội dung đang soạn.
+    DocStart,
+    /// ⌘↓ / Ctrl+↓: về cuối toàn bộ nội dung đang soạn.
+    DocEnd,
 }
 
 struct Reply {
@@ -886,6 +890,10 @@ impl Engine {
         if !self.running() {
             return false;
         }
+        if matches!(key, NamedKey::DocStart | NamedKey::DocEnd) {
+            self.doc_edge(matches!(key, NamedKey::DocEnd));
+            return true;
+        }
         let b: &[u8] = match key {
             NamedKey::Up => keys::UP,
             NamedKey::Down => keys::DOWN,
@@ -911,6 +919,7 @@ impl Engine {
             NamedKey::Tab if shift => &[27, 91, 90],
             NamedKey::Tab => &[9],
             NamedKey::BackTab => &[27, 91, 90],
+            NamedKey::DocStart | NamedKey::DocEnd => return true,
         };
         self.raw(b);
         match b {
@@ -926,6 +935,44 @@ impl Engine {
             _ => {}
         }
         true
+    }
+
+    /// Về đầu / cuối toàn bộ nội dung đang soạn. Ô nhập nhiều dòng có viền ─ (Claude / Kiro): ↑/↓ tới dòng đầu / cuối
+    /// của ô rồi ^A / ^E. Không có viền (vd. shell) thì chỉ về đầu / cuối dòng, để ↑/↓ không mở lịch sử lệnh.
+    fn doc_edge(&mut self, end: bool) {
+        if !self.running() {
+            return;
+        }
+        let a = self.active;
+        let rows = self.cursor_position().and_then(|(cl, _)| {
+            let lines = &self.tabs[a].lines;
+            let border = |i: usize| screen::is_border(&ansi::plain(&lines[i]));
+            if cl >= lines.len() || border(cl) {
+                return None;
+            }
+            let mut l = cl;
+            if end {
+                while l + 1 < lines.len() && l - cl < 12 {
+                    if border(l + 1) {
+                        return Some(l - cl);
+                    }
+                    l += 1;
+                }
+            } else {
+                while l > 0 && cl - l < 12 {
+                    if border(l - 1) {
+                        return Some(cl - l);
+                    }
+                    l -= 1;
+                }
+            }
+            None
+        });
+        for _ in 0..rows.unwrap_or(0) {
+            self.send_bytes(if end { keys::DOWN } else { keys::UP });
+        }
+        self.send_bytes(if end { &[5] } else { &[1] });
+        self.tabs[a].typed = 0;
     }
 
     /// Chữ gõ vào terminal (đã qua bàn phím / bộ gõ của hệ điều hành, gồm cả tiếng Việt).

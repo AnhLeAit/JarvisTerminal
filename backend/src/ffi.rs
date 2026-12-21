@@ -270,12 +270,14 @@ fn named_key(code: i32) -> Option<NamedKey> {
         12 => NamedKey::Enter,
         13 => NamedKey::Tab,
         14 => NamedKey::BackTab,
+        15 => NamedKey::DocStart,
+        16 => NamedKey::DocEnd,
         _ => return None,
     })
 }
 
 /// `code`: 1 Up, 2 Down, 3 Left, 4 Right, 5 Home, 6 End, 7 PageUp, 8 PageDown, 9 Delete, 10 Escape,
-/// 11 Backspace, 12 Enter, 13 Tab, 14 BackTab. Trả 1 nếu đã xử lý.
+/// 11 Backspace, 12 Enter, 13 Tab, 14 BackTab, 15 DocStart (⌘↑), 16 DocEnd (⌘↓). Trả 1 nếu đã xử lý.
 ///
 /// # Safety
 /// Như `jb_tick`.

@@ -45,6 +45,14 @@ import SwiftUI
         let f = e.modifierFlags.intersection([.command, .control, .option, .shift])
         if f.contains(.command) {
             if e.keyCode == 123 || e.keyCode == 124 { session.sendKey([e.keyCode == 123 ? 1 : 5]) }
+            else if e.keyCode == 126 || e.keyCode == 125 {
+                // ⌘↑ / ⌘↓: về đầu / cuối toàn bộ nội dung đang soạn.
+                let down = e.keyCode == 125
+                let lines = runs.map(\.text).joined().components(separatedBy: "\n")
+                let rows = cursor.flatMap { $0.visible ? Brain.rowsToEdge(lines: lines, cursorLine: $0.line, down: down) : nil } ?? 0
+                for _ in 0..<rows { session.sendKey(down ? [27, 91, 66] : [27, 91, 65]) }
+                session.sendKey([down ? 5 : 1])
+            }
             else if e.charactersIgnoringModifiers == "v", let t = NSPasteboard.general.string(forType: .string) {
                 session.paste(t)
             }
@@ -60,8 +68,8 @@ import SwiftUI
         case 53: bytes = [27]
         case 126: bytes = [27, 91, 65]
         case 125: bytes = [27, 91, 66]
-        case 124: bytes = [27, 91, 67]
-        case 123: bytes = [27, 91, 68]
+        case 124: bytes = f.contains(.option) ? [27, 102] : [27, 91, 67]   // ⌥→: sang từ sau (ESC f)
+        case 123: bytes = f.contains(.option) ? [27, 98] : [27, 91, 68]    // ⌥←: về từ trước (ESC b)
         case 115: bytes = [27, 91, 72]
         case 119: bytes = [27, 91, 70]
         default:

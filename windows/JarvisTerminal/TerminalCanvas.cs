@@ -334,8 +334,33 @@ public sealed class TerminalCanvas : Grid
         _selB = (hi.Item1, Math.Max(0, hi.Item2 - 1));
     }
 
+    /// <summary>Đang chọn bằng Shift trên một dòng: xoá vùng chọn khỏi dòng lệnh (gõ chữ / dán sẽ thay vào chỗ đó).</summary>
+    bool CutKbSelection()
+    {
+        if (_kbAnchor == null || SelectionRange() is not { } ks || ks.Item1.Item1 != ks.Item2.Item1) return false;
+        int row = ks.Item1.Item1, from = ks.Item1.Item2, to = ks.Item2.Item2 + 1;
+        _selA = _selB = null; _kbAnchor = null;
+        OnCut?.Invoke(row, from, to);
+        Canvas.Invalidate();
+        return true;
+    }
+
+    /// <summary>Số lần ←/→ để con trỏ thật tới đầu (left) hoặc cuối vùng chọn bằng Shift; 0 nếu đã ở đó hoặc không chọn được.</summary>
+    int CollapseSteps(bool left)
+    {
+        if (SelectionRange() is not { } ks || ks.Item1.Item1 != ks.Item2.Item1 || _cursor is not { } c) return 0;
+        int row = ks.Item1.Item1, from = ks.Item1.Item2, to = ks.Item2.Item2 + 1;
+        if ((c.Col <= from) == left || row >= _rows.Count) return 0;
+        int n = 0;
+        foreach (var r in _rows[row])
+            foreach (var (_, col) in Cells(r))
+                if (col >= from && col < to) n++;
+        return n;
+    }
+
     async Task PasteClipboard()
     {
+        CutKbSelection();
         var c = Clipboard.GetContent();
         // Clipboard có file (Explorer: Ctrl+C): dán đường dẫn thay vì chữ.
         if (c.Contains(StandardDataFormats.StorageItems))
@@ -370,30 +395,51 @@ public sealed class TerminalCanvas : Grid
         // Ctrl+←/→ về đầu / cuối dòng đang soạn (như ⌘←/→ trên macOS); thêm Shift thì chọn tới đó.
         bool lineJump = ctrl && !alt && e.Key is VirtualKey.Left or VirtualKey.Right;
         VirtualKey key = e.Key;
+        // Ctrl+↑/↓ về đầu / cuối toàn bộ nội dung đang soạn (như ⌘↑/↓ trên macOS); thêm Shift thì chọn tới đó.
+        bool docJump = ctrl && !alt && (e.Key == VirtualKey.Up || e.Key == VirtualKey.Down);
+        if (docJump) { code = e.Key == VirtualKey.Up ? 15 : 16; ctrl = false; }
         if (lineJump) { key = e.Key == VirtualKey.Left ? VirtualKey.Home : VirtualKey.End; code = key == VirtualKey.Home ? 5 : 6; ctrl = false; }
+        // Alt+←/→: nhảy theo từ (ESC b / ESC f như readline); thêm Shift thì chọn từng từ.
+        bool wordJump = alt && !ctrl && e.Key is VirtualKey.Left or VirtualKey.Right;
         bool isModifier = e.Key is VirtualKey.Shift or VirtualKey.LeftShift or VirtualKey.RightShift
             or VirtualKey.Control or VirtualKey.LeftControl or VirtualKey.RightControl or VirtualKey.Menu or VirtualKey.LeftMenu or VirtualKey.RightMenu;
-        if (shift && !ctrl && !alt && key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down or VirtualKey.Home or VirtualKey.End)
+        if (shift && !ctrl && (!alt || wordJump) && key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down or VirtualKey.Home or VirtualKey.End)
         {
             // Shift + ←/→/↑/↓/Home/End: con trỏ thật di chuyển như thường, vùng từ chỗ bắt đầu tới con trỏ được chọn.
             if (_kbAnchor == null && _cursor is { } c0) _kbAnchor = (c0.Row, c0.Col);
-            if (OnNamedKey?.Invoke(code, true) == true) { e.Handled = true; _scroll = 0; }
+            bool moved = wordJump ? OnText?.Invoke(e.Key == VirtualKey.Left ? "b" : "f", false, true) == true : OnNamedKey?.Invoke(code, true) == true;
+            if (moved) { e.Handled = true; _scroll = 0; }
             return;
         }
         if (_kbAnchor != null && !isModifier)
         {
             // Đang chọn bằng bàn phím: Delete / Backspace xoá đúng vùng chọn (như Ctrl+X nhưng không copy).
-            if (!shift && !ctrl && !alt && e.Key is VirtualKey.Delete or VirtualKey.Back && SelectionRange() is { } ks && ks.Item1.Item1 == ks.Item2.Item1)
+            if (!shift && !ctrl && !alt && e.Key is VirtualKey.Delete or VirtualKey.Back && CutKbSelection())
             {
-                int row = ks.Item1.Item1, from = ks.Item1.Item2, to = ks.Item2.Item2 + 1;
-                _selA = _selB = null; _kbAnchor = null;
-                OnCut?.Invoke(row, from, to);
-                Canvas.Invalidate();
                 e.Handled = true;
                 return;
             }
+            // ← / → khi đang chọn: bỏ chọn, con trỏ về đầu / cuối vùng chọn (không đi thêm một bước).
+            if (!shift && !ctrl && !alt && e.Key is VirtualKey.Left or VirtualKey.Right && SelectionRange() is not null)
+            {
+                bool left = e.Key == VirtualKey.Left;
+                int steps = CollapseSteps(left);
+                _kbAnchor = null; _selA = _selB = null; Canvas.Invalidate();
+                for (int i = 0; i < steps; i++) OnNamedKey?.Invoke(code, false);
+                e.Handled = true;
+                return;
+            }
+            // Gõ chữ khi đang chọn: xoá vùng chọn trước, chữ mới thay vào chỗ đó.
+            int vk = (int)e.Key;
+            bool typing = !ctrl && !alt && (vk is >= 48 and <= 57 or >= 65 and <= 90 or 32 or >= 96 and <= 111 or >= 186 and <= 192 or >= 219 and <= 222 or 229);
+            if (typing) CutKbSelection();
             // Ctrl+C / Ctrl+X cần vùng chọn nên giữ lại; phím khác thì bỏ chọn.
             if (!(ctrl && e.Key is VirtualKey.C or VirtualKey.X)) { _kbAnchor = null; _selA = _selB = null; Canvas.Invalidate(); }
+        }
+        if (wordJump)
+        {
+            if (OnText?.Invoke(e.Key == VirtualKey.Left ? "b" : "f", false, true) == true) { e.Handled = true; _scroll = 0; }
+            return;
         }
         if (code != 0)
         {

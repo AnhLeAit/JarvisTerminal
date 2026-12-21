@@ -1663,6 +1663,15 @@ final class Brain {
                 if start { typed = 0 }
                 return
             }
+            // ⌘↑ / ⌘↓: về đầu / cuối toàn bộ nội dung đang soạn.
+            if e.keyCode == 126 || e.keyCode == 125 {
+                let lines = styledRuns.map(\.text).joined().components(separatedBy: "\n")
+                let rows = cursorPosition(lines).flatMap { Self.rowsToEdge(lines: lines, cursorLine: $0.line, down: e.keyCode == 125) } ?? 0
+                for _ in 0..<rows { session.sendKey(e.keyCode == 125 ? [27, 91, 66] : [27, 91, 65]) }
+                session.sendKey([e.keyCode == 125 ? 5 : 1])
+                typed = 0
+                return
+            }
             if e.charactersIgnoringModifiers == "v" {
                 let pb = NSPasteboard.general
                 if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
@@ -1685,8 +1694,8 @@ final class Brain {
         case 53: bytes = [27]; typed = 0
         case 126: bytes = [27, 91, 65]
         case 125: bytes = [27, 91, 66]
-        case 124: bytes = [27, 91, 67]
-        case 123: bytes = [27, 91, 68]
+        case 124: bytes = f.contains(.option) ? [27, 102] : [27, 91, 67]   // ⌥→: sang từ sau (ESC f)
+        case 123: bytes = f.contains(.option) ? [27, 98] : [27, 91, 68]    // ⌥←: về từ trước (ESC b)
         case 115: bytes = [27, 91, 72]
         case 119: bytes = [27, 91, 70]
         default:
@@ -1841,6 +1850,19 @@ final class Brain {
         let blank: (String) -> Bool = { $0.trimmingCharacters(in: .whitespaces).isEmpty }
         guard let a = lines[..<top].last(where: { !blank($0) }), let b = lines[(bottom + 1)...].first(where: { !blank($0) }) else { return false }
         return Core.isBorder(a) && Core.isBorder(b)
+    }
+
+    /// Số dòng từ dòng con trỏ tới dòng đầu (`down` = false) / cuối của ô nhập có viền ─ (Claude / Kiro).
+    /// nil nếu không nằm trong ô có viền (vd. shell): khi đó chỉ về đầu / cuối dòng, để ↑/↓ không mở lịch sử lệnh.
+    nonisolated static func rowsToEdge(lines: [String], cursorLine: Int, down: Bool) -> Int? {
+        guard cursorLine >= 0, cursorLine < lines.count, !Core.isBorder(lines[cursorLine]) else { return nil }
+        var l = cursorLine
+        while true {
+            let n = down ? l + 1 : l - 1
+            guard n >= 0, n < lines.count, abs(n - cursorLine) <= 12 else { return nil }
+            if Core.isBorder(lines[n]) { return abs(l - cursorLine) }
+            l = n
+        }
     }
 
     /// Gửi ←/→ theo số ký tự (không phải UTF-16) giữa hai cột trên cùng một dòng.

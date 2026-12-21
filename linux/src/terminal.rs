@@ -122,16 +122,24 @@ impl Terminal {
         let sent: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
         let cb = on_input.clone();
         let sent_c = sent.clone();
+        let me_commit = Rc::downgrade(self);
         im.connect_commit(move |_, s| {
             let old = std::mem::take(&mut *sent_c.borrow_mut());
+            if old.is_empty() {
+                Self::replace_kb_selection(&me_commit, &*cb);
+            }
             if old.is_empty() || !cb(Input::Compose(old, s.to_string())) {
                 cb(Input::Text(s.to_string(), false, false));
             }
         });
         let cb = on_input.clone();
+        let me_preedit = Rc::downgrade(self);
         im.connect_preedit_changed(move |im| {
             let (p, _, _) = im.preedit_string();
             let old = sent.borrow().clone();
+            if old.is_empty() && !p.is_empty() {
+                Self::replace_kb_selection(&me_preedit, &*cb);
+            }
             if p.as_str() != old && cb(Input::Compose(old, p.to_string())) {
                 *sent.borrow_mut() = p.to_string();
             }
@@ -171,7 +179,16 @@ impl Terminal {
             } else {
                 named
             };
-            let ctrl = ctrl && !line_jump;
+            // Ctrl+↑/↓ về đầu / cuối toàn bộ nội dung đang soạn (như ⌘↑/↓ trên macOS); thêm Shift thì chọn tới đó.
+            let doc_jump = ctrl && !alt && !line_jump && matches!(named, Some(NamedKey::Up | NamedKey::Down));
+            let named = if doc_jump {
+                Some(if matches!(named, Some(NamedKey::Up)) { NamedKey::DocStart } else { NamedKey::DocEnd })
+            } else {
+                named
+            };
+            let ctrl = ctrl && !line_jump && !doc_jump;
+            // Alt+←/→: nhảy theo từ (ESC b / ESC f như readline); thêm Shift thì chọn từng từ.
+            let word_jump = alt && !ctrl && matches!(named, Some(NamedKey::Left | NamedKey::Right));
             if matches!(named, Some(NamedKey::Up | NamedKey::Down)) {
                 if let Some(t) = me_keys.upgrade() {
                     t.force_bottom_until.set(Some(Instant::now() + Duration::from_secs(1)));
@@ -179,8 +196,17 @@ impl Terminal {
             }
             if let Some(t) = me_keys.upgrade() {
                 let plain = !shift && !ctrl && !alt;
-                if shift && !ctrl && !alt && matches!(named, Some(NamedKey::Left | NamedKey::Right | NamedKey::Up | NamedKey::Down | NamedKey::Home | NamedKey::End)) {
+                if shift && !ctrl && (!alt || word_jump) && matches!(named, Some(NamedKey::Left | NamedKey::Right | NamedKey::Up | NamedKey::Down | NamedKey::Home | NamedKey::End | NamedKey::DocStart | NamedKey::DocEnd)) {
                     t.begin_kb_selection();
+                } else if plain && matches!(named, Some(NamedKey::Left | NamedKey::Right)) && t.kb_anchor.get().is_some() && t.selection_cells().is_some() {
+                    // ← / → khi đang chọn: bỏ chọn, con trỏ về đầu / cuối vùng chọn (không đi thêm một bước).
+                    let left = matches!(named, Some(NamedKey::Left));
+                    let steps = t.collapse_steps(left);
+                    t.clear_kb_selection();
+                    for _ in 0..steps {
+                        cb(Input::Named(if left { NamedKey::Left } else { NamedKey::Right }, false));
+                    }
+                    return glib::Propagation::Stop;
                 } else if plain && matches!(named, Some(NamedKey::Delete | NamedKey::Backspace)) && t.kb_anchor.get().is_some() {
                     // Đang chọn bằng Shift + mũi tên: Delete / Backspace xoá đúng vùng chọn (như Ctrl+X nhưng không copy).
                     if let Some((row, from, to)) = t.selection_cells() {
@@ -189,11 +215,18 @@ impl Terminal {
                         return glib::Propagation::Stop;
                     }
                     t.clear_kb_selection();
+                } else if named.is_none() && !ctrl && !alt && key.to_unicode().is_some_and(|c| !c.is_control()) && t.kb_anchor.get().is_some() {
+                    // Gõ chữ khi đang chọn: xoá vùng chọn trước, chữ mới thay vào chỗ đó.
+                    Self::replace_kb_selection(&me_keys, &*cb);
                 } else if ctrl && matches!(key, gdk::Key::X | gdk::Key::x) {
                     t.kb_anchor.set(None);
                 } else if (named.is_some() || key.to_unicode().is_some()) && !(ctrl && matches!(key, gdk::Key::C | gdk::Key::c)) {
                     t.clear_kb_selection();
                 }
+            }
+            if word_jump {
+                let c = if matches!(named, Some(NamedKey::Left)) { "b" } else { "f" };
+                return if cb(Input::Text(c.to_string(), false, true)) { glib::Propagation::Stop } else { glib::Propagation::Proceed };
             }
             // Phím terminal không dùng (vd Tab khi chưa có phiên) trả lại cho GTK để chuyển focus.
             if let Some(k) = named {
@@ -213,6 +246,7 @@ impl Terminal {
                 return glib::Propagation::Stop;
             }
             if ctrl && shift && matches!(key, gdk::Key::V | gdk::Key::v) {
+                Self::replace_kb_selection(&me_keys, &*cb);
                 let cb = cb.clone();
                 let clip = view.clipboard();
                 // Clipboard đang giữ file (sao chép trong trình quản lý file): dán đường dẫn, không thì dán chữ.
@@ -407,6 +441,30 @@ impl Terminal {
             if let Some(c) = self.last_cursor.get() {
                 self.kb_anchor.set(Some((c.row, c.col)));
             }
+        }
+    }
+
+    /// Số lần ←/→ để con trỏ thật tới đầu (`left`) hoặc cuối vùng chọn; 0 nếu đã ở đó.
+    fn collapse_steps(&self, left: bool) -> usize {
+        let (Some((row, from, to)), Some(c)) = (self.selection_cells(), self.last_cursor.get()) else { return 0 };
+        let at_lo = c.col <= from;
+        if at_lo == left {
+            return 0;
+        }
+        let cells = self.cells.borrow();
+        cells.get(row).map_or(0, |line| line.iter().filter(|x| **x >= from && **x < to).count())
+    }
+
+    /// Đang chọn bằng Shift trên một dòng: xoá vùng chọn khỏi dòng lệnh (gõ chữ / dán sẽ thay vào chỗ đó).
+    fn replace_kb_selection(me: &std::rc::Weak<Terminal>, cb: &dyn Fn(Input) -> bool) {
+        let Some(t) = me.upgrade() else { return };
+        if t.kb_anchor.get().is_none() {
+            return;
+        }
+        let sel = t.selection_cells();
+        t.clear_kb_selection();
+        if let Some((row, from, to)) = sel {
+            cb(Input::Cut(row, from, to));
         }
     }
 

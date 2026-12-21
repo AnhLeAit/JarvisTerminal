@@ -321,7 +321,8 @@ struct TerminalTextView: NSViewRepresentable {
         private func isShiftSelectKey(_ e: NSEvent) -> Bool {
             let f = e.modifierFlags.intersection([.command, .control, .option, .shift])
             if f == .shift { return [123, 124, 125, 126, 115, 119].contains(e.keyCode) }
-            return f == [.command, .shift] && (e.keyCode == 123 || e.keyCode == 124)   // ⇧⌘←/→: chọn tới đầu / cuối dòng
+            if f == [.shift, .option] { return e.keyCode == 123 || e.keyCode == 124 }       // ⇧⌥←/→: chọn từng từ
+            return f == [.command, .shift] && [123, 124, 125, 126].contains(e.keyCode)   // ⇧⌘←/→: chọn tới đầu / cuối dòng; ⇧⌘↑/↓: tới đầu / cuối nội dung
         }
         /// Vị trí chèn (UTF-16) của ô (dòng, cột); cột vượt cuối dòng thì dừng ở cuối dòng.
         private func index(line: Int, col: Int) -> Int? {
@@ -341,6 +342,21 @@ struct TerminalTextView: NSViewRepresentable {
                   let ai = index(line: a.line, col: a.col), let ci = index(line: c.line, col: c.col) else { return }
             let r = NSRange(location: min(ai, ci), length: abs(ai - ci))
             if selectedRange() != r { setSelectedRange(r) }
+        }
+        /// Đang có vùng chọn bằng ⇧ nằm trọn trên dòng của con trỏ: trả về (đầu, cuối, vị trí con trỏ thật).
+        private func shiftSelectionSpan() -> (lo: Int, hi: Int, caret: Int)? {
+            guard shiftAnchor != nil, !hasMarkedText(), selectedRange().length > 0,
+                  let a = shiftAnchor, let c = cursor, c.visible, a.line == c.line,
+                  let ai = index(line: a.line, col: a.col), let ci = index(line: c.line, col: c.col), ai != ci else { return nil }
+            return (min(ai, ci), max(ai, ci), ci)
+        }
+        /// Gõ chữ / dán khi đang chọn bằng ⇧: xoá vùng chọn trước (chữ mới thay vào chỗ đó), như trình soạn thảo thường.
+        func replaceShiftSelection() {
+            guard shiftSelectionSpan() != nil else { return }
+            let r = selectedRange()
+            shiftAnchor = nil
+            setSelectedRange(NSRange(location: r.location, length: 0))
+            onCut(r)
         }
         private func clearShiftSelection() {
             guard shiftAnchor != nil else { return }
@@ -485,7 +501,23 @@ struct TerminalTextView: NSViewRepresentable {
                 onKey(event)
                 return
             }
-            if !event.modifierFlags.contains(.command) || event.keyCode == 123 || event.keyCode == 124 { clearShiftSelection() }
+            let plainFlags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            // ← / → khi đang có vùng chọn: bỏ chọn và đưa con trỏ về đầu / cuối vùng chọn (không đi thêm một bước).
+            if (event.keyCode == 123 || event.keyCode == 124), plainFlags.isEmpty, let span = shiftSelectionSpan() {
+                let target = event.keyCode == 123 ? span.lo : span.hi
+                shiftAnchor = nil
+                setSelectedRange(NSRange(location: target, length: 0))
+                if target != span.caret {
+                    let n = (string as NSString).substring(with: NSRange(location: min(target, span.caret), length: abs(target - span.caret))).count
+                    followTyping()
+                    for _ in 0..<min(n, 2000) { onKey(event) }
+                }
+                return
+            }
+            // Gõ chữ khi đang chọn: thay vùng chọn bằng chữ mới.
+            if plainFlags.intersection([.command, .control]).isEmpty, !Self.specialKeys.contains(event.keyCode),
+               !(event.characters ?? "").isEmpty { replaceShiftSelection() }
+            if !event.modifierFlags.contains(.command) || [123, 124, 125, 126].contains(event.keyCode) { clearShiftSelection() }
             // ⌘ + phím (trừ ⌘V dán) không gõ gì vào terminal: giữ nguyên chỗ đang xem.
             if !event.modifierFlags.contains(.command) || event.charactersIgnoringModifiers == "v" { followTyping() }
             // Giữ ←/→/↑/↓: tự lặp nhanh và đều thay cho tốc độ lặp phím của hệ thống (xem `startArrowRepeat`).
@@ -595,10 +627,11 @@ struct TerminalTextView: NSViewRepresentable {
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             guard window?.firstResponder === self, event.modifierFlags.contains(.command) else { return false }
             // ⌘← / ⌘→ (về đầu / cuối dòng) và ⇧⌘← / ⇧⌘→ (chọn tới đó): đi qua keyDown để xử lý vùng chọn.
-            if event.keyCode == 123 || event.keyCode == 124 { keyDown(with: event); return true }
+            if [123, 124, 125, 126].contains(event.keyCode) { keyDown(with: event); return true }
             switch event.charactersIgnoringModifiers {
             case "v":
                 followTyping(); stickBottomUntil = Date().addingTimeInterval(1.5)
+                replaceShiftSelection()
                 onKey(event); return true
             case "c": copy(nil); return true
             case "x": cut(nil); return true
