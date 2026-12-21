@@ -1922,22 +1922,9 @@ final class Brain {
         for _ in 0..<d { session?.sendKey(k) }      // từng phím một: lõi Rust đổi sang ESC O x khi CLI bật DECCKM
     }
 
-    /// Vị trí con trỏ đang soạn: con trỏ thật nếu đang hiện; Claude Code ẩn con trỏ thật và tự vẽ một ô đảo màu,
-    /// nên khi con trỏ bị ẩn thì lấy ô đảo màu 1 ký tự cuối cùng trên màn hình.
+    /// Vị trí con trỏ đang soạn (xem `ANSI.editCursor`).
     private func cursorPosition(_ lines: [String]) -> (line: Int, col: Int)? {
-        if let c = termCursor, c.visible { return (c.line, c.col) }
-        var line = 0, col = 0
-        var found: (Int, Int)?
-        for r in styledRuns {
-            let parts = r.text.components(separatedBy: "\n")
-            for (i, p) in parts.enumerated() {
-                if i > 0 { line += 1; col = 0 }
-                if r.inverse, p.count == 1, parts.count == 1 { found = (line, col) }
-                col += (p as NSString).length
-            }
-        }
-        if let found { return found }
-        return termCursor.map { ($0.line, $0.col) }
+        ANSI.editCursor(runs: styledRuns, cursor: termCursor)
     }
 
     private static func isBorder(_ l: String) -> Bool { Core.isBorder(l) }

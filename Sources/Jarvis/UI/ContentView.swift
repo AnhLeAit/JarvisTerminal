@@ -280,6 +280,8 @@ struct TerminalTextView: NSViewRepresentable {
     var onWheel: (Int) -> Bool = { _ in false }
     /// Con trỏ thật của terminal (dòng trong `text`, cột UTF-16): vẽ thanh nháy khi khung đang giữ focus.
     var cursor: (line: Int, col: Int, visible: Bool)? = nil
+    /// Vị trí đang soạn (kể cả khi con trỏ thật bị ẩn, xem `ANSI.editCursor`): mốc cho chọn chữ bằng ⇧ + phím mũi tên.
+    var editCursor: (line: Int, col: Int)? = nil
     /// Chưa chạy gì (đang hiện lời hướng dẫn): chuột giữ hình mũi tên, bấm vào thì gọi `onIdleClick` (về ô gõ lệnh).
     var idle = false
     var onIdleClick: () -> Void = {}
@@ -301,6 +303,7 @@ struct TerminalTextView: NSViewRepresentable {
         var idle = false { didSet { if idle != oldValue { window?.invalidateCursorRects(for: self) } } }
         private var ime: NSTextInputContext?
         var cursor: (line: Int, col: Int, visible: Bool)? { didSet { if cursor?.line != oldValue?.line || cursor?.col != oldValue?.col || cursor?.visible != oldValue?.visible { blinkOn = true; needsDisplay = true } } }
+        var editCursor: (line: Int, col: Int)?
         private var blinkOn = true
         private var blinkTimer: Timer?
         override func viewDidMoveToWindow() {
@@ -338,7 +341,7 @@ struct TerminalTextView: NSViewRepresentable {
         }
         /// Tô sáng vùng từ điểm bắt đầu tới con trỏ thật của terminal (gọi lại mỗi khi chữ / con trỏ đổi).
         func syncShiftSelection() {
-            guard let a = shiftAnchor, let c = cursor, c.visible,
+            guard let a = shiftAnchor, let c = editCursor,
                   let ai = index(line: a.line, col: a.col), let ci = index(line: c.line, col: c.col) else { return }
             let r = NSRange(location: min(ai, ci), length: abs(ai - ci))
             if selectedRange() != r { setSelectedRange(r) }
@@ -346,7 +349,7 @@ struct TerminalTextView: NSViewRepresentable {
         /// Đang có vùng chọn bằng ⇧ nằm trọn trên dòng của con trỏ: trả về (đầu, cuối, vị trí con trỏ thật).
         private func shiftSelectionSpan() -> (lo: Int, hi: Int, caret: Int)? {
             guard shiftAnchor != nil, !hasMarkedText(), selectedRange().length > 0,
-                  let a = shiftAnchor, let c = cursor, c.visible, a.line == c.line,
+                  let a = shiftAnchor, let c = editCursor, a.line == c.line,
                   let ai = index(line: a.line, col: a.col), let ci = index(line: c.line, col: c.col), ai != ci else { return nil }
             return (min(ai, ci), max(ai, ci), ci)
         }
@@ -496,7 +499,7 @@ struct TerminalTextView: NSViewRepresentable {
             }
             // Shift + ←/→/Home/End: con trỏ thật di chuyển như thường, vùng từ chỗ bắt đầu tới con trỏ được chọn.
             if isShiftSelectKey(event), !hasMarkedText() {
-                if shiftAnchor == nil, let c = cursor, c.visible { shiftAnchor = (c.line, c.col) }
+                if shiftAnchor == nil, let c = editCursor { shiftAnchor = (c.line, c.col) }
                 followTyping()
                 onKey(event)
                 return
@@ -733,6 +736,7 @@ struct TerminalTextView: NSViewRepresentable {
         tv.onIdleClick = onIdleClick
         tv.idle = idle
         tv.cursor = cursor
+        tv.editCursor = editCursor ?? cursor.map { ($0.line, $0.col) }
         if let storage = tv.textStorage, !storage.isEqual(to: text) {
             let clip = sv.contentView.bounds
             let atBottom = clip.maxY >= tv.frame.height - 24

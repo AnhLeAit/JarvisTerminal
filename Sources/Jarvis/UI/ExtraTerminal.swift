@@ -165,7 +165,8 @@ struct ExtraTerminalView: View {
                         onZoom: { term.zoom = min(4, max(0.5, term.zoom * (1 + Double($0)))) },
                         onCompose: { term.composing = $0 },
                         onWheel: { term.wheel($0) },
-                        cursor: term.cursor)
+                        cursor: term.cursor,
+                        editCursor: ANSI.editCursor(runs: term.runs, cursor: term.cursor))
                     .onChange(of: [TerminalTextView.cols(width: geo.size.width, fs: fs), TerminalTextView.rows(height: geo.size.height, fs: fs)],
                               initial: true) { _, v in
                         term.cols = v[0]

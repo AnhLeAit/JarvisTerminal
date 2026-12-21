@@ -14,6 +14,24 @@ enum ANSI {
         var bold = false, italic = false, underline = false, inverse = false
     }
 
+    /// Vị trí con trỏ đang soạn (dòng trong `runs`, cột UTF-16): con trỏ thật nếu đang hiện; Claude Code / Kiro ẩn con trỏ
+    /// thật và tự vẽ một ô đảo màu, nên khi con trỏ bị ẩn thì lấy ô đảo màu 1 ký tự cuối cùng trên màn hình.
+    static func editCursor(runs: [Run], cursor: (line: Int, col: Int, visible: Bool)?) -> (line: Int, col: Int)? {
+        if let c = cursor, c.visible { return (c.line, c.col) }
+        var line = 0, col = 0
+        var found: (Int, Int)?
+        for r in runs {
+            let parts = r.text.components(separatedBy: "\n")
+            for (i, p) in parts.enumerated() {
+                if i > 0 { line += 1; col = 0 }
+                if r.inverse, p.count == 1, parts.count == 1 { found = (line, col) }
+                col += (p as NSString).length
+            }
+        }
+        if let found { return found }
+        return cursor.map { ($0.line, $0.col) }
+    }
+
     static func parse(_ s: String) -> [Run] {
         var runs: [Run] = []
         var cur = Run(text: "")

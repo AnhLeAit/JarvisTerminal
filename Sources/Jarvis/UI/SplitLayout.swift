@@ -270,6 +270,7 @@ struct TerminalPane: View {
                     onCompose: { brain.composing = $0 },
                     onWheel: { tab.session?.wheel($0) ?? false },
                     cursor: tab.termCursor,
+                    editCursor: ANSI.editCursor(runs: tab.styledRuns, cursor: tab.termCursor),
                     idle: !tab.sessionRunning && tab.screenText.isEmpty,
                     onIdleClick: { brain.focusPane(tab.id); brain.manualFocusTick += 1 })
                 .onChange(of: [TerminalTextView.cols(width: geo.size.width, fs: fs), TerminalTextView.rows(height: geo.size.height, fs: fs)],
