@@ -208,9 +208,38 @@ struct TerminalPane: View {
     let fg: Color
     let bg: Color
     @Environment(\.colorScheme) private var scheme
+    @FocusState private var manualFocused: Bool
     private let cols: CGFloat = 110
 
     private var active: Bool { brain.tab.id == tab.id }
+
+    /// Ô nhập lệnh của tab (lúc chưa có phiên), nằm ngay trong khung terminal của tab.
+    private var manualRow: some View {
+        VStack(spacing: 0) {
+            Divider().opacity(0.3)
+            HStack(spacing: 8) {
+                Text("›").font(.system(size: 14, design: .monospaced)).foregroundStyle(fg.opacity(0.5))
+                TextField(brain.tr("Enter để mở terminal, gõ lệnh bất kỳ rồi Enter để chạy, hoặc “open claude” / “open kiro”…", "Press Enter to open a terminal, type any command and Enter to run it, or “open claude” / “open kiro”…"),
+                          text: Bindable(tab).manualInput)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .foregroundStyle(fg)
+                    .focused($manualFocused)
+                    .onSubmit { brain.focusPane(tab.id); brain.submitManual() }
+                    .task { if active { manualFocused = true } }
+                    .onChange(of: manualFocused) { _, on in if on { brain.focusPane(tab.id) } }
+                    .onChange(of: brain.manualFocusTick) { if active { manualFocused = true } }
+                    .onChange(of: brain.focusTick) {
+                        // Terminal giành focus sau mỗi focusTick: chờ nó xong rồi trả focus lại ô gõ lệnh để con trỏ nháy.
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(80))
+                            if active, !tab.sessionRunning, brain.phase != .capturing, brain.phase != .speaking { manualFocused = true }
+                        }
+                    }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 9)
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -265,6 +294,7 @@ struct TerminalPane: View {
                     }
                 }
             }
+            if !tab.sessionRunning { manualRow }
         }
         .clipShape(RoundedRectangle(cornerRadius: split ? 8 : 0))
         .overlay {

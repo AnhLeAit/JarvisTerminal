@@ -93,7 +93,7 @@ final class Brain {
     var dictationOff = false  // Siri & Đọc chính tả của macOS đang tắt (lỗi 201)
     var deniedPane: String?   // Privacy_Microphone / Privacy_SpeechRecognition
     var showTerminal = false
-    var manualInput = ""
+    var manualInput: String { get { tab.manualInput } set { tab.manualInput = newValue } }
     /// Tăng lên để đưa con trỏ về ô gõ lệnh (bấm vào terminal lúc chưa chạy gì).
     var manualFocusTick = 0
     var heard = ""            // nội dung mic vừa nghe được (để xác nhận)

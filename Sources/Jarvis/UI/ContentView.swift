@@ -762,7 +762,6 @@ struct TerminalTextView: NSViewRepresentable {
 
 struct TerminalPanel: View {
     @Bindable var brain: Brain
-    @FocusState private var manualFocused: Bool
     @Environment(\.colorScheme) private var scheme
 
     private var colors: TermColors { TermColors(hex: brain.terminalBg, scheme: scheme) }
@@ -795,26 +794,8 @@ struct TerminalPanel: View {
                 if brain.sessionRunning {
                     Text(brain.tr("⌘: nghe lệnh  ·  ⌘ ×2: đọc  ·  giữ ⌘: nói", "⌘: listen  ·  ⌘ ×2: read  ·  hold ⌘: talk"))
                         .font(.system(size: 11)).foregroundStyle(fg.opacity(0.45))
-                    Spacer(minLength: 0)
-                } else {
-                    Text("›").font(.system(size: 14, design: .monospaced)).foregroundStyle(fg.opacity(0.5))
-                    TextField(brain.tr("Enter để mở terminal, gõ lệnh bất kỳ rồi Enter để chạy, hoặc “open claude” / “open kiro”…", "Press Enter to open a terminal, type any command and Enter to run it, or “open claude” / “open kiro”…"),
-                              text: $brain.manualInput)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5, design: .monospaced))
-                        .foregroundStyle(fg)
-                        .focused($manualFocused)
-                        .onSubmit { brain.submitManual() }
-                        .task { manualFocused = true }
-                        .onChange(of: brain.manualFocusTick) { manualFocused = true }
-                        .onChange(of: brain.focusTick) {
-                            // Terminal giành focus sau mỗi focusTick: chờ nó xong rồi trả focus lại ô gõ lệnh để con trỏ nháy.
-                            Task { @MainActor in
-                                try? await Task.sleep(for: .milliseconds(80))
-                                if !brain.sessionRunning, brain.phase != .capturing, brain.phase != .speaking { manualFocused = true }
-                            }
-                        }
                 }
+                Spacer(minLength: 0)
                 Image(systemName: "circle.lefthalf.filled").font(.system(size: 11)).foregroundStyle(fg.opacity(0.5))
                 Slider(value: $brain.terminalAlpha, in: 0.1...1, onEditingChanged: { if !$0 { brain.focusTick += 1 } })
                     .controlSize(.mini)

@@ -8,6 +8,8 @@ import AppKit
     var workingDir: String
     var session: PTYSession?
     var sessionRunning = false
+    /// Lệnh đang gõ ở ô nhập của tab (lúc chưa có phiên); mỗi tab một ô riêng, nằm trong khung terminal của tab.
+    var manualInput = ""
     /// Terminal thường (không chạy trợ lý): mở khi gõ lệnh bất kỳ ở ô nhập lúc chưa có phiên.
     var isShell = false
     /// Chương trình khác đang chạy trong terminal (vd "nano", "htop"), không phải shell hay trợ lý: hiện trên tên tab.
