@@ -121,12 +121,14 @@ final class Brain {
     var flashes: [KeyFlash] = []
     var composing = ""         // chữ bộ gõ (Telex/VNI) đang soạn, chưa gửi vào terminal
     var focusTick = 0          // tăng để đưa focus về terminal
-    private var tapCount = 0
     private var sessionGen: Int { tab.gen }
     private var cmdArmed = false
     private var talkHolding = false
-    private var holdTask: Task<Void, Never>?
-    private var tapTask: Task<Void, Never>?
+    private var cmdOptArmed = false
+    private var spaceTapCount = 0
+    private var spaceTapTask: Task<Void, Never>?
+    /// Lượt nghe do giữ phím ⌘ (push-to-talk): thả ⌘ thì toàn bộ chữ nghe được gửi thẳng cho terminal đang mở, không phân loại lệnh.
+    @ObservationIgnored private var cmdVoiceUntil = Date.distantPast
     @ObservationIgnored private weak var parkedResponder: NSResponder?   // ô gõ bị tạm bỏ focus lúc đang nghe / đọc
     private var dirChoices: [String] = []     // thư mục tìm được, đang chờ người dùng chọn số
     /// Chế độ gõ: đã nói "gõ / type …", nên các câu nói sau (không cần "gõ") cũng được gửi cho trợ lý.
@@ -346,6 +348,7 @@ final class Brain {
             var swallow = false
             MainActor.assumeIsolated {
                 guard let self else { return }
+                if e.type == .keyDown { self.cmdOptArmed = false }   // ⌘⌥ + phím khác: không phải chạm ⌘⌥ riêng
                 // ⌘ + phím khác (⌘C, ⌘V, ⌘Tab…): không phải chạm ⌘ riêng.
                 if e.type == .keyDown, e.modifierFlags.contains(.command) {
                     self.commandChord()
@@ -402,6 +405,7 @@ final class Brain {
         }
         // ⌘-click cũng là tổ hợp, không phải chạm ⌘ riêng.
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
+            MainActor.assumeIsolated { self?.cmdOptArmed = false }
             if e.modifierFlags.contains(.command) { MainActor.assumeIsolated { self?.commandChord() } }
             return e
         }
@@ -824,8 +828,6 @@ final class Brain {
         lastAgentText = ""
         pendingSpeech.removeAll()
         typed = 0
-        tapCount = 0
-        tapTask?.cancel()
         cancelReply()
         queuedSend?.cancel()
         watchTask?.cancel()
@@ -1402,6 +1404,15 @@ final class Brain {
     /// Phím Command đổi trạng thái. Chỉ tính khi nhấn ⌘ một mình (không kèm ⇧ ⌥ ⌃, không kèm phím nào khác).
     private func commandFlags(_ e: NSEvent) {
         let mods = e.modifierFlags.intersection([.command, .shift, .option, .control])
+        // ⌘⌥ nhấn cùng lúc rồi thả, không kèm phím nào: một lần đọc 3 dòng cuối, hai lần liền đọc 6 dòng cuối.
+        if mods == [.command, .option] {
+            if !cmdOptArmed, NSApp.isActive, (e.window ?? NSApp.keyWindow)?.canBecomeMain == true { cmdOptArmed = true }
+        } else if cmdOptArmed {
+            cmdOptArmed = false
+            commandChord()
+            readTailTap()
+            return
+        }
         if mods == .command, !cmdArmed {
             // Vừa nhấn ⌘.
             guard NSApp.isActive, (e.window ?? NSApp.keyWindow)?.canBecomeMain == true else { return }
@@ -1421,7 +1432,7 @@ final class Brain {
     private func commandChord() {
         guard cmdArmed || talkHolding else { return }
         cmdArmed = false
-        holdTask?.cancel()
+        cmdVoiceUntil = .distantPast
         if talkHolding {
             talkHolding = false
             listener.restart()
@@ -1430,63 +1441,51 @@ final class Brain {
         }
     }
 
-    /// Nhấn xuống ⌘: nếu giữ quá 0,5s (không bấm thêm phím nào) thì chuyển sang ghi âm (push-to-talk).
+    /// Nhấn xuống ⌘: ghi âm ngay (push-to-talk).
     private func talkKeyDown() {
-        holdTask?.cancel()
-        holdTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(500))
-            guard !Task.isCancelled, let self else { return }
-            self.talkHolding = true
-            self.startPushToTalk()
-        }
+        talkHolding = true
+        startPushToTalk()
     }
 
-    /// Thả ⌘: nếu đang ghi âm thì chốt lệnh, nếu chỉ là chạm nhanh thì xử lý nhấn 1/2/3 lần.
+    /// Thả ⌘: chốt lệnh đang ghi.
     private func talkKeyUp() {
-        holdTask?.cancel()
-        if talkHolding {
-            talkHolding = false
-            listener.endHold()
-        } else {
-            talkKeyTap()
-        }
+        guard talkHolding else { return }
+        talkHolding = false
+        listener.endHold()
     }
 
     private func startPushToTalk() {
-        tapCount = 0; tapTask?.cancel()
         // Đổi phase trước khi dừng đọc: nếu không, speechFinished (chạy sau speaker.stop) sẽ restart mic
         // và huỷ luôn lượt ghi âm vừa mở.
         if phase == .speaking { phase = .listening }
         cancelPendingWork()
+        cmdVoiceUntil = Date().addingTimeInterval(120)
         // Mic đang tắt: bật mic rồi ghi âm luôn.
         if phase == .off { startListening(capture: true, hold: true); return }
         listener.start()            // mic bị tắt tạm lúc đọc (không ngắt lời bằng giọng): bật lại
         listener.forceCapture(hold: true)
     }
 
-    /// Chạm phím ⌘ (nhấn riêng), nhận diện theo số lần nhấn liên tiếp (<0,35s):
-    /// - Nhấn 1 lần: huỷ ngay lệnh Jarvis đang xử lý (đang đọc, hàng đợi, lệnh thu dở, câu hỏi đang chờ)
-    ///   rồi nghe lệnh mới, không cần "Jarvis". Phiên Claude / Kiro trong terminal không bị đụng tới.
-    /// - Nhấn 2 lần: đọc 6 dòng cuối; 3 lần: đọc 3 dòng cuối.
-    func talkKeyTap() {
-        tapTask?.cancel()
-        tapCount += 1
-        if tapCount == 1 {
-            if phase != .off, !listener.healthy {
-                // Mic đang lỗi / treo: dựng lại mic và nghe lệnh mới ngay.
-                cancelPendingWork()
-                errorText = nil
-                listener.reset(capture: true)
-            } else {
-                listenForCommand()
-            }
-        }
-        if tapCount >= 3 { resolveTaps(); return }
-        tapTask = Task { @MainActor [weak self] in
+    /// ⌘⌥: một lần (không có lần thứ hai trong 0,35s) đọc 3 dòng cuối, hai lần liền đọc 6 dòng cuối.
+    private func readTailTap() {
+        spaceTapCount += 1
+        spaceTapTask?.cancel()
+        let n = spaceTapCount
+        if n >= 2 { spaceTapCount = 0; readTail(6); return }
+        spaceTapTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled else { return }
-            self?.resolveTaps()
+            guard !Task.isCancelled, let self else { return }
+            self.spaceTapCount = 0
+            self.readTail(3)
         }
+    }
+
+    private func readTail(_ n: Int) {
+        cancelPendingWork()
+        listener.restart()
+        if phase == .capturing { phase = .listening }
+        let t = n <= 3 ? screenTail(n) : statusTail(n)
+        if !t.isEmpty { say(t) } else { repeatLast() }
     }
 
     /// Huỷ lệnh Jarvis đang xử lý (không đụng tới phiên CLI đang chạy).
@@ -1504,28 +1503,6 @@ final class Brain {
         speaker.stop()
         heard = ""
         partial = ""
-    }
-
-    /// ⌘ 1 lần: huỷ việc đang dở và nghe lệnh mới ngay; mic đang tắt thì bật mic rồi nghe.
-    private func listenForCommand() {
-        cancelPendingWork()
-        if phase == .off { startListening(capture: true); return }
-        listener.start()            // không làm gì nếu mic đã chạy
-        listener.restart()          // bỏ transcript và lệnh đang thu dở
-        listener.forceCapture()     // thu lệnh mới ngay, không cần "Jarvis"
-    }
-
-    private func resolveTaps() {
-        tapTask?.cancel()
-        let n = tapCount
-        tapCount = 0
-        guard n >= 2 else { return }    // 1 lần: đã nghe lệnh ngay lúc nhấn
-        // 2-3 lần: bỏ lượt nghe vừa mở, đọc vài dòng cuối.
-        listener.restart()
-        if phase == .capturing { phase = .listening }
-        partial = ""
-        let t = n >= 3 ? screenTail(3) : statusTail(6)
-        if !t.isEmpty { say(t) } else { repeatLast() }
     }
 
     /// Nút "đọc": đang đọc thì dừng, ngược lại đọc vài dòng cuối của terminal.
@@ -1963,8 +1940,13 @@ final class Brain {
             let p = pendingSpeech; pendingSpeech = []
             if !p.isEmpty, !muted { say(p.joined(separator: "\n")) }
         }
+        let viaCmd = cmdVoiceUntil > Date()
+        cmdVoiceUntil = .distantPast
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { NSSound(named: "Funk")?.play(); return }
+
+        // Giữ ⌘ để nói: gửi nguyên văn cho terminal đang mở, không phân loại lệnh.
+        if viaCmd { sendCommand(text); return }
 
         let route = Core.route(text, routeContext())
         if case .confirm(let ok) = route { resolveConfirm(ok); return }
